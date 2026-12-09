@@ -202,3 +202,8 @@ body:not(.results-mode) .input-workspace{flex:1;min-height:0}
 .guide-field:hover,.guide-field:focus-visible{background:#e9f2fd;outline:1px solid #bdd4ef}
 .result-verdict.ok{color:#245fae;background:#eaf2fd}.result-level.ok{background:#f0f5fc;border-left-color:#4a7ec1;color:#234f8b}.result-level.ok small{color:#718eaf}.check.ok{color:#245fae}.collapse-result.ok{background:#eef4fd;color:#27568d;border-color:#dbe8f8}
 @media(max-width:800px){.doc-layout{grid-template-columns:1fr}.doc-toc{max-height:85px;border-right:0;border-bottom:1px solid #e4ecf5;display:flex;gap:3px}.doc-toc button{width:auto;white-space:nowrap}.modal-card{width:96vw;height:90vh}.top-actions{flex-wrap:wrap}}
+
+/* 数学公式：允许横向滚动，保留长式完整内容 */
+.math-equation{margin:12px 0;padding:10px 14px;overflow-x:auto;overflow-y:hidden;border:1px solid #e2eaf4;border-radius:7px;background:#f8fafd;color:#203b5d}
+.math-equation math{min-width:max-content;font-size:1.08em}
+.modal-body pre{white-space:pre;overflow-x:auto}

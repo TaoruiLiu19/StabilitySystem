@@ -1,23 +1,23 @@
 const $ = (s) => document.querySelector(s);
 const fields = [
-    { title: '工程信息', desc: '先记录这次校核对应的项目，方便保存和查找。', fields: [['case_name', '项目名称', 'text'], ['case_section', '运输路段', 'text'], ['case_date', '编制日期', 'date'], ['case_author', '编制人', 'text']] },
-    { title: '货物参数', desc: '从货物技术资料中取得尺寸、质量和重心位置。', fields: [['m1_t', '货物质量', 't'], ['cargo_L', '货物长度', 'm'], ['cargo_W', '货物宽度', 'm'], ['cargo_H', '货物高度 / 直径', 'm'], ['hg_m', '货物重心高出车板', 'm', '从车板上表面到货物重心的垂直距离'], ['shape', '货物截面形状', 'select', ['矩形（箱体、变压器等）', '圆形截面（化工反应器、油罐等）']]] },
-    { title: '挂车参数', desc: '请查阅挂车说明书或向车辆提供方确认。', fields: [['column_count', '悬架纵列数', 'select', ['2纵列', '3纵列', '4纵列'], '三、四纵列的计算正在完善，暂不可用于校核。'], ['m2_t', '挂车质量', 't'], ['d_m', '车板上表面离地高度', 'm'], ['H2_m', '挂车重心离地高度', 'm'], ['H0_m', '稳定面离地高度', 'm'], ['n', '挂车轴数', '轴'], ['a_m', '相邻轴距', 'm'], ['b_m', '左右纵列距', 'm'], ['Nmax_kN', '允许最大轴载', 'kN'], ['D_mm', '液压缸柱塞直径', 'mm'], ['hyd_c', '油压与支承力关系：常数项', 'kN'], ['hyd_lambda', '油压与支承力关系：系数', 'kN/MPa'], ['dmin_m', '无负荷时挂车最低高度', 'm'], ['s_tyre_m', '轮胎最大下沉量', 'm']] },
-    { title: '支承与编点', desc: '选择液压支承回路布置；轴数组之和应等于总轴数。', fields: [['mode', '编点方式', 'select', ['三点·一点在前两点在后', '三点·两点在前一点在后']], ['n1', '一点组轴数', '轴'], ['n2', '两点组轴数', '轴'], ['xg_mm', '重心纵向偏移', 'mm', '以挂车轴线中点为零，向前为正。'], ['yg_mm', '重心横向偏移', 'mm', '当前计算方法仅支持重心位于横向中心，请填写 0。'], ['manual', '手工输入合力位置', 'bool'], ...['xA', 'yA', 'xB', 'yB', 'xC', 'yC'].map(x => ['mp_' + x, '合力位置 ' + ({ 'xA': 'A点纵向', 'yA': 'A点横向', 'xB': 'B点纵向', 'yB': 'B点横向', 'xC': 'C点纵向', 'yC': 'C点横向' }[x]), 'mm', '以挂车轴线中点为原点；纵向向前、横向向右为正。'])] },
-    { title: '挂车受力与变形', desc: '按两个货物支点计算纵向受力。限值和刚度请向车辆提供方确认，均采用整车口径。', fields: [['beam_enabled', '挂车受力与变形计算', 'bool'], ['beam_front_m', '前货物支点位置', 'm', '从前端横梁向后测量；车架计算长度为轴数乘轴距。'], ['beam_rear_m', '后货物支点位置', 'm', '从前端横梁向后测量。'], ['beam_cargo_xg_mm', '货物重心纵向偏移', 'mm', '以挂车轴线中点为零，向前为正；请单独核对货物重心。'], ['beam_e_mpa', '弹性模量', 'MPa'], ['beam_i_mm4', '整车纵梁总惯性矩', 'mm⁴', '填写参与共同受力纵梁的总惯性矩，不能直接填单根梁数据。'], ['beam_positive_limit', '允许正弯矩', 'kN·m', '可留空；留空时只计算，不作限值判定。'], ['beam_negative_limit', '允许负弯矩', 'kN·m', '填写允许负弯矩的绝对值；可留空。'], ['beam_shear_limit', '允许剪力', 'kN', '可留空。'], ['beam_deflection_limit', '允许变形', 'mm', '可留空。']] },
-    { title: '轮胎与储能器', desc: '轮胎与悬架参数影响车体倾斜角，请按实际设备填写。', fields: [['q_tyre', '单个悬架轮胎数', '个'], ['Kp_mm_per_kN', '轮胎荷载与下沉量的斜率', 'mm/kN'], ['tyre_rated_kN', '轮胎额定荷载', 'kN'], ['acc_on', '液压储能器', 'bool'], ['p0_MPa', '气囊初内压', 'MPa'], ['V0_L', '储能器容积', 'L'], ['i_acc', '共用储能器的悬架数', '个']] },
-    { title: '制动与风载', desc: '按运输车辆、货物形状和线路实际情况填写。', fields: [['Mj_kNm', '车轮制动力矩', 'kN·m'], ['mu_road', '道路附着系数', ''], ['r_m', '车轮动力半径', 'm'], ['wind_level', '风力等级', 'select', Array.from({ length: 10 }, (_, i) => (i + 3) + '级')], ['terrain', '地面粗糙度类别', 'select', ['A', 'B', 'C', 'D'], 'A：海岸、沙漠；B：乡村、郊区；C：密集建筑市区；D：高层密集市区']] },
-    { title: '道路与计算口径', desc: '填写路线坡度和安全系数，并确认原书计算口径。', fields: [['tan_gamma_pct', '道路纵坡', '%'], ['tan_alpha_pct', '道路横坡', '%'], ['eps_pct', '两侧装载压力误差', '%'], ['k1', '倾覆安全系数', ''], ['k2', '悬架超载安全系数', ''], ['kc', '车辆荷载系数', ''], ['beta1_mode', '轮胎变形角取值口径', 'select', ['原书口径', '严格口径']], ['eval_boundary', '评价边界口径', 'select', ['原书口径', '严格口径']]] }
+    { title: '工程信息', desc: '填写项目名称和编制信息。', fields: [['case_name', '项目名称', 'text'], ['case_section', '运输路段', 'text'], ['case_date', '编制日期', 'date'], ['case_author', '编制人', 'text']] },
+    { title: '货物参数', desc: '按货物资料填写尺寸、质量和重心。', fields: [['m1_t', '货物质量', 't'], ['cargo_L', '货物长度', 'm'], ['cargo_W', '货物宽度', 'm'], ['cargo_H', '货物高度 / 直径', 'm'], ['hg_m', '货物重心高出车板', 'm', '从车板上表面到货物重心的垂直距离'], ['shape', '货物截面形状', 'select', ['矩形（箱体、变压器等）', '圆形截面（化工反应器、油罐等）']]] },
+    { title: '挂车参数', desc: '按车辆说明书填写；不确定时联系车辆提供方。', fields: [['column_count', '悬架纵列数', 'select', ['2纵列', '3纵列', '4纵列'], '三、四纵列的计算正在完善，暂不可用于校核。'], ['m2_t', '挂车质量', 't'], ['d_m', '车板上表面离地高度', 'm'], ['H2_m', '挂车重心离地高度', 'm'], ['H0_m', '稳定面离地高度', 'm'], ['n', '挂车轴数', '轴'], ['a_m', '相邻轴距', 'm'], ['b_m', '左右纵列距', 'm'], ['Nmax_kN', '允许最大轴载', 'kN'], ['D_mm', '液压缸柱塞直径', 'mm'], ['hyd_c', '油压与支承力关系：常数项', 'kN'], ['hyd_lambda', '油压与支承力关系：系数', 'kN/MPa'], ['dmin_m', '无负荷时挂车最低高度', 'm'], ['s_tyre_m', '轮胎最大下沉量', 'm']] },
+    { title: '支承与编点', desc: '按实际油路选择编点；两组轴数之和应等于总轴数。', fields: [['mode', '编点方式', 'select', ['三点·一点在前两点在后', '三点·两点在前一点在后']], ['n1', '一点组轴数', '轴'], ['n2', '两点组轴数', '轴'], ['xg_mm', '重心纵向偏移', 'mm', '以挂车轴线中点为零，向前为正。'], ['yg_mm', '重心横向偏移', 'mm', '当前计算方法仅支持重心位于横向中心，请填写 0。'], ['manual', '手工输入合力位置', 'bool'], ...['xA', 'yA', 'xB', 'yB', 'xC', 'yC'].map(x => ['mp_' + x, '合力位置 ' + ({ 'xA': 'A点纵向', 'yA': 'A点横向', 'xB': 'B点纵向', 'yB': 'B点横向', 'xC': 'C点纵向', 'yC': 'C点横向' }[x]), 'mm', '以挂车轴线中点为原点；纵向向前、横向向右为正。'])] },
+    { title: '挂车受力与变形', desc: '按两个货物支点计算。刚度和限值须采用整车口径。', fields: [['beam_enabled', '挂车受力与变形计算', 'bool'], ['beam_front_m', '前货物支点位置', 'm', '从前端横梁向后测量；车架计算长度为轴数乘轴距。'], ['beam_rear_m', '后货物支点位置', 'm', '从前端横梁向后测量。'], ['beam_cargo_xg_mm', '货物重心纵向偏移', 'mm', '以挂车轴线中点为零，向前为正；请单独核对货物重心。'], ['beam_e_mpa', '弹性模量', 'MPa'], ['beam_i_mm4', '整车纵梁总惯性矩', 'mm⁴', '填写参与共同受力纵梁的总惯性矩，不能直接填单根梁数据。'], ['beam_positive_limit', '允许正弯矩', 'kN·m', '可留空；留空时只计算，不作限值判定。'], ['beam_negative_limit', '允许负弯矩', 'kN·m', '填写允许负弯矩的绝对值；可留空。'], ['beam_shear_limit', '允许剪力', 'kN', '可留空。'], ['beam_deflection_limit', '允许变形', 'mm', '可留空。']] },
+    { title: '轮胎与储能器', desc: '按实际轮胎和储能器参数填写。', fields: [['q_tyre', '单个悬架轮胎数', '个'], ['Kp_mm_per_kN', '轮胎荷载与下沉量的斜率', 'mm/kN'], ['tyre_rated_kN', '轮胎额定荷载', 'kN'], ['acc_on', '液压储能器', 'bool'], ['p0_MPa', '气囊初内压', 'MPa'], ['V0_L', '储能器容积', 'L'], ['i_acc', '共用储能器的悬架数', '个']] },
+    { title: '制动与风载', desc: '按车辆和线路条件填写。', fields: [['Mj_kNm', '车轮制动力矩', 'kN·m'], ['mu_road', '道路附着系数', ''], ['r_m', '车轮动力半径', 'm'], ['wind_level', '风力等级', 'select', Array.from({ length: 10 }, (_, i) => (i + 3) + '级')], ['terrain', '地面粗糙度类别', 'select', ['A', 'B', 'C', 'D'], 'A：海岸、沙漠；B：乡村、郊区；C：密集建筑市区；D：高层密集市区']] },
+    { title: '道路与计算口径', desc: '填写路线坡度和安全系数，选择计算口径。', fields: [['tan_gamma_pct', '道路纵坡', '%'], ['tan_alpha_pct', '道路横坡', '%'], ['eps_pct', '两侧装载压力误差', '%'], ['k1', '倾覆安全系数', ''], ['k2', '悬架超载安全系数', ''], ['kc', '车辆荷载系数', ''], ['beta1_mode', '轮胎变形角取值口径', 'select', ['原书口径', '严格口径']], ['eval_boundary', '评价边界口径', 'select', ['原书口径', '严格口径']]] }
 ];
 const guidance = [
-    ['建立项目记录', '先给本次运输方案起一个容易识别的名称。', ['项目名称会用于模型和导出文件命名。', '路段、日期和编制人可帮助查找与复核。']],
-    ['核对货物资料', '按设备图纸或货主提供的数据填写。', ['货物质量不包含挂车质量。', '重心高度从车板上表面向上测量。']],
-    ['核对车辆资料', '以实际车辆说明书和车辆提供方的数据为准。', ['轴数指轴线数；轴距指相邻轴线的距离。', '单位已标在每个输入项旁。']],
-    ['确定液压编点', '先向车辆操作人员确认实际回路连接。', ['一点组和两点组的轴数之和应等于总轴数。', '纵向偏移以车组中点为零，向前为正。']],
-    ['计算车架受力', '有车辆刚度和货物支点资料时，可启用此项。', ['两个支点位置从前端横梁向后测量。', '允许值留空时，软件只计算，不判定是否满足。']],
-    ['填写轮胎和储能器', '这些参数影响悬架和轮胎变形。', ['请按车辆的实际配置选择是否启用储能器。', '有关轮胎和储能器的数据可向车辆提供方索取。']],
-    ['确认运输环境', '按线路、天气及车辆资料确定这些参数。', ['风力等级按本次校核条件选择。', '地面类别说明可在选项下方查看。']],
-    ['检查路线与口径', '确认路线坡度和方案要求的安全系数。', ['坡度按百分数填写，例如 5% 填 5。', '所有参数确认后，点击“开始计算”。']]
+    ['建立项目记录', '填写项目名称，便于保存和查找。', ['项目名称会用于模型和导出文件命名。', '路段、日期和编制人可帮助查找与复核。']],
+    ['核对货物资料', '数据可从设备图纸或货主处取得。', ['货物质量不包含挂车质量。', '重心高度从车板上表面向上测量。']],
+    ['核对车辆资料', '数据以车辆说明书为准。', ['轴数指轴线数；轴距指相邻轴线的距离。', '单位已标在每个输入项旁。']],
+    ['确定液压编点', '向车辆操作人员确认实际油路连接。', ['一点组和两点组的轴数之和应等于总轴数。', '纵向偏移以车组中点为零，向前为正。']],
+    ['计算车架受力', '有车架刚度和支点资料时启用。', ['两个支点位置从前端横梁向后测量。', '允许值留空时，软件只计算，不判定是否满足。']],
+    ['填写轮胎和储能器', '轮胎和储能器参数影响车体倾斜。', ['请按车辆的实际配置选择是否启用储能器。', '有关轮胎和储能器的数据可向车辆提供方索取。']],
+    ['确认运输环境', '根据线路和车辆资料填写。', ['风力等级按本次校核条件选择。', '地面类别说明可在选项下方查看。']],
+    ['检查路线与口径', '按勘测资料和运输方案填写。', ['坡度按百分数填写，例如 5% 填 5。', '所有参数确认后，点击“开始计算。']]
 ];
 let model = {}, examples = [], page = 0, result = null, revision = 0, resultModel = null, changed = false, modelOrigin = 'example';
 const MODEL_FORMAT = 'wenxing-stability-model', MODEL_VERSION = 2;
@@ -148,7 +148,7 @@ function invalidate() { revision++; clearDrawings(); $('#input-error').hidden = 
 function updateGuide() {
     const visible = visibleFields(fields[page]), required = visible.filter(isRequired);
     const pending = required.filter(f => !!fieldProblem(f));
-    $('#guide-req-title').textContent = pending.length ? '必填项还需检查 ' + pending.length + ' 项' : '必填项已填写';
+    $('#guide-req-title').textContent = pending.length ? '待检查 ' + pending.length + ' 项' : '必填项已填写';
     $('#guide-list').innerHTML = visible.map(f => { const problem = fieldProblem(f), status = problem || (!isRequired(f) && !String(model[f[0]] ?? '').trim() ? '选填' : '已填写'); return `<li><button type="button" class="guide-field" data-guide-field="${esc(f[0])}" title="定位到${esc(f[1])}"><span class="nm">${esc(f[1])}</span><em>${esc(unitOf(f))}</em><i class="${problem ? '' : 'opt'}">${esc(status)}</i></button></li>`; }).join('');
 }
 $('#guide-list').onclick = e => { const b = e.target.closest('[data-guide-field]'); if (b) {
@@ -160,7 +160,7 @@ $('#guide-list').onclick = e => { const b = e.target.closest('[data-guide-field]
 } };
 function pageHint(group, count) {
     if (group.title === '挂车受力与变形' && count <= 2)
-        return '<div class="page-hint"><strong>本页可选：先做稳定性校核，需要时再算车架</strong><p>保持「关闭」时只做稳定性与塌点校核，不需要货物支点和车架刚度资料；改成「启用」后要填写两个货物支点位置、货物重心纵向偏移、弹性模量、整车纵梁总惯性矩，以及可选的允许弯矩、剪力和变形。</p><ul><li>允许值留空时，对应项显示「未校核」，不能当作合格。</li><li>惯性矩必须是整车口径，不能填入单根梁的数据。</li></ul></div>';
+        return '<div class="page-hint"><strong>车架受力计算</strong><p>关闭时仅计算稳定性和塌点。启用后，请填写支点位置、货物重心和车架刚度。</p><ul><li>未填允许值时，该项显示「未校核」。</li><li>惯性矩须采用整车口径。</li></ul></div>';
     if (count <= 2)
         return '<div class="page-hint"><strong>本页只有 ' + count + ' 项</strong><p>确认后点击「下一步」继续；其余参数在前面的步骤中填写。</p></div>';
     return '';
@@ -168,9 +168,9 @@ function pageHint(group, count) {
 function render() {
     let group = fields[page];
     const origins = {
-        example: ['参考案例', '案例参数仅供学习，请在实际校核前逐项核实并替换。'],
-        imported: ['项目模型', '请确认输入与本次运输方案、车辆及道路条件一致。'],
-        new: ['新建模型', '工程数值均为空，请按本项目的货物、车辆与道路资料逐项填写；空白项无法计算。']
+        example: ['参考案例', '案例仅供学习，实际计算前请替换全部参数。'],
+        imported: ['项目模型', '请核对本次运输方案的参数。'],
+        new: ['新建模型', '请按货物、车辆和道路资料填写。']
     };
     const origin = origins[modelOrigin] || origins.imported;
     $('#current-project').textContent = model.case_name || '未命名项目';
@@ -189,7 +189,7 @@ function render() {
     updateGuide();
     $('#example-bar').hidden = modelOrigin === 'new';
     $('.aside-help').style.display = modelOrigin === 'new' ? 'none' : '';
-    $('#guide-next').textContent = page < fields.length - 1 ? '完成本页后，继续填写“' + fields[page + 1].title + '”。' : '完成填写后开始计算，结果和图纸将在新页面显示。';
+    $('#guide-next').textContent = page < fields.length - 1 ? '下一步：' + fields[page + 1].title + '。' : '确认参数后开始计算。';
     $('#counter').textContent = `${page + 1} / ${fields.length}`;
     $('#form').innerHTML = visible.map(([key, label, type, extra, help]) => { let value = model[key] ?? (key === 'column_count' ? '2纵列' : key === 'beam_enabled' ? false : ''); let input = type === 'select' ? `<select id="field-${key}" data-key="${key}">${!extra.includes(String(value)) ? '<option value="">请选择</option>' : ''}${extra.map(v => `<option ${String(v) === String(value) ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>` : type === 'bool' ? `<select id="field-${key}" data-key="${key}">${typeof value !== 'boolean' ? '<option value="">请选择</option>' : ''}<option value="true" ${value === true ? 'selected' : ''}>启用</option><option value="false" ${value !== true ? 'selected' : ''}>关闭</option></select>` : `<input id="field-${key}" data-key="${key}" type="${type === 'text' || type === 'date' ? type : 'number'}" ${type !== 'text' && type !== 'date' ? 'step="any"' : ''} value="${esc(value)}">`; return `<div class="field${invalidKeys.has(key) ? ' invalid' : ''}" data-field="${key}"><label for="field-${key}">${esc(label)} ${!['select', 'bool', 'text', 'date'].includes(type) && type ? ' · ' + esc(type) : ''}</label>${input}${(typeof extra === 'string' || help) ? `<small>${esc(help || String(extra))}</small>` : ''}</div>`; }).join('');
     $('#form').insertAdjacentHTML('beforeend', pageHint(group, visible.length));
@@ -519,7 +519,7 @@ function openModal(view) {
     lastModalFocus = document.activeElement;
     $('#modal-foot').textContent = demo
         ? '示例参数不代表任何实际车辆或货物，禁止直接用于运输方案。'
-        : '操作说明与教材整理仅供学习和复核；实际计算应使用经确认的车辆、货物及路线资料。';
+        : '实际计算请使用经确认的货物、车辆和路线资料。';
     if (demo)
         $('#basis-body').innerHTML = demoHTML();
     else
@@ -581,8 +581,11 @@ $('#doc-search').oninput = () => {
     }
     const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
     const nodes = [];
-    while (walker.nextNode())
-        nodes.push(walker.currentNode);
+    while (walker.nextNode()) {
+        const node = walker.currentNode;
+        if (!node.parentElement?.closest('math'))
+            nodes.push(node);
+    }
     let count = 0, first = null;
     nodes.forEach(node => { const text = node.data, lower = text.toLocaleLowerCase(), q = query.toLocaleLowerCase(); let start = 0, index = lower.indexOf(q); if (index < 0)
         return; const fragment = document.createDocumentFragment(); while (index >= 0) {

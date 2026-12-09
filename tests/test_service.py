@@ -80,6 +80,13 @@ class HttpTests(unittest.TestCase):
         docs = json.loads(payload.removeprefix('window.STABILITY_DOCS=').strip().removesuffix(';'))
         self.assertEqual([d['id'] for d in docs], ['manual', 'intro', 'ch2', 'ch3', 'ch4'])
         self.assertIn('顶部搜索框', docs[0]['html'])
+        self.assertEqual(docs[2]['html'].count('class="math-equation"'), 3)
+        self.assertEqual(docs[3]['html'].count('class="math-equation"'), 4)
+        self.assertEqual(docs[4]['html'].count('class="math-equation"'), 4)
+        self.assertIn('<mfrac>', docs[3]['html'])
+        self.assertIn('<mfrac>', docs[4]['html'])
+        self.assertIn('<msub>', docs[2]['html'])
+        self.assertIn('<pre><code>', docs[3]['html'])  # 未转换的公式仍保留原文
         import re
         images = re.findall(r'src="(/docs-images/[^"]+)"', docs[1]['html'])
         self.assertEqual(len(images), 9)

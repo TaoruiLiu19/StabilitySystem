@@ -1,0 +1,2 @@
+Markdown>=3.5,<4
+latex2mathml>=3.77,<4
