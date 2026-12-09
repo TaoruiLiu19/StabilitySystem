@@ -72,7 +72,8 @@ def draw_support_plan(p, R, save_path="support_plan.png", dpi=CHART_DPI):
     ax.plot(xs, ys, color=EDGE_COLOR, lw=1.0, zorder=2)
 
     # ---- 悬架标记 ----
-    mk = suspension_markers(p["n"], p["a_m"], p["n1"], p["n2"], p["b_m"], p["mode"])
+    # Manual resultant coordinates do not specify the assignment of individual axles.
+    mk = [] if p.get("manual_points") else suspension_markers(p["n"], p["a_m"], p["n1"], p["n2"], p["b_m"], p["mode"])
     used = set()
     for (x_m, y_m, grp) in mk:
         px = -x_m * 1000.0     # 前在左
@@ -115,8 +116,8 @@ def draw_support_plan(p, R, save_path="support_plan.png", dpi=CHART_DPI):
     mx, my = -R["xg_mm"], R["yg_mm"]
     ax.plot(mx, my, marker="o", mfc=EDGE_COLOR, mec=EDGE_COLOR, ms=6.5, zorder=8)
 
-    # 稳定线：M 沿 y 方向到倾覆边（y = +b/2）
-    y_edge = b / 2.0
+    # Supported symmetric geometry: formula 3-3 gives the intersection at xg.
+    y_edge = R["ME_mm"]
     ax.plot([mx, mx], [my, y_edge], color=EDGE_COLOR, lw=1.0, ls="--", zorder=7)
     ax.annotate(f"ME = {R.get('ME_mm', 0):.0f} mm", (mx, (my + y_edge) / 2),
                 textcoords="offset points", xytext=(10, 0), fontsize=8.5, zorder=11,
@@ -153,7 +154,10 @@ def draw_support_plan(p, R, save_path="support_plan.png", dpi=CHART_DPI):
     ax.set_xlim(-xlim - pad_x * 0.8, xlim + pad_x * 0.8)
     ax.set_ylim(-ylim - pad_y * 0.8, ylim + pad_y * 0.8)
 
-    ax.set_title("图1  挂车液压支承编点平面图（俯视）", fontsize=12,
+    title = "图1  挂车液压支承编点平面图（俯视）"
+    if p.get("manual_points"):
+        title += "\n手工合力坐标；未显示悬架分组"
+    ax.set_title(title, fontsize=12,
                  fontweight="bold", pad=10)
     return _save(fig, save_path, dpi)
 
@@ -221,11 +225,11 @@ def draw_stability_3d(p, R, save_path="stability_3d.png", dpi=CHART_DPI):
 
     # ---- 风力 Fw（绿色，水平作用于 Q）----
     ax.annotate("", xy=(Qp[0] + 1.05, Qp[1] + 0.34), xytext=(Qp[0] + 0.06, Qp[1] + 0.02),
-                arrowprops=dict(arrowstyle="->", color="#2ca02c", lw=2.0), zorder=8)
+                arrowprops=dict(arrowstyle="->", color="#2a67b2", lw=2.0), zorder=8)
     ax.text(Qp[0] + 1.1, Qp[1] + 0.42, f"Fw = {R.get('Fw_kN', 0):.2f} kN",
-            fontsize=9, color="#2ca02c", fontweight="bold")
+            fontsize=9, color="#2a67b2", fontweight="bold")
     ax.text(Qp[0] + 0.1, Qp[1] - 0.22, "F", fontsize=11, fontweight="bold",
-            color="#2ca02c")
+            color="#2a67b2")
 
     # ---- 制动惯性力 Fj（橙色，沿 +x）----
     if R.get("Fj_kN", 0) > 0:

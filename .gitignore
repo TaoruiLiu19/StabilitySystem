@@ -9,3 +9,9 @@ venv/
 runtime.log
 output/
 *.spec.bak
+
+.tooling/
+
+node_modules/
+preview/
+.pr-staging/

@@ -148,6 +148,7 @@ def build_report(params, out, img1, img2):
     _h(doc, "一、计算依据与口径声明")
     for line in ACCEPTANCE_NOTE.split("\n"):
         _p(doc, line, 11)
+    _p(doc, "本报告采用原项目计算模型和历史参考资料，现行规范适用性尚未核实；结果须由具备相应能力的专业人员结合实际运输方案复核。", 11, True)
     sw = params.get("switches", {})
     _p(doc, f"本次计算口径：ψk 中 β1 取值 = {sw.get('beta1_mode', '原书口径')}；"
             f"评价边界 = {sw.get('eval_boundary', '原书口径')}", 11, True)

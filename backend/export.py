@@ -1,0 +1,38 @@
+"""Render legacy engineering diagrams and Word reports for the local API."""
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Lock
+from app.service import calculate_raw
+
+# Matplotlib's global state is not thread-safe.
+_RENDER_LOCK = Lock()
+
+def render(model, kind):
+    try:
+        from app.rendering.charts import draw_stability_3d
+        from app.rendering.cad import build_support_dxf, save_dxf, preview_dxf
+        if kind == 'report':
+            from app.rendering.report import build_report
+    except ImportError as exc:
+        raise ValueError('导出需要安装绘图和报告组件；请运行 python -m pip install -r requirements-export.txt') from exc
+    params, out = calculate_raw(model)
+    with _RENDER_LOCK, TemporaryDirectory() as tmp:
+        first = str(Path(tmp) / 'support.png')
+        second = str(Path(tmp) / 'forces.png')
+        if kind in ('support', 'report', 'support_dxf'):
+            cad = build_support_dxf(params, out['results'])
+            if kind == 'support_dxf':
+                dxf_path = Path(tmp) / 'support.dxf'
+                save_dxf(cad, dxf_path)
+                return dxf_path.read_bytes()
+            preview_dxf(cad, first)
+        if kind in ('forces', 'report'):
+            draw_stability_3d(params, out['results'], second)
+        if kind == 'support': return Path(first).read_bytes()
+        if kind == 'forces': return Path(second).read_bytes()
+        if kind == 'report':
+            data = BytesIO()
+            build_report(params, out, first, second).save(data)
+            return data.getvalue()
+        raise ValueError('未知导出类型')

@@ -593,10 +593,13 @@ class StabilitySolver:
         nu = math.acos(cosv)
         ED = AD * math.sin(nu)
         HD = p["d_m"] - p["dmin_m"] + p["s_tyre_m"]
-        if ED <= 0:
-            self._w("塌点几何退化：ED = 0")
-            return
-        arg = max(-1.0, min(1.0, HD / ED))
+        if ED <= 1e-9:
+            raise ValueError("塌点校核的支承几何退化，请检查编点坐标")
+        if HD <= 0:
+            raise ValueError("塌点下沉量必须大于零，请检查车板高度、最低高度和轮胎下沉量")
+        if HD > ED:
+            raise ValueError("塌点下沉量超过几何允许范围，请检查车板高度、最低高度和编点参数")
+        arg = HD / ED
         theta = math.asin(arg)
 
         AM = xA - self.xg
@@ -618,7 +621,7 @@ class StabilitySolver:
               round(Hp * 1000, 1), "mm", block="塌点稳定性")
         ok = self.H < Hp
         L.add("—", "塌点稳定性校核", "H < Hp",
-              f"{self.H*1000:.1f} mm < {Hp*1000:.1f} mm",
+              f"{self.H*1000:.1f} mm {'<' if ok else '≥'} {Hp*1000:.1f} mm",
               None, "", block="塌点稳定性",
               note="满足" if ok else "不满足：塌点后存在倾翻风险",
               level="ok" if ok else "danger")
