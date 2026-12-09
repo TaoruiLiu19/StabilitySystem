@@ -52,16 +52,40 @@ function visibleFields(group) {
     return group.fields.filter(([key]) => (!key.startsWith('mp_') || model.manual === true) && (!key.startsWith('beam_') || key === 'beam_enabled' || model.beam_enabled === true));
 }
 function isRequired(field) { return !OPTIONAL_KEYS.has(field[0]); }
-function isBlank(field) {
+const signedKeys = new Set(['tan_gamma_pct', 'tan_alpha_pct', 'xg_mm', 'yg_mm', 'beam_cargo_xg_mm', ...['xA', 'yA', 'xB', 'yB', 'xC', 'yC'].map(x => 'mp_' + x)]);
+const zeroKeys = new Set(['H0_m', 'hyd_c', 's_tyre_m', 'eps_pct', 'beam_front_m']);
+const integerKeys = new Set(['n', 'n1', 'n2', 'q_tyre', 'i_acc']);
+function fieldProblem(field) {
     const [key, , type] = field, value = model[key];
     if (type === 'bool')
-        return typeof value !== 'boolean';
-    if (type === 'select')
-        return value === undefined || value === null || value === '';
+        return typeof value === 'boolean' ? '' : '请选择';
+    if (type === 'select') {
+        if (value === undefined || value === null || value === '')
+            return '请选择';
+        if (key === 'column_count' && value !== '2纵列' && String(value) !== '2')
+            return '暂不支持';
+        return '';
+    }
     if (type === 'text' || type === 'date')
-        return !String(value ?? '').trim();
-    return value === undefined || value === null || String(value).trim() === '' || !Number.isFinite(Number(value));
+        return String(value ?? '').trim() || !isRequired(field) ? '' : '请填写';
+    if (value === undefined || value === null || String(value).trim() === '')
+        return isRequired(field) ? '请填写' : '';
+    const number = Number(value);
+    if (!Number.isFinite(number))
+        return '请输入有效数字';
+    if (integerKeys.has(key) && !Number.isInteger(number))
+        return '请输入整数';
+    if (!signedKeys.has(key) && (zeroKeys.has(key) ? number < 0 : number <= 0))
+        return zeroKeys.has(key) ? '不能小于零' : '必须大于零';
+    if (key === 'yg_mm' && number !== 0)
+        return '当前仅支持 0';
+    if (key === 'n2' && Number(model.n) > 0 && Number(model.n1) > 0 && Number(model.n1) + number !== Number(model.n))
+        return '两组轴数之和应等于总轴数';
+    if (key === 'beam_rear_m' && String(model.beam_front_m ?? '').trim() !== '' && number <= Number(model.beam_front_m))
+        return '必须大于前货物支点位置';
+    return '';
 }
+function isBlank(field) { return !!fieldProblem(field); }
 function unitOf(field) {
     const type = field[2];
     if (type === 'text')
@@ -72,14 +96,14 @@ function unitOf(field) {
         return '选择';
     return type || '—';
 }
-function missingOf(group) { return visibleFields(group).filter(field => isRequired(field) && isBlank(field)); }
+function missingOf(group) { return visibleFields(group).filter(field => !!fieldProblem(field)); }
 function showPageError(fieldsMissing) {
     const box = $('#page-error');
     if (!fieldsMissing.length) {
         box.hidden = true;
         return;
     }
-    box.textContent = '请先填写必填项：' + fieldsMissing.map(field => field[1]).join('、') + '（单位已在字段右侧标出）';
+    box.textContent = '请检查：' + fieldsMissing.map(field => field[1] + '（' + fieldProblem(field) + '）').join('、');
     box.hidden = false;
 }
 function validatePage() {
@@ -121,6 +145,19 @@ function friendlyError(message) {
 }
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function invalidate() { revision++; clearDrawings(); $('#input-error').hidden = true; changed = true; result = null; resultModel = null; $('#status').textContent = '参数已修改'; $('#status').className = 'status'; $('#result').innerHTML = '<div class="empty-icon">↗</div><h3>参数已修改</h3><p>请重新计算，以查看与当前参数对应的结果。</p>'; }
+function updateGuide() {
+    const visible = visibleFields(fields[page]), required = visible.filter(isRequired);
+    const pending = required.filter(f => !!fieldProblem(f));
+    $('#guide-req-title').textContent = pending.length ? '必填项还需检查 ' + pending.length + ' 项' : '必填项已填写';
+    $('#guide-list').innerHTML = visible.map(f => { const problem = fieldProblem(f), status = problem || (!isRequired(f) && !String(model[f[0]] ?? '').trim() ? '选填' : '已填写'); return `<li><button type="button" class="guide-field" data-guide-field="${esc(f[0])}" title="定位到${esc(f[1])}"><span class="nm">${esc(f[1])}</span><em>${esc(unitOf(f))}</em><i class="${problem ? '' : 'opt'}">${esc(status)}</i></button></li>`; }).join('');
+}
+$('#guide-list').onclick = e => { const b = e.target.closest('[data-guide-field]'); if (b) {
+    const input = $('#field-' + b.dataset.guideField);
+    if (input) {
+        input.focus();
+        input.scrollIntoView({ block: 'nearest' });
+    }
+} };
 function pageHint(group, count) {
     if (group.title === '挂车受力与变形' && count <= 2)
         return '<div class="page-hint"><strong>本页可选：先做稳定性校核，需要时再算车架</strong><p>保持「关闭」时只做稳定性与塌点校核，不需要货物支点和车架刚度资料；改成「启用」后要填写两个货物支点位置、货物重心纵向偏移、弹性模量、整车纵梁总惯性矩，以及可选的允许弯矩、剪力和变形。</p><ul><li>允许值留空时，对应项显示「未校核」，不能当作合格。</li><li>惯性矩必须是整车口径，不能填入单根梁的数据。</li></ul></div>';
@@ -149,7 +186,7 @@ function render() {
     $('#guide-text').textContent = guidance[page][1];
     const visible = visibleFields(group), required = visible.filter(isRequired), optional = visible.filter(f => !isRequired(f));
     $('#guide-req-title').textContent = '本页必填 ' + required.length + ' 项（含单位）';
-    $('#guide-list').innerHTML = required.map(f => `<li><span class="nm">${esc(f[1])}</span><em>${esc(unitOf(f))}</em><i>必填</i></li>`).join('') + optional.map(f => `<li class="opt"><span class="nm">${esc(f[1])}</span><em>${esc(unitOf(f))}</em><i class="opt">选填</i></li>`).join('');
+    updateGuide();
     $('#example-bar').hidden = modelOrigin === 'new';
     $('.aside-help').style.display = modelOrigin === 'new' ? 'none' : '';
     $('#guide-next').textContent = page < fields.length - 1 ? '完成本页后，继续填写“' + fields[page + 1].title + '”。' : '完成填写后开始计算，结果和图纸将在新页面显示。';
@@ -164,15 +201,23 @@ $('#nav').onclick = e => { let b = e.target.closest('[data-page]'); if (b) {
     render();
 } };
 $('#form').oninput = e => { let key = e.target.dataset.key; if (!key)
-    return; model[key] = ['manual', 'acc_on', 'beam_enabled'].includes(key) ? e.target.value === 'true' : e.target.value; invalidate(); if (invalidKeys.delete(key)) {
-    const wrap = e.target.closest('.field');
-    if (wrap)
-        wrap.classList.remove('invalid');
-    if (!invalidKeys.size)
-        $('#page-error').hidden = true;
+    return; model[key] = ['manual', 'acc_on', 'beam_enabled'].includes(key) ? e.target.value === 'true' : e.target.value; invalidate(); if (invalidKeys.has(key)) {
+    const field = visibleFields(fields[page]).find(f => f[0] === key);
+    if (field && !fieldProblem(field)) {
+        invalidKeys.delete(key);
+        const wrap = e.target.closest('.field');
+        if (wrap)
+            wrap.classList.remove('invalid');
+    }
+    showPageError(visibleFields(fields[page]).filter(f => invalidKeys.has(f[0])));
 } if (key === 'case_name')
     $('#current-project').textContent = e.target.value || '未命名项目'; if (key === 'manual' || key === 'beam_enabled')
-    render(); };
+    render();
+else {
+    updateGuide();
+    if (invalidKeys.size)
+        showPageError(visibleFields(fields[page]).filter(f => invalidKeys.has(f[0])));
+} };
 $('#prev').onclick = () => { $('#page-error').hidden = true; if (page > 0) {
     page--;
     render();
@@ -309,7 +354,7 @@ async function run() {
         button.innerHTML = '开始计算 <span>→</span>';
     }
 }
-function showResult() { let r = result.results; const state = r.level === '不足' ? 'fail' : (r.lateral_ok === false ? 'warn' : 'ok'); const verdict = state === 'ok' ? '校核通过' : state === 'warn' ? '需复核横坡' : '不满足'; let metric = (label, key, unit) => `<div class="metric">${label}<strong>${typeof r[key] === 'number' ? r[key].toFixed(2) : '—'} ${unit}</strong></div>`; $('#status').textContent = '计算完成'; $('#status').className = 'status done'; $('#result').innerHTML = `<span class="result-verdict ${state}">${verdict}</span><div class="result-level ${state}"><small>稳定性评价</small><br><strong>${esc(r.level === '不足' ? '稳定性不足' : (r.level || '—') + ' 级')}</strong><p>${esc(r.level_desc || '')}</p></div>${r.lateral_ok === false ? '<div class="warnings"><strong>当前道路横坡未满足计算条件，请检查运输条件并复核方案。</strong></div>' : ''}<div class="metrics">${metric('允许横坡', 'ak_deg', '°')}${metric('允许横倾角', 'psik_deg', '°')}${metric('组合重心高度', 'H_mm', 'mm')}${metric('几何稳定角', 'phi_deg', '°')}${metric('塌点临界重心高度', 'Hp_mm', 'mm')}${metric('塌点后倾斜角', 'theta_deg', '°')}</div><div class="collapse-result ${r.collapse_ok === true ? 'ok' : 'warn'}"><strong>塌点校核：${r.collapse_ok === true ? '满足' : r.collapse_ok === false ? '不满足' : '无法判定'}</strong><span>按原书三点支承、C 点失去支承的工况计算。</span></div>${result.warnings.length ? `<div class="warnings"><strong>计算提示</strong><ul>${result.warnings.map(w => `<li>${esc(friendlyError(w).replace(/β1/g, '轮胎变形角').replace(/β2/g, '储能器倾斜角'))}</li>`).join('')}</ul></div>` : ''}${beamSummary(r.structural)}<div class="result-advice">${(r.level_advice || []).length ? `<strong>控制建议</strong><ul>${r.level_advice.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}<p>图纸与完整计算过程显示在下方。</p></div><div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="support">导出编点图 ↓</button><button class="text-button" data-export="support_dxf">导出 CAD 图纸 ↓</button><button class="text-button" data-export="forces">导出受力图 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`; $('#export-result').onclick = () => download(safeName(resultModel.case_name) + '-计算结果.json', result); document.querySelectorAll('[data-export]').forEach(b => b.onclick = () => exportFile(b)); }
+function showResult() { let r = result.results; const state = r.level === '不足' ? 'fail' : (r.lateral_ok === false ? 'warn' : 'ok'); const verdict = state === 'ok' ? '稳定性评价已完成' : state === 'warn' ? '需复核横坡' : '稳定性不足'; let metric = (label, key, unit) => `<div class="metric">${label}<strong>${typeof r[key] === 'number' ? r[key].toFixed(2) : '—'} ${unit}</strong></div>`; $('#status').textContent = '计算完成'; $('#status').className = 'status done'; $('#result').innerHTML = `<span class="result-verdict ${state}">${verdict}</span><div class="result-level ${state}"><small>稳定性评价</small><br><strong>${esc(r.level === '不足' ? '稳定性不足' : (r.level || '—') + ' 级')}</strong><p>${esc(r.level_desc || '')}</p></div>${r.lateral_ok === false ? '<div class="warnings"><strong>当前道路横坡未满足计算条件，请检查运输条件并复核方案。</strong></div>' : ''}<div class="metrics">${metric('允许横坡', 'ak_deg', '°')}${metric('允许横倾角', 'psik_deg', '°')}${metric('组合重心高度', 'H_mm', 'mm')}${metric('几何稳定角', 'phi_deg', '°')}${metric('塌点临界重心高度', 'Hp_mm', 'mm')}${metric('塌点后倾斜角', 'theta_deg', '°')}</div><div class="collapse-result ${r.collapse_ok === true ? 'ok' : 'warn'}"><strong>塌点校核：${r.collapse_ok === true ? '满足' : r.collapse_ok === false ? '不满足' : '无法判定'}</strong><span>按原书三点支承、C 点失去支承的工况计算。</span></div>${result.warnings.length ? `<div class="warnings"><strong>计算提示</strong><ul>${result.warnings.map(w => `<li>${esc(friendlyError(w).replace(/β1/g, '轮胎变形角').replace(/β2/g, '储能器倾斜角'))}</li>`).join('')}</ul></div>` : ''}${beamSummary(r.structural)}<div class="result-advice">${(r.level_advice || []).length ? `<strong>控制建议</strong><ul>${r.level_advice.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}<p>图纸与完整计算过程显示在下方。</p></div><div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="support">导出编点图 ↓</button><button class="text-button" data-export="support_dxf">导出 CAD 图纸 ↓</button><button class="text-button" data-export="forces">导出受力图 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`; $('#export-result').onclick = () => download(safeName(resultModel.case_name) + '-计算结果.json', result); document.querySelectorAll('[data-export]').forEach(b => b.onclick = () => exportFile(b)); }
 function beamSummary(b) {
     if (!b)
         return '<div class="result-advice"><strong>挂车受力与变形</strong><p>本次未启用计算。可在参数页开启，并填写货物支点及车架刚度。</p></div>';
@@ -444,6 +489,7 @@ function demoHTML() {
     return '<div class="demo-list">' + examples.map((ex, i) => `<article class="demo-item"><div><strong>${esc(ex.name)}</strong><p>${esc(demoNote(ex.name))}</p></div><button class="button primary" type="button" data-demo="${i}">载入</button></article>`).join('') + '</div>';
 }
 let basisIndex = 0;
+let lastModalFocus = null;
 function renderBasis() {
     const tabs = $('#basis-tabs'), body = $('#basis-body');
     if (!basisDocs.length) {
@@ -456,23 +502,34 @@ function renderBasis() {
     tabs.innerHTML = basisDocs.map((doc, i) => `<button type="button" role="tab" aria-selected="${i === basisIndex}" data-doc="${i}" class="${i === basisIndex ? 'active' : ''}">${esc(doc.title)}</button>`).join('');
     body.innerHTML = basisDocs[basisIndex].html;
     body.scrollTop = 0;
+    $('#doc-search').value = '';
+    $('#doc-search-status').textContent = '';
+    const headings = Array.from(body.querySelectorAll('h2'));
+    $('#doc-toc').innerHTML = headings.map((h, i) => `<button type="button" data-doc-heading="${i}">${esc(h.textContent)}</button>`).join('');
 }
 function openModal(view) {
     const demo = view === 'demo';
-    $('#modal-kicker').textContent = demo ? '设置 · 示例演示' : '设置 · 参考依据';
-    $('#modal-title').textContent = demo ? '内置算例' : '教材整理稿';
-    $('#modal-sub').textContent = demo ? '载入后可查看完整计算过程；示例数值仅用于学习。' : '内置在本软件中，离线也能查看。';
+    $('#modal-kicker').textContent = demo ? '设置 · 示例演示' : '使用帮助 · 文档';
+    $('#modal-title').textContent = demo ? '内置算例' : '使用手册与参考资料';
+    $('#modal-sub').textContent = demo ? '载入后可查看完整计算过程；示例数值仅用于学习。' : '按主题选择文档，可使用目录和搜索定位内容。';
     $('#basis-tabs').hidden = demo;
+    $('#doc-tools').hidden = demo;
+    $('#doc-toc').hidden = demo;
+    $('#doc-layout').classList.toggle('demo-layout', demo);
+    lastModalFocus = document.activeElement;
     $('#modal-foot').textContent = demo
         ? '示例参数不代表任何实际车辆或货物，禁止直接用于运输方案。'
-        : '以上为教材第二、三、四章的逐页整理稿。计算口径、适用条件及已知校勘以文档内【整理者注】为准；结果仍需结合车辆资料与运输方案由专业人员复核。';
+        : '操作说明与教材整理仅供学习和复核；实际计算应使用经确认的车辆、货物及路线资料。';
     if (demo)
         $('#basis-body').innerHTML = demoHTML();
     else
         renderBasis();
     $('#basis-modal').hidden = false;
+    $('#basis-modal button[data-modal-close]').focus();
 }
-function closeBasis() { $('#basis-modal').hidden = true; }
+function closeBasis() { if ($('#basis-modal').hidden)
+    return; $('#basis-modal').hidden = true; lastModalFocus?.focus(); }
+$('#open-manual').onclick = () => { basisIndex = 0; openModal('basis'); };
 const settingsMenu = $('#settings-menu');
 function closeMenu() { settingsMenu.hidden = true; $('#settings').setAttribute('aria-expanded', 'false'); }
 $('#settings').onclick = e => {
@@ -502,12 +559,47 @@ $('#basis-modal').addEventListener('click', e => {
         renderBasis();
         return;
     }
+    const heading = target.closest('[data-doc-heading]');
+    if (heading) {
+        const h = $('#basis-body').querySelectorAll('h2')[Number(heading.dataset.docHeading)];
+        if (h)
+            h.scrollIntoView({ block: 'start' });
+        return;
+    }
     const demo = target.closest('[data-demo]');
     if (demo) {
         closeBasis();
         loadExample(Number(demo.dataset.demo) || 0);
     }
 });
+$('#doc-search').oninput = () => {
+    const body = $('#basis-body'), query = String($('#doc-search').value).trim();
+    body.innerHTML = basisDocs[basisIndex].html;
+    if (!query) {
+        $('#doc-search-status').textContent = '';
+        return;
+    }
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode())
+        nodes.push(walker.currentNode);
+    let count = 0, first = null;
+    nodes.forEach(node => { const text = node.data, lower = text.toLocaleLowerCase(), q = query.toLocaleLowerCase(); let start = 0, index = lower.indexOf(q); if (index < 0)
+        return; const fragment = document.createDocumentFragment(); while (index >= 0) {
+        fragment.appendChild(document.createTextNode(text.slice(start, index)));
+        const mark = document.createElement('mark');
+        mark.textContent = text.slice(index, index + q.length);
+        fragment.appendChild(mark);
+        if (!first)
+            first = mark;
+        count++;
+        start = index + q.length;
+        index = lower.indexOf(q, start);
+    } fragment.appendChild(document.createTextNode(text.slice(start))); node.replaceWith(fragment); });
+    $('#doc-search-status').textContent = count ? '找到 ' + count + ' 处' : '没有找到';
+    if (first)
+        first.scrollIntoView({ block: 'center' });
+};
 document.addEventListener('keydown', e => { if (e.key === 'Escape') {
     closeBasis();
     closeMenu();

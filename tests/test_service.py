@@ -73,6 +73,22 @@ class HttpTests(unittest.TestCase):
         with urlopen(self.url + '/api/examples') as r: self.assertEqual(len(json.load(r)), 3)
         req = Request(self.url + '/api/calculate', data=json.dumps(sample()).encode(), headers={'Content-Type':'application/json'})
         with urlopen(req) as r: self.assertIn('results', json.load(r))
+
+    def test_bundled_manual_and_illustrations(self):
+        with urlopen(self.url + '/docs.js') as response:
+            payload = response.read().decode('utf-8')
+        docs = json.loads(payload.removeprefix('window.STABILITY_DOCS=').strip().removesuffix(';'))
+        self.assertEqual([d['id'] for d in docs], ['manual', 'intro', 'ch2', 'ch3', 'ch4'])
+        self.assertIn('顶部搜索框', docs[0]['html'])
+        import re
+        images = re.findall(r'src="(/docs-images/[^"]+)"', docs[1]['html'])
+        self.assertEqual(len(images), 9)
+        for image in images:
+            with urlopen(self.url + image) as response:
+                self.assertTrue(response.read().startswith(b'\x89PNG\r\n\x1a\n'))
+        with self.assertRaises(HTTPError) as error:
+            urlopen(self.url + '/docs-images/not-allowed.png')
+        self.assertEqual(error.exception.code, 404)
     def test_invalid_request_and_cross_origin(self):
         for origin, payload, code in [(None, b'{}', 400), ('http://evil.example', b'{}', 403)]:
             headers={'Content-Type':'application/json'}

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>稳行 · 运输稳定性校核</title><link rel="stylesheet" href="/style.css"></head>
 <body>
-<header class="top"><div class="brand"><span class="brand-icon">稳</span><div><strong>稳行</strong><small>大件运输稳定性校核</small></div></div><div class="top-actions"><button id="new-model" class="button secondary" type="button">新建模型</button><label class="button secondary file-button">打开模型<input id="file" type="file" accept=".stab_model,.json" hidden></label><button id="save" class="button secondary">保存模型</button><div class="settings-wrap"><button id="settings" class="button ghost" type="button" aria-haspopup="menu" aria-expanded="false">设置</button><div class="settings-menu" id="settings-menu" role="menu" hidden><button type="button" role="menuitem" data-menu="basis"><strong>参考依据</strong><small>教材第二、三、四章整理稿</small></button><button type="button" role="menuitem" data-menu="demo"><strong>示例演示</strong><small>内置算例，可一键载入</small></button></div></div></div></header>
+<header class="top"><div class="brand"><span class="brand-icon">稳</span><div><strong>稳行</strong><small>大件运输稳定性校核</small></div></div><div class="top-actions"><button id="open-manual" class="button secondary" type="button">使用手册</button><button id="new-model" class="button secondary" type="button">新建模型</button><label class="button secondary file-button">打开模型<input id="file" type="file" accept=".stab_model,.json" hidden></label><button id="save" class="button secondary">保存模型</button><div class="settings-wrap"><button id="settings" class="button ghost" type="button" aria-haspopup="menu" aria-expanded="false">设置</button><div class="settings-menu" id="settings-menu" role="menu" hidden><button type="button" role="menuitem" data-menu="basis"><strong>参考依据</strong><small>教材第二、三、四章整理稿</small></button><button type="button" role="menuitem" data-menu="demo"><strong>示例演示</strong><small>内置算例，可一键载入</small></button></div></div></div></header>
 <div class="layout"><aside><div class="aside-label">校核流程</div><nav id="nav" aria-label="参数填写步骤"></nav><div class="aside-help"><strong>首次使用</strong><p>载入参考案例，了解填写方式。实际校核前，请替换为本次运输的参数。</p><button class="text-button" id="load-example">载入参考案例 <span>→</span></button></div></aside>
 <main><section id="input-page"><div class="page-head"><div><div class="eyebrow">运输方案 / 稳定性校核</div><h1>运输稳定性校核</h1><p>依次填写货物、车辆和道路条件，查看计算结果与控制建议。</p></div><div class="page-head-actions"><div class="project-indicator"><span>当前项目</span><strong id="current-project">未命名项目</strong></div><button class="button primary" id="calculate" type="button">开始计算 <span>→</span></button></div></div>
 <div class="notice"><span class="notice-icon">i</span><div><strong id="model-origin">参考案例</strong><p id="model-origin-desc">案例参数仅供学习，请在实际校核前逐项核实并替换。</p></div></div>
@@ -16,13 +16,13 @@
 </section><div class="reference">计算依据：《公路大件运输技术》第二、三、四章。详细适用条件及计算口径请参阅项目文档。</div></main></div>
 <div class="modal" id="basis-modal" hidden>
   <div class="modal-mask" data-modal-close></div>
-  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="basis-title">
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <div class="modal-head">
       <div><div class="section-kicker" id="modal-kicker">设置 · 参考依据</div><h2 id="modal-title">教材整理稿</h2><p id="modal-sub">内置在本软件中，离线也能查看。</p></div>
       <button class="button secondary" type="button" data-modal-close>关闭</button>
     </div>
     <div class="modal-tabs" id="basis-tabs" role="tablist" hidden></div>
-    <div class="modal-body" id="basis-body"></div>
+    <div class="doc-tools" id="doc-tools"><input id="doc-search" type="search" placeholder="搜索当前文档" aria-label="搜索当前文档"><span id="doc-search-status" aria-live="polite"></span></div><div class="doc-layout" id="doc-layout"><nav class="doc-toc" id="doc-toc" aria-label="文档目录"></nav><div class="modal-body" id="basis-body"></div></div>
     <p class="modal-foot" id="modal-foot">以上为教材第二、三、四章的逐页整理稿。计算口径、适用条件及已知校勘以文档内【整理者注】为准；结果仍需结合车辆资料与运输方案由专业人员复核。</p>
   </div>
 </div>

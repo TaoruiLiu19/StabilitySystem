@@ -18,6 +18,8 @@ DOCS = ROOT / 'docs'
 OUT = ROOT / 'frontend' / 'docs.js'
 
 SOURCES = [
+    ('manual', '使用手册', '用户手册.md'),
+    ('intro', '图解入门', '教学_这套软件在算什么.md'),
     ('ch2', '第二章 液压支承与轴载', '第二章_液压支承与轴载_整理.md'),
     ('ch3', '第三章 运输稳定性', '第三章_运输稳定性_整理.md'),
     ('ch4', '第四章 挂车受力与变形', '第四章_挂车受力与变形_整理.md'),
@@ -29,7 +31,8 @@ def build():
     for key, title, name in SOURCES:
         path = DOCS / name
         text = io.open(path, encoding='utf-8').read()
-        html = markdown.markdown(text, extensions=['tables', 'sane_lists'])
+        html = markdown.markdown(text, extensions=['tables', 'sane_lists', 'fenced_code'])
+        html = html.replace('src="images/', 'src="/docs-images/')
         items.append({'id': key, 'title': title, 'html': html})
     payload = 'window.STABILITY_DOCS=' + json.dumps(items, ensure_ascii=False, separators=(',', ':')) + ';\n'
     io.open(OUT, 'w', encoding='utf-8', newline='\n').write(payload)
