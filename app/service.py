@@ -71,6 +71,12 @@ def parse_model(model):
 def calculate_raw(model):
     p = parse_model(model)
     out = StabilitySolver(p).run()
+    enabled = model.get('beam_enabled', False)
+    if not isinstance(enabled, bool):
+        raise ValueError('挂车受力与变形开关必须为布尔值')
+    if enabled:
+        from app.core.beam import calculate_beam
+        out['results']['structural'] = calculate_beam(p, model, out['steps'])
     return p, out
 
 def calculate(model):

@@ -18,6 +18,17 @@ def sample():
     return json.loads(EXAMPLES[0].read_text(encoding='utf-8-sig'))
 
 class ServiceTests(unittest.TestCase):
+    def test_structural_calculation_is_part_of_shared_service(self):
+        model = sample()
+        length = float(model['a_m']) * int(model['n'])
+        model.update(beam_enabled=True, beam_front_m=length/4,
+                     beam_rear_m=length*3/4, beam_cargo_xg_mm=0,
+                     beam_e_mpa=200000, beam_i_mm4=1e10)
+        result = calculate(model)
+        self.assertIn('structural', result['results'])
+        self.assertTrue(any(step['block'] == '挂车受力与变形' for step in result['steps']))
+        json.dumps(result, allow_nan=False)
+
     def test_all_original_examples_run(self):
         self.assertEqual(len(EXAMPLES), 3)
         for path in EXAMPLES:
