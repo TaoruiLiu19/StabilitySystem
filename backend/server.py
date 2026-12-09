@@ -28,7 +28,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/examples':
             self.json_response(200, [{'name': p.stem, 'model': json.loads(p.read_text(encoding='utf-8-sig'))} for p in EXAMPLES])
             return
-        files = {'/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css'}
+        files = {'/': 'index.html', '/app.js': 'app.js', '/docs.js': 'docs.js', '/style.css': 'style.css'}
         if path not in files:
             self.send_error(404); return
         file = FRONTEND / files[path]

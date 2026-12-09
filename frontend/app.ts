@@ -24,6 +24,74 @@ const guidance = [
 ];
 let model: Model = {}, examples: Array<{name: string, model: Model}> = [], page=0, result: any = null, revision=0, resultModel: Model | null = null, changed=false, modelOrigin='example';
 
+const MODEL_FORMAT = 'wenxing-stability-model', MODEL_VERSION = 2;
+function todayISO(): string { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+// 新建模型只预置"结构性"选项，工程数值一律留空，避免误用示例数值直接计算。
+function blankModel(): Model {
+  return {format: MODEL_FORMAT, schema_version: MODEL_VERSION, case_date: todayISO(),
+    column_count: '2纵列', mode: '三点·一点在前两点在后', shape: '矩形（箱体、变压器等）',
+    manual: false, beam_enabled: false, acc_on: false, yg_mm: '0',
+    beta1_mode: '原书口径', eval_boundary: '原书口径'};
+}
+
+// 读入模型后补齐结构性默认值：旧模型可能没有 manual / beam_enabled / acc_on 等键。
+function normalizeModel(input: Model): Model {
+  const m: Model = {...input};
+  for(const key of ['manual','beam_enabled','acc_on']) if(typeof m[key]!=='boolean') m[key]=m[key]===true||m[key]==='true';
+  if(!m.column_count) m.column_count='2纵列';
+  if(!m.mode) m.mode='三点·一点在前两点在后';
+  if(!m.shape) m.shape='矩形（箱体、变压器等）';
+  if(m.yg_mm===undefined||m.yg_mm===null||m.yg_mm==='') m.yg_mm='0';
+  return m;
+}
+
+// ---- 逐页必填校验：没填不给翻页 ----
+let invalidKeys = new Set<string>();
+const OPTIONAL_KEYS = new Set(['case_section','case_author','beam_positive_limit','beam_negative_limit','beam_shear_limit','beam_deflection_limit']);
+function visibleFields(group: Group): Field[] {
+  return group.fields.filter(([key])=>(!key.startsWith('mp_')||model.manual===true)&&(!key.startsWith('beam_')||key==='beam_enabled'||model.beam_enabled===true));
+}
+function isRequired(field: Field): boolean { return !OPTIONAL_KEYS.has(field[0]); }
+function isBlank(field: Field): boolean {
+  const [key,,type]=field, value=model[key];
+  if(type==='bool') return typeof value!=='boolean';
+  if(type==='select') return value===undefined||value===null||value==='';
+  if(type==='text'||type==='date') return !String(value??'').trim();
+  return value===undefined||value===null||String(value).trim()===''||!Number.isFinite(Number(value));
+}
+function unitOf(field: Field): string {
+  const type=field[2];
+  if(type==='text') return '文字';
+  if(type==='date') return '日期';
+  if(type==='select'||type==='bool') return '选择';
+  return type || '—';
+}
+function missingOf(group: Group): Field[] { return visibleFields(group).filter(field=>isRequired(field)&&isBlank(field)); }
+function showPageError(fieldsMissing: Field[]): void {
+  const box=$('#page-error');
+  if(!fieldsMissing.length){ box.hidden=true; return; }
+  box.textContent='请先填写必填项：'+fieldsMissing.map(field=>field[1]).join('、')+'（单位已在字段右侧标出）';
+  box.hidden=false;
+}
+function validatePage(): boolean {
+  const missing=missingOf(fields[page]);
+  invalidKeys=new Set(missing.map(field=>field[0]));
+  render(); showPageError(missing);
+  if(missing.length){ const first=$('#field-'+missing[0][0]); if(first) first.focus(); return false }
+  return true;
+}
+function validateAll(): number {
+  for(let i=0;i<fields.length;i++){
+    const missing=missingOf(fields[i]);
+    if(missing.length){
+      page=i; invalidKeys=new Set(missing.map(field=>field[0])); render(); showPageError(missing);
+      const first=$('#field-'+missing[0][0]); if(first) first.focus();
+      return i;
+    }
+  }
+  invalidKeys=new Set(); $('#page-error').hidden=true; return -1;
+}
+
 const fieldNames: Record<string,string> = Object.fromEntries(fields.flatMap(group=>group.fields.map(field=>[field[0],field[1]])));
 function plainTitle(title: string): string { return title.replace(/\s+[A-Za-z][A-Za-z0-9_]*(?=\s|（|$)/g, token => /^[ABC]$/.test(token.trim()) ? token : '').replace(/[α-ωΑ-Ω][a-zA-Z0-9]*/g, '').replace(/\s+/g, ' ').trim(); }
 function friendlyError(message: string): string {
@@ -32,22 +100,43 @@ function friendlyError(message: string): string {
 }
 const esc = s => String(s??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function invalidate(){revision++;clearDrawings();$('#input-error').hidden=true;changed=true;result=null;resultModel=null; $('#status').textContent='参数已修改';$('#status').className='status';$('#result').innerHTML='<div class="empty-icon">↗</div><h3>参数已修改</h3><p>请重新计算，以查看与当前参数对应的结果。</p>';}
-function render(){let group=fields[page]; $('#current-project').textContent=model.case_name || '未命名项目'; $('#model-origin').textContent=modelOrigin==='example' ? '参考案例' : '项目模型'; $('#model-origin-desc').textContent=modelOrigin==='example' ? '案例参数仅供学习，请在实际校核前逐项核实并替换。' : '请确认输入与本次运输方案、车辆及道路条件一致。'; $('.notice').classList.toggle('imported',modelOrigin!=='example'); $('#progress').style.width=((page+1)/fields.length*100)+'%';$('#nav').innerHTML=fields.map((x,i)=>`<button type="button" class="${i===page?'active':''}" data-page="${i}"><span>${String(i+1).padStart(2,'0')}</span>${x.title}</button>`).join('');$('#step-label').textContent='步骤 '+String(page+1).padStart(2,'0');$('#step-title').textContent=group.title;$('#step-desc').textContent=group.desc;$('#guide-title').textContent=guidance[page][0];$('#guide-text').textContent=guidance[page][1];$('#guide-list').innerHTML=(guidance[page][2] as string[]).map(x=>`<li>${esc(x)}</li>`).join('');$('#guide-next').textContent=page<fields.length-1?'完成本页后，继续填写“'+fields[page+1].title+'”。':'完成填写后开始计算，结果和图纸将在新页面显示。';$('#counter').textContent=`${page+1} / ${fields.length}`;
-$('#form').innerHTML=group.fields.filter(([key])=>(!key.startsWith('mp_') || model.manual===true) && (!key.startsWith('beam_') || key==='beam_enabled' || model.beam_enabled===true)).map(([key,label,type,extra,help])=>{let value=model[key]??(key==='column_count'?'2纵列':key==='beam_enabled'?false:'');let input=type==='select'?`<select id="field-${key}" data-key="${key}">${!(extra as string[]).includes(String(value))?'<option value="">请选择</option>':''}${(extra as string[]).map(v=>`<option ${String(v)===String(value)?'selected':''}>${esc(v)}</option>`).join('')}</select>`:type==='bool'?`<select id="field-${key}" data-key="${key}">${typeof value!=='boolean'?'<option value="">请选择</option>':''}<option value="true" ${value===true?'selected':''}>启用</option><option value="false" ${value!==true?'selected':''}>关闭</option></select>`:`<input id="field-${key}" data-key="${key}" type="${type==='text'||type==='date'?type:'number'}" ${type!=='text'&&type!=='date'?'step="any"':''} value="${esc(value)}">`;return `<div class="field"><label for="field-${key}">${esc(label)} ${!['select','bool','text','date'].includes(type)&&type?' · '+esc(type):''}</label>${input}${(typeof extra==='string'||help)?`<small>${esc(help || String(extra))}</small>`:''}</div>`}).join('');$('#prev').disabled=page===0;$('#next').textContent=page===fields.length-1?'开始计算 →':'下一步 →';}
+
+function pageHint(group: Group, count: number): string {
+  if(group.title==='挂车受力与变形' && count<=2) return '<div class="page-hint"><strong>本页可选：先做稳定性校核，需要时再算车架</strong><p>保持「关闭」时只做稳定性与塌点校核，不需要货物支点和车架刚度资料；改成「启用」后要填写两个货物支点位置、货物重心纵向偏移、弹性模量、整车纵梁总惯性矩，以及可选的允许弯矩、剪力和变形。</p><ul><li>允许值留空时，对应项显示「未校核」，不能当作合格。</li><li>惯性矩必须是整车口径，不能填入单根梁的数据。</li></ul></div>';
+  if(count<=2) return '<div class="page-hint"><strong>本页只有 '+count+' 项</strong><p>确认后点击「下一步」继续；其余参数在前面的步骤中填写。</p></div>';
+  return '';
+}
+function render(){let group=fields[page]; const origins: Record<string,[string,string]> = {
+    example: ['参考案例','案例参数仅供学习，请在实际校核前逐项核实并替换。'],
+    imported: ['项目模型','请确认输入与本次运输方案、车辆及道路条件一致。'],
+    new: ['新建模型','工程数值均为空，请按本项目的货物、车辆与道路资料逐项填写；空白项无法计算。']
+  };
+  const origin = origins[modelOrigin] || origins.imported;
+  $('#current-project').textContent=model.case_name || '未命名项目'; $('#model-origin').textContent=origin[0]; $('#model-origin-desc').textContent=origin[1]; $('.notice').classList.toggle('imported',modelOrigin==='imported'); $('#progress').style.width=((page+1)/fields.length*100)+'%';$('#nav').innerHTML=fields.map((x,i)=>`<button type="button" class="${i===page?'active':''}" data-page="${i}"><span>${String(i+1).padStart(2,'0')}</span>${x.title}</button>`).join('');$('#step-label').textContent='步骤 '+String(page+1).padStart(2,'0');$('#step-title').textContent=group.title;$('#step-desc').textContent=group.desc;$('#guide-title').textContent=guidance[page][0];$('#guide-text').textContent=guidance[page][1];const visible=visibleFields(group),required=visible.filter(isRequired),optional=visible.filter(f=>!isRequired(f));$('#guide-req-title').textContent='本页必填 '+required.length+' 项（含单位）';$('#guide-list').innerHTML=required.map(f=>`<li><span class="nm">${esc(f[1])}</span><em>${esc(unitOf(f))}</em><i>必填</i></li>`).join('')+optional.map(f=>`<li class="opt"><span class="nm">${esc(f[1])}</span><em>${esc(unitOf(f))}</em><i class="opt">选填</i></li>`).join('');$('#example-bar').hidden=modelOrigin==='new';($('.aside-help') as HTMLElement).style.display=modelOrigin==='new'?'none':'';$('#guide-next').textContent=page<fields.length-1?'完成本页后，继续填写“'+fields[page+1].title+'”。':'完成填写后开始计算，结果和图纸将在新页面显示。';$('#counter').textContent=`${page+1} / ${fields.length}`;
+$('#form').innerHTML=visible.map(([key,label,type,extra,help])=>{let value=model[key]??(key==='column_count'?'2纵列':key==='beam_enabled'?false:'');let input=type==='select'?`<select id="field-${key}" data-key="${key}">${!(extra as string[]).includes(String(value))?'<option value="">请选择</option>':''}${(extra as string[]).map(v=>`<option ${String(v)===String(value)?'selected':''}>${esc(v)}</option>`).join('')}</select>`:type==='bool'?`<select id="field-${key}" data-key="${key}">${typeof value!=='boolean'?'<option value="">请选择</option>':''}<option value="true" ${value===true?'selected':''}>启用</option><option value="false" ${value!==true?'selected':''}>关闭</option></select>`:`<input id="field-${key}" data-key="${key}" type="${type==='text'||type==='date'?type:'number'}" ${type!=='text'&&type!=='date'?'step="any"':''} value="${esc(value)}">`;return `<div class="field${invalidKeys.has(key)?' invalid':''}" data-field="${key}"><label for="field-${key}">${esc(label)} ${!['select','bool','text','date'].includes(type)&&type?' · '+esc(type):''}</label>${input}${(typeof extra==='string'||help)?`<small>${esc(help || String(extra))}</small>`:''}</div>`}).join('');$('#form').insertAdjacentHTML('beforeend',pageHint(group,visible.length));$('#prev').disabled=page===0;$('#next').textContent=page===fields.length-1?'开始计算 →':'下一步 →';}
 $('#nav').onclick=e=>{let b=e.target.closest('[data-page]');if(b){page=+b.dataset.page;render()}};
-$('#form').oninput=e=>{let key=e.target.dataset.key;if(!key)return;model[key]=['manual','acc_on','beam_enabled'].includes(key)?e.target.value==='true':e.target.value;invalidate();if(key==='case_name')$('#current-project').textContent=e.target.value||'未命名项目';if(key==='manual'||key==='beam_enabled')render()};
-$('#prev').onclick=()=>{page--;render()};$('#next').onclick=()=>{if(page<fields.length-1){page++;render()}else run()};
+$('#form').oninput=e=>{let key=e.target.dataset.key;if(!key)return;model[key]=['manual','acc_on','beam_enabled'].includes(key)?e.target.value==='true':e.target.value;invalidate();if(invalidKeys.delete(key)){const wrap=e.target.closest('.field');if(wrap)wrap.classList.remove('invalid');if(!invalidKeys.size)$('#page-error').hidden=true}if(key==='case_name')$('#current-project').textContent=e.target.value||'未命名项目';if(key==='manual'||key==='beam_enabled')render()};
+$('#prev').onclick=()=>{$('#page-error').hidden=true;if(page>0){page--;render()}};$('#next').onclick=()=>{if(page<fields.length-1){if(validatePage()){page++;render()}}else{run()}};
 function safeName(value: unknown): string { return String(value || '运输模型').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/[. ]+$/g, '') || '运输模型'; }
 function download(name,data){let a=document.createElement('a');let url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),600000)}
-$('#save').onclick=()=>download(safeName(model.case_name)+'.stab_model',model);
-$('#file').onchange=async e=>{if(!e.target.files?.length)return;try{let parsed=JSON.parse(await e.target.files[0].text());if(!parsed||Array.isArray(parsed)||typeof parsed!=='object')throw Error('模型格式无效');if(changed&&!confirm('打开模型将替换当前填写内容。请先保存需要保留的修改。继续打开吗？'))return;model=parsed;modelOrigin='imported';page=0;$('#back-input').click();invalidate();changed=false;render()}catch(err){alert('打开失败：'+err.message)}finally{e.target.value=''}};
-function loadExample(){if(examples.length){if(changed&&!confirm('载入案例将替换当前填写内容。请先保存需要保留的修改。继续载入吗？'))return;model=structuredClone(examples[Number($('#example-choice').value)||0].model);modelOrigin='example';page=0;$('#back-input').click();invalidate();changed=false;render()}}
-$('#load-example').onclick=loadExample;$('#apply-example').onclick=loadExample;
-async function run(){let button=$('#calculate'), current=++revision, snapshot=structuredClone(model);clearDrawings();button.disabled=true;$('#input-error').hidden=true;button.textContent='计算中…';$('#status').textContent='计算中';try{let res=await fetch('/api/calculate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(snapshot)});let data=await res.json();if(current!==revision)return;if(!res.ok)throw Error(friendlyError(data.error||'计算失败'));result=data;resultModel=snapshot;showResult();renderProcess(data.steps);startDrawing(snapshot,current);$('#input-page').hidden=true;$('#results-page').hidden=false;document.body.classList.add('results-mode');window.scrollTo(0,0)}catch(err){if(current!==revision)return;$('#status').textContent='请检查输入';$('#status').className='status error';const message=String(err.message);let index=fields.findIndex(g=>g.fields.some(f=>message.includes(f[1])));if(index<0 && /纵列/.test(message))index=2;if(index<0 && /编点|合力位置|轴数/.test(message))index=3;if(index<0 && /货物支点|货物重心|受力计算|液压回路支承/.test(message))index=4;if(index<0 && /风力|地面粗糙度/.test(message))index=6;if(index<0 && /口径/.test(message))index=7;if(index>=0){page=index;render()}$('#input-error').textContent='无法完成计算：'+message;$('#input-error').hidden=false;window.scrollTo(0,0)}finally{button.disabled=false;button.innerHTML='开始计算 <span>→</span>'}}
-function showResult(){let r=result.results;let metric=(label,key,unit)=>`<div class="metric">${label}<strong>${typeof r[key]==='number'?r[key].toFixed(2):'—'} ${unit}</strong></div>`;$('#status').textContent='计算完成';$('#status').className='status done';$('#result').innerHTML=`<div class="result-level"><small>稳定性评价</small><br><strong>${esc(r.level==='不足'?'稳定性不足':(r.level||'—')+' 级')}</strong><p>${esc(r.level_desc||'')}</p></div>${r.lateral_ok===false?'<div class="warnings"><strong>当前道路横坡未满足计算条件，请检查运输条件并复核方案。</strong></div>':''}<div class="metrics">${metric('允许横坡','ak_deg','°')}${metric('允许横倾角','psik_deg','°')}${metric('组合重心高度','H_mm','mm')}${metric('几何稳定角','phi_deg','°')}${metric('塌点临界重心高度','Hp_mm','mm')}${metric('塌点后倾斜角','theta_deg','°')}</div><div class="collapse-result ${r.collapse_ok===true?'ok':'warn'}"><strong>塌点校核：${r.collapse_ok===true?'满足':r.collapse_ok===false?'不满足':'无法判定'}</strong><span>按原书三点支承、C 点失去支承的工况计算。</span></div>${result.warnings.length?`<div class="warnings"><strong>计算提示</strong><ul>${result.warnings.map(w=>`<li>${esc(friendlyError(w).replace(/β1/g,'轮胎变形角').replace(/β2/g,'储能器倾斜角'))}</li>`).join('')}</ul></div>`:''}${beamSummary(r.structural)}<div class="result-advice">${(r.level_advice||[]).length?`<strong>控制建议</strong><ul>${r.level_advice.map(a=>`<li>${esc(a)}</li>`).join('')}</ul>`:''}<p>图纸与完整计算过程显示在下方。</p></div><div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="support">导出编点图 ↓</button><button class="text-button" data-export="support_dxf">导出 CAD 图纸 ↓</button><button class="text-button" data-export="forces">导出受力图 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`;$('#export-result').onclick=()=>download(safeName(resultModel.case_name)+'-计算结果.json',result);document.querySelectorAll<HTMLButtonElement>('[data-export]').forEach(b=>b.onclick=()=>exportFile(b))}
+$('#save').onclick=()=>download(safeName(model.case_name)+'.stab_model',{...model,format:MODEL_FORMAT,schema_version:MODEL_VERSION,saved_at:new Date().toISOString()});
+function newModel(){
+  if(changed&&!confirm('新建模型将清空当前填写内容。请先保存需要保留的修改。继续新建吗？'))return;
+  model=normalizeModel(blankModel());modelOrigin='new';page=0;$('#back-input').click();invalidate();changed=false;
+  $('#status').textContent='待填写';$('#status').className='status';
+  $('#result').innerHTML='<div class="empty-icon">＋</div><h3>新建模型</h3><p>从「工程信息」开始逐项填写；填完最后一页后点击「开始计算」。空白的数值项无法计算。</p>';
+  render();const first=$('#field-case_name');if(first)first.focus();
+}
+$('#new-model').onclick=newModel;
+$('#file').onchange=async e=>{if(!e.target.files?.length)return;try{let parsed=JSON.parse(await e.target.files[0].text());if(!parsed||Array.isArray(parsed)||typeof parsed!=='object')throw Error('模型格式无效');if(parsed.format&&parsed.format!==MODEL_FORMAT)throw Error('这不是本软件的模型文件');const version=Number(parsed.schema_version||1);if(!Number.isFinite(version)||version<1)throw Error('模型版本信息无效');if(version>MODEL_VERSION)throw Error('模型由更新版本的软件保存，请升级软件后再打开');if(changed&&!confirm('打开模型将替换当前填写内容。请先保存需要保留的修改。继续打开吗？'))return;model=normalizeModel(parsed);modelOrigin='imported';page=0;$('#back-input').click();invalidate();changed=false;render()}catch(err){alert('打开失败：'+err.message)}finally{e.target.value=''}};
+function loadExample(pick?: number){if(examples.length){const index=Number(pick ?? (Number($('#example-choice').value)||0));if(changed&&!confirm('载入案例将替换当前填写内容。请先保存需要保留的修改。继续载入吗？'))return;model=normalizeModel(structuredClone(examples[index]?.model||examples[0].model));modelOrigin='example';page=0;$('#back-input').click();invalidate();changed=false;render()}}
+$('#load-example').onclick=()=>loadExample();$('#apply-example').onclick=()=>loadExample();
+async function run(){if(validateAll()>=0){$('#status').textContent='请填写必填项';$('#status').className='status error';$('#back-input').click();return}
+ let button=$('#calculate'), current=++revision, snapshot=structuredClone(model);clearDrawings();button.disabled=true;$('#input-error').hidden=true;button.textContent='计算中…';$('#status').textContent='计算中';try{let res=await fetch('/api/calculate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(snapshot)});let data=await res.json();if(current!==revision)return;if(!res.ok)throw Error(friendlyError(data.error||'计算失败'));result=data;resultModel=snapshot;showResult();renderProcess(data.steps);startDrawing(snapshot,current);$('#input-page').hidden=true;$('#results-page').hidden=false;document.body.classList.add('results-mode');window.scrollTo(0,0)}catch(err){if(current!==revision)return;$('#status').textContent='请检查输入';$('#status').className='status error';const message=String(err.message);let index=fields.findIndex(g=>g.fields.some(f=>message.includes(f[1])));if(index<0 && /纵列/.test(message))index=2;if(index<0 && /编点|合力位置|轴数/.test(message))index=3;if(index<0 && /货物支点|货物重心|受力计算|液压回路支承/.test(message))index=4;if(index<0 && /风力|地面粗糙度/.test(message))index=6;if(index<0 && /口径/.test(message))index=7;if(index>=0){page=index;render()}$('#input-error').textContent='无法完成计算：'+message;$('#input-error').hidden=false;window.scrollTo(0,0)}finally{button.disabled=false;button.innerHTML='开始计算 <span>→</span>'}}
+function showResult(){let r=result.results;const state=r.level==='不足'?'fail':(r.lateral_ok===false?'warn':'ok');const verdict=state==='ok'?'校核通过':state==='warn'?'需复核横坡':'不满足';let metric=(label,key,unit)=>`<div class="metric">${label}<strong>${typeof r[key]==='number'?r[key].toFixed(2):'—'} ${unit}</strong></div>`;$('#status').textContent='计算完成';$('#status').className='status done';$('#result').innerHTML=`<span class="result-verdict ${state}">${verdict}</span><div class="result-level ${state}"><small>稳定性评价</small><br><strong>${esc(r.level==='不足'?'稳定性不足':(r.level||'—')+' 级')}</strong><p>${esc(r.level_desc||'')}</p></div>${r.lateral_ok===false?'<div class="warnings"><strong>当前道路横坡未满足计算条件，请检查运输条件并复核方案。</strong></div>':''}<div class="metrics">${metric('允许横坡','ak_deg','°')}${metric('允许横倾角','psik_deg','°')}${metric('组合重心高度','H_mm','mm')}${metric('几何稳定角','phi_deg','°')}${metric('塌点临界重心高度','Hp_mm','mm')}${metric('塌点后倾斜角','theta_deg','°')}</div><div class="collapse-result ${r.collapse_ok===true?'ok':'warn'}"><strong>塌点校核：${r.collapse_ok===true?'满足':r.collapse_ok===false?'不满足':'无法判定'}</strong><span>按原书三点支承、C 点失去支承的工况计算。</span></div>${result.warnings.length?`<div class="warnings"><strong>计算提示</strong><ul>${result.warnings.map(w=>`<li>${esc(friendlyError(w).replace(/β1/g,'轮胎变形角').replace(/β2/g,'储能器倾斜角'))}</li>`).join('')}</ul></div>`:''}${beamSummary(r.structural)}<div class="result-advice">${(r.level_advice||[]).length?`<strong>控制建议</strong><ul>${r.level_advice.map(a=>`<li>${esc(a)}</li>`).join('')}</ul>`:''}<p>图纸与完整计算过程显示在下方。</p></div><div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="support">导出编点图 ↓</button><button class="text-button" data-export="support_dxf">导出 CAD 图纸 ↓</button><button class="text-button" data-export="forces">导出受力图 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`;$('#export-result').onclick=()=>download(safeName(resultModel.case_name)+'-计算结果.json',result);document.querySelectorAll<HTMLButtonElement>('[data-export]').forEach(b=>b.onclick=()=>exportFile(b))}
 function beamSummary(b: any): string {
  if(!b) return '<div class="result-advice"><strong>挂车受力与变形</strong><p>本次未启用计算。可在参数页开启，并填写货物支点及车架刚度。</p></div>';
- const check = (v: any) => v===null?'未校核':v?'满足':'不满足';
+ const check = (v: any) => v===null?'<span class="check na">未校核</span>':v?'<span class="check ok">✓ 满足</span>':'<span class="check bad">✗ 不满足</span>';
  const plot = (key: string, title: string, unit: string) => {const values=b.curve.map((p:any)=>p[key]); const scale=Math.max(...values.map((v:number)=>Math.abs(v)),1e-9); const points=b.curve.map((p:any)=>`${(30+540*p.x/b.length_m).toFixed(1)},${(70-48*p[key]/scale).toFixed(1)}`).join(' '); return `<div><strong>${title}</strong><svg viewBox="0 0 600 140" role="img" aria-label="${title}" style="width:100%;height:auto"><line x1="30" y1="70" x2="570" y2="70" stroke="#9aaec6"/><polyline points="${points}" fill="none" stroke="#2463b5" stroke-width="2"/><text x="30" y="130" fill="#53657a" font-size="12">前端 0 m</text><text x="470" y="130" fill="#53657a" font-size="12">后端 ${b.length_m.toFixed(2)} m</text><text x="30" y="15" fill="#53657a" font-size="12">纵轴范围 ±${scale.toFixed(2)} ${unit}</text></svg></div>`;};
  return `<div class="result-advice"><strong>挂车受力与变形</strong><p>货物静载、整车纵梁合计；相对端点连线的变形。自重、动载及局部强度需另行校核。</p><div class="metrics"><div class="metric">最大正弯矩<strong>${b.positive_moment_kNm.toFixed(2)} kN·m</strong>${check(b.checks.positive)}</div><div class="metric">最小负弯矩<strong>${b.negative_moment_kNm.toFixed(2)} kN·m</strong>${check(b.checks.negative)}</div><div class="metric">最大绝对剪力<strong>${b.shear_kN.toFixed(2)} kN</strong>${check(b.checks.shear)}</div><div class="metric">最大相对变形<strong>${b.deflection_mm.toFixed(2)} mm</strong>${check(b.checks.deflection)} · 距前端 ${b.deflection_position_m.toFixed(2)} m</div></div><div class="beam-plots">${plot('moment','纵向弯矩图','kN·m')}${plot('deflection','纵向相对变形图','mm')}</div></div>`;
 }
@@ -100,4 +189,64 @@ viewport.addEventListener('pointerup',endDrag);viewport.addEventListener('pointe
 
 $('#back-input').onclick=()=>{$('#results-page').hidden=true;$('#input-page').hidden=false;document.body.classList.remove('results-mode');window.scrollTo(0,0)};
 $('#calculate').onclick=run;
-fetch('/api/examples').then(r=>r.json()).then(data=>{examples=data; $('#example-choice').innerHTML=data.map((x,i)=>`<option value="${i}">${esc(x.name)}</option>`).join(''); if(data.length){model=structuredClone(data[0].model);render()}}).catch(()=>{$('#status').textContent='无法加载参考案例'});render();
+// ---- 设置：两级菜单（参考依据 / 示例演示）----
+const basisDocs = ((window as any).STABILITY_DOCS || []) as Array<{id:string,title:string,html:string}>;
+const DEMO_NOTES: Record<string,string> = {
+  '例3-1': '12 轴平板挂车、180 t 货物，两点在前一点在后；按静态几何稳定角校核（Ⅰ2 一般横坡校正）。',
+  '例3-3初算': '200 t 货物、重心偏前 300 mm、一点在前并开启储能器；力学分析法的完整校核。',
+  '例3-3措施后': '同一货物改为两点在前、关闭储能器后的复核结果，可与初算对比编点与储能器的影响。'
+};
+function demoNote(name:string): string {
+  for(const key in DEMO_NOTES) if(name.includes(key)) return DEMO_NOTES[key];
+  return '教材算例，载入后可查看参数与计算过程。';
+}
+function demoHTML(): string {
+  if(!examples.length) return '<p>示例尚未加载完成，请稍后再试。</p>';
+  return '<div class="demo-list">'+examples.map((ex,i)=>`<article class="demo-item"><div><strong>${esc(ex.name)}</strong><p>${esc(demoNote(ex.name))}</p></div><button class="button primary" type="button" data-demo="${i}">载入</button></article>`).join('')+'</div>';
+}
+let basisIndex = 0;
+function renderBasis(){
+  const tabs=$('#basis-tabs'), body=$('#basis-body');
+  if(!basisDocs.length){ tabs.innerHTML=''; body.innerHTML='<p>未找到内置文档，请运行 tools/build_docs.py 重新生成 frontend/docs.js。</p>'; return }
+  if(basisIndex>=basisDocs.length) basisIndex=0;
+  tabs.innerHTML=basisDocs.map((doc,i)=>`<button type="button" role="tab" aria-selected="${i===basisIndex}" data-doc="${i}" class="${i===basisIndex?'active':''}">${esc(doc.title)}</button>`).join('');
+  body.innerHTML=basisDocs[basisIndex].html; body.scrollTop=0;
+}
+function openModal(view: 'basis'|'demo'){
+  const demo = view==='demo';
+  $('#modal-kicker').textContent = demo ? '设置 · 示例演示' : '设置 · 参考依据';
+  $('#modal-title').textContent = demo ? '内置算例' : '教材整理稿';
+  $('#modal-sub').textContent = demo ? '载入后可查看完整计算过程；示例数值仅用于学习。' : '内置在本软件中，离线也能查看。';
+  $('#basis-tabs').hidden = demo;
+  $('#modal-foot').textContent = demo
+    ? '示例参数不代表任何实际车辆或货物，禁止直接用于运输方案。'
+    : '以上为教材第二、三、四章的逐页整理稿。计算口径、适用条件及已知校勘以文档内【整理者注】为准；结果仍需结合车辆资料与运输方案由专业人员复核。';
+  if(demo) $('#basis-body').innerHTML = demoHTML(); else renderBasis();
+  $('#basis-modal').hidden=false;
+}
+function closeBasis(){ $('#basis-modal').hidden=true }
+const settingsMenu = $('#settings-menu');
+function closeMenu(){ settingsMenu.hidden=true; $('#settings').setAttribute('aria-expanded','false') }
+$('#settings').onclick=e=>{
+  e.stopPropagation();
+  const willOpen = settingsMenu.hidden;
+  settingsMenu.hidden = !willOpen;
+  $('#settings').setAttribute('aria-expanded', String(willOpen));
+};
+document.addEventListener('click',e=>{ if(!settingsMenu.hidden && !(e.target as HTMLElement).closest('.settings-wrap')) closeMenu() });
+settingsMenu.addEventListener('click',e=>{
+  const item=(e.target as HTMLElement).closest('[data-menu]') as HTMLElement|null;
+  if(!item) return;
+  closeMenu(); openModal(item.dataset.menu as 'basis'|'demo');
+});
+$('#basis-modal').addEventListener('click',e=>{
+  const target=e.target as HTMLElement;
+  if(target.closest('[data-modal-close]')){ closeBasis(); return }
+  const tab=target.closest('[data-doc]') as HTMLElement|null;
+  if(tab){ basisIndex=Number(tab.dataset.doc)||0; renderBasis(); return }
+  const demo=target.closest('[data-demo]') as HTMLElement|null;
+  if(demo){ closeBasis(); loadExample(Number(demo.dataset.demo)||0) }
+});
+document.addEventListener('keydown',e=>{ if(e.key==='Escape'){ closeBasis(); closeMenu() } });
+
+fetch('/api/examples').then(r=>r.json()).then(data=>{examples=data; $('#example-choice').innerHTML=data.map((x,i)=>`<option value="${i}">${esc(x.name)}</option>`).join(''); if(data.length){model=normalizeModel(structuredClone(data[0].model));render()}}).catch(()=>{$('#status').textContent='无法加载参考案例'});render();

@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 520" width="880" height="520" font-family="Microsoft YaHei, Segoe UI, sans-serif">
+  <rect x="0" y="0" width="880" height="520" fill="#ffffff"/>
+
+  <text x="45" y="52" font-size="16" fill="#0f172a" font-weight="700">塌点：一条「腿」突然没气了，会不会跟着翻？</text>
+  <text x="45" y="76" font-size="13" fill="#64748b">液压软管破裂或阀门关不严，那个回路就失去支承，车体绕另外两点的连线歪下去</text>
+
+  <!-- ============ 左：俯视 ============ -->
+  <text x="55" y="118" font-size="13" fill="#0f172a" font-weight="700">① 三个支撑脚，少了一个</text>
+  <line x1="130" y1="315" x2="330" y2="315" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="6 5"/>
+  <line x1="230" y1="165" x2="330" y2="315" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="5 5"/>
+  <line x1="230" y1="165" x2="130" y2="315" stroke="#dc2626" stroke-width="4"/>
+
+  <circle cx="230" cy="165" r="7" fill="#1d4ed8"/>
+  <text x="243" y="170" font-size="14" fill="#1d4ed8" font-weight="700">A</text>
+  <circle cx="130" cy="315" r="7" fill="#1d4ed8"/>
+  <text x="118" y="338" font-size="14" fill="#1d4ed8" font-weight="700" text-anchor="middle">B</text>
+
+  <circle cx="330" cy="315" r="9" fill="none" stroke="#dc2626" stroke-width="2" stroke-dasharray="4 3"/>
+  <line x1="321" y1="306" x2="339" y2="324" stroke="#dc2626" stroke-width="2.5"/>
+  <line x1="339" y1="306" x2="321" y2="324" stroke="#dc2626" stroke-width="2.5"/>
+  <text x="330" y="342" font-size="14" fill="#dc2626" font-weight="700" text-anchor="middle">C</text>
+
+  <text x="175" y="230" font-size="12" fill="#dc2626" text-anchor="end" font-weight="700">新的倾翻轴</text>
+  <text x="175" y="248" font-size="12" fill="#dc2626" text-anchor="end">A—B 连线</text>
+  <text x="348" y="306" font-size="11.5" fill="#dc2626">失压</text>
+
+  <text x="55" y="380" font-size="12" fill="#475569">原本三个点撑着一个面，现在只剩</text>
+  <text x="55" y="398" font-size="12" fill="#475569">一条线——车身只能绕着这条线转。</text>
+
+  <!-- ============ 右：剖面示意 ============ -->
+  <text x="450" y="118" font-size="13" fill="#0f172a" font-weight="700">② 歪下去以后，重心垂线落在哪儿</text>
+
+  <line x1="450" y1="378" x2="760" y2="332" stroke="#2563eb" stroke-width="3"/>
+  <line x1="500" y1="371" x2="700" y2="341" stroke="#64748b" stroke-width="9" stroke-linecap="round"/>
+  <text x="600" y="414" font-size="11.5" fill="#475569" text-anchor="middle">剩下的支承范围</text>
+
+  <polygon points="470,372 700,340 680,196 450,228" fill="#fef3c7" stroke="#b45309" stroke-width="2"/>
+  <text x="598" y="252" font-size="12" fill="#92400e">车 ＋ 货</text>
+
+  <line x1="500" y1="330" x2="500" y2="392" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="5 4"/>
+  <text x="508" y="330" font-size="11.5" fill="#dc2626">边界</text>
+
+  <line x1="560" y1="320" x2="560" y2="360" stroke="#059669" stroke-width="1.8" stroke-dasharray="4 4"/>
+  <circle cx="560" cy="320" r="5" fill="#059669"/>
+  <text x="572" y="325" font-size="12" fill="#059669" font-weight="700">G 低：安全</text>
+
+  <line x1="500" y1="300" x2="500" y2="371" stroke="#dc2626" stroke-width="1.8" stroke-dasharray="4 4"/>
+  <circle cx="500" cy="300" r="5" fill="#dc2626"/>
+  <text x="490" y="284" font-size="12" fill="#dc2626" font-weight="700" text-anchor="end">G 临界：H ＝ H_p</text>
+
+  <rect x="45" y="430" width="790" height="62" rx="10" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.5"/>
+  <text x="65" y="456" font-size="12.5" fill="#1e3a8a" font-weight="700">塌点校核其实只问一件事：车＋货的重心高度 H，有没有超过临界值 H_p？</text>
+  <text x="65" y="478" font-size="12.5" fill="#1e3a8a">H &lt; H_p → 即使一个回路突然失压，也只是歪一下不会翻；H ≥ H_p → 必须改方案（降重心、改编点或加临时支撑）。</text>
+</svg>

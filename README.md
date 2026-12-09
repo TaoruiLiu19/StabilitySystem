@@ -6,13 +6,15 @@
 
 ## 新手开始
 
-1. 安装 Python 3.10 或更新版本，并在安装时勾选加入 PATH。安装桌面依赖：`python -m pip install -r requirements-desktop.txt`。Windows 桌面窗口需要 Microsoft Edge WebView2 Runtime。
-2. 双击 `start.bat`，在独立桌面窗口中使用工作台，不会打开浏览器。服务端口由系统自动分配。
-3. 先载入一个学习示例，依次查看货物、挂车、编点、轮胎及道路参数。示例值仅供学习，实际计算时逐项替换为经核实的项目数据。
+1. 安装 Python 3.10 或更新版本，并在安装时勾选加入 PATH。Windows 桌面窗口需要 Microsoft Edge WebView2 Runtime（Windows 11 与新版 Windows 10 已自带）。
+2. 双击 `start.bat`，在独立桌面窗口中使用工作台，不会打开浏览器。服务端口由系统自动分配。`start.bat` 是唯一启动入口：它会自行定位 Python、检查并按需安装 `requirements-desktop.txt` 中的依赖（缺失时才联网，首选默认源，失败自动改用清华镜像）、在 `app.ts` 比 `app.js` 新时重新编译界面，然后拉起窗口。首次运行需要联网安装依赖，之后启动只需一两秒。
+3. 先载入一个学习示例，依次查看货物、挂车、编点、轮胎及道路参数。示例值仅供学习，实际计算时逐项替换为经核实的项目数据。正式项目建议点顶部 **新建模型** 从零开始：工程数值全部为空，只预置两纵列、三点编点等结构性选项，避免误用示例数值。
 4. 点击“开始计算”进入独立结果页，查看稳定性等级、塌点结果、警告、建议和分组计算过程。图纸区域可查看编点图和受力图，使用滚轮缩放、拖动平移或点击“全图”恢复；编点图预览由本次 DXF 渲染，可导出可编辑 DXF。也可保存模型或导出 JSON、PNG 和 Word 计算报告。
 5. 完成后关闭桌面窗口。模型和报告通过窗口下载功能保存；请根据下载提示或系统下载设置查找文件，计算结果不会自动保存。
 
 也可在终端运行 `python desktop.py`。命令行计算不依赖桌面窗口。
+
+`start.bat` 的两种调试用法：`start.bat check` 只做环境自检（定位 Python、装依赖、校验界面文件）后退出，不打开窗口；`start.bat build` 强制重新编译 `frontend/app.ts`（需要 Node.js 与 npm，首次会自动 `npm install`）。
 
 导出工程图和 Word 报告需要额外安装依赖：`python -m pip install -r requirements-export.txt`。只计算和保存 JSON 不需要这些依赖。
 
@@ -45,8 +47,8 @@ python cli.py export "examples/例3-3初算_一点在前_储能器开启.stab_mo
 - 编点 DXF 为 R2010，模型空间单位为毫米；轴间距、首末轴跨距和纵列距采用可编辑的尺寸标注。轴点位置按输入绘制，悬架符号和车体黑色外框为示意，外框不是实际尺寸；不可将轴线跨度当作车身总长。图框不代表指定纸张尺寸或打印比例。中文字体使用微软雅黑，其他 CAD 环境可能需要替换字体。
 - 原书存在公式口径差异；两个口径选择沿用原项目实现。详细公式、适用条件和已知差异见 `docs/设计文档_公路大件运输稳定性检测系统.md` 与 `docs/第三章_运输稳定性_整理.md`。
 - 原项目引用 GB 50009—2001、JTJ 001—1997 等历史资料；本次没有确认现行规范适用性。结果不能替代运输方案设计、现场测量或专业审核。
-- 旧版 Qt 界面仍保留作为历史版本，可安装 `requirements.txt` 后运行 `python main.py`；旧界面不具备新入口的限制校验。
+- 旧版 Qt 界面（`main.py` 与 `app/ui/`）仍留在仓库中作为历史代码参考，但已移除启动脚本，不是入口；如需运行，安装 `requirements.txt` 后执行 `python main.py`。旧界面不具备新入口的限制校验。
 
 ## 开发和验证
 
-`frontend/app.ts` 是界面源代码，`frontend/app.js` 是已编译的运行文件；修改 TypeScript 后用 Node.js 和 npm 运行 `npm install`、`npm run build`。`desktop.py` 管理窗口和本地服务生命周期；`backend/server.py` 是本地 HTTP 适配层，`app/service.py` 负责校验和数据转换，`app/core/` 保留计算核心。运行 `python -m unittest discover -s tests -v` 验证服务和示例，`python verify.py` 复算原书例题。Windows 终端如遇字符编码问题，可先设置 `$env:PYTHONIOENCODING="utf-8"`。
+`frontend/app.ts` 是界面源代码，`frontend/app.js` 是已编译的运行文件；修改 TypeScript 后用 Node.js 和 npm 运行 `npm install`、`npm run build`。`frontend/docs.js` 是内置到「设置 · 计算依据」中的教材整理稿，由 `python tools/build_docs.py` 从 `docs/*.md` 生成，改动文档后需重新运行并一并提交。`desktop.py` 管理窗口和本地服务生命周期；`backend/server.py` 是本地 HTTP 适配层，`app/service.py` 负责校验和数据转换，`app/core/` 保留计算核心。运行 `python -m unittest discover -s tests -v` 验证服务和示例，`python verify.py` 复算原书例题。Windows 终端如遇字符编码问题，可先设置 `$env:PYTHONIOENCODING="utf-8"`。

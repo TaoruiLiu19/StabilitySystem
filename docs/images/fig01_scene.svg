@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 520" width="880" height="520" font-family="Microsoft YaHei, Segoe UI, sans-serif">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#334155"/>
+    </marker>
+    <marker id="arR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#dc2626"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="880" height="520" fill="#ffffff"/>
+
+  <!-- ================= 左：侧视 ================= -->
+  <text x="45" y="62" font-size="16" fill="#0f172a" font-weight="700">侧视：看「长」</text>
+  <text x="45" y="86" font-size="13" fill="#64748b">轴数越多，车越长，每根轴分到的重量越小</text>
+
+  <line x1="40" y1="412" x2="470" y2="412" stroke="#94a3b8" stroke-width="2"/>
+
+  <rect x="60" y="300" width="360" height="16" rx="3" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/>
+  <g stroke="#334155" stroke-width="2" fill="#e2e8f0">
+    <g><line x1="85" y1="316" x2="85" y2="396" stroke="#94a3b8" stroke-width="3"/><circle cx="85" cy="396" r="16"/></g>
+    <g><line x1="120" y1="316" x2="120" y2="396" stroke="#94a3b8" stroke-width="3"/><circle cx="120" cy="396" r="16"/></g>
+    <g><line x1="155" y1="316" x2="155" y2="396" stroke="#94a3b8" stroke-width="3"/><circle cx="155" cy="396" r="16"/></g>
+    <g><line x1="190" y1="316" x2="190" y2="396" stroke="#94a3b8" stroke-width="3"/><circle cx="190" cy="396" r="16"/></g>
+    <g><line x1="225" y1="316" x2="225" y2="396" stroke="#94a3b8" stroke-width="3"/><circle cx="225" cy="396" r="16"/></g>
+    <g><line x1="260" y1="316" x2="260" y2="396" stroke="#94a3b8" stroke-width="3"/><circle cx="260" cy="396" r="16"/></g>
+    <g><line x1="295" y1="316" x2="295" y2="396" stroke="#94a3b8" stroke-width="3"/><circle cx="295" cy="396" r="16"/></g>
+    <g><line x1="330" y1="316" x2="330" y2="396" stroke="#94a3b8" stroke-width="3"/><circle cx="330" cy="396" r="16"/></g>
+    <g><line x1="365" y1="316" x2="365" y2="396" stroke="#94a3b8" stroke-width="3"/><circle cx="365" cy="396" r="16"/></g>
+    <g><line x1="400" y1="316" x2="400" y2="396" stroke="#94a3b8" stroke-width="3"/><circle cx="400" cy="396" r="16"/></g>
+  </g>
+
+  <rect x="135" y="175" width="210" height="125" rx="4" fill="#fef3c7" stroke="#b45309" stroke-width="2"/>
+  <text x="240" y="206" font-size="15" fill="#92400e" text-anchor="middle" font-weight="700">货物 180 t</text>
+  <text x="240" y="228" font-size="12" fill="#b45309" text-anchor="middle">重心位置由货主或图纸给出</text>
+  <circle cx="240" cy="256" r="5" fill="#dc2626"/>
+  <text x="250" y="261" font-size="14" fill="#dc2626" font-weight="700">G</text>
+
+  <line x1="85" y1="132" x2="85" y2="152" stroke="#334155" stroke-width="1.4"/>
+  <line x1="400" y1="132" x2="400" y2="152" stroke="#334155" stroke-width="1.4"/>
+  <line x1="85" y1="142" x2="400" y2="142" stroke="#334155" stroke-width="1.5" marker-start="url(#ar)" marker-end="url(#ar)"/>
+  <text x="242" y="124" font-size="14" fill="#334155" text-anchor="middle">轴距总和 L ＝ 轴距 × 轴数</text>
+
+  <line x1="260" y1="412" x2="260" y2="434" stroke="#334155" stroke-width="1.2"/>
+  <line x1="295" y1="412" x2="295" y2="434" stroke="#334155" stroke-width="1.2"/>
+  <line x1="260" y1="428" x2="295" y2="428" stroke="#334155" stroke-width="1.5" marker-start="url(#ar)" marker-end="url(#ar)"/>
+  <text x="277" y="452" font-size="13" fill="#334155" text-anchor="middle">轴距 a</text>
+
+  <text x="45" y="486" font-size="13" fill="#64748b">液压平板挂车：十几根轴，每根轴左右各一组液压悬架</text>
+
+  <!-- ================= 右：后视 ================= -->
+  <text x="510" y="62" font-size="16" fill="#0f172a" font-weight="700">后视：看「宽」和「高」</text>
+  <text x="510" y="86" font-size="13" fill="#64748b">车越窄、重心越高，越容易侧翻</text>
+
+  <line x1="505" y1="412" x2="850" y2="412" stroke="#94a3b8" stroke-width="2"/>
+
+  <rect x="535" y="330" width="280" height="14" rx="3" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/>
+  <g stroke="#334155" stroke-width="2" fill="#e2e8f0">
+    <circle cx="556" cy="396" r="16"/><circle cx="580" cy="396" r="16"/>
+    <circle cx="770" cy="396" r="16"/><circle cx="794" cy="396" r="16"/>
+  </g>
+
+  <rect x="600" y="185" width="150" height="145" rx="4" fill="#fef3c7" stroke="#b45309" stroke-width="2"/>
+  <text x="675" y="212" font-size="14" fill="#92400e" text-anchor="middle" font-weight="700">货物 180 t</text>
+  <line x1="675" y1="168" x2="675" y2="330" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="6 5"/>
+
+  <!-- 稳定面 -->
+  <line x1="540" y1="356" x2="838" y2="356" stroke="#2563eb" stroke-width="2" stroke-dasharray="10 6"/>
+  <text x="530" y="352" font-size="13" fill="#2563eb" text-anchor="end" font-weight="700">稳定面</text>
+
+  <!-- 重心 G -->
+  <circle cx="675" cy="240" r="5" fill="#dc2626"/>
+  <text x="684" y="236" font-size="14" fill="#dc2626" font-weight="700">G</text>
+
+  <!-- H：放在车体右侧竖直标注 -->
+  <line x1="682" y1="240" x2="820" y2="240" stroke="#dc2626" stroke-width="1" stroke-dasharray="4 4"/>
+  <line x1="820" y1="246" x2="820" y2="352" stroke="#dc2626" stroke-width="1.6" marker-start="url(#arR)" marker-end="url(#arR)"/>
+  <text x="812" y="300" font-size="14" fill="#dc2626" text-anchor="end" font-weight="700">H</text>
+
+  <!-- ME -->
+  <circle cx="675" cy="356" r="3.5" fill="#2563eb"/>
+  <circle cx="794" cy="356" r="3.5" fill="#2563eb"/>
+  <line x1="675" y1="374" x2="794" y2="374" stroke="#334155" stroke-width="1.6" marker-start="url(#ar)" marker-end="url(#ar)"/>
+  <text x="734" y="370" font-size="12.5" fill="#334155" text-anchor="middle" font-weight="700">ME</text>
+  <text x="800" y="351" font-size="13" fill="#2563eb" font-weight="700">E</text>
+  <text x="668" y="351" font-size="12" fill="#2563eb" text-anchor="end">M</text>
+
+  <line x1="568" y1="412" x2="568" y2="442" stroke="#334155" stroke-width="1.2"/>
+  <line x1="782" y1="412" x2="782" y2="442" stroke="#334155" stroke-width="1.2"/>
+  <line x1="568" y1="436" x2="782" y2="436" stroke="#334155" stroke-width="1.5" marker-start="url(#ar)" marker-end="url(#ar)"/>
+  <text x="675" y="458" font-size="13" fill="#334155" text-anchor="middle">纵列距 b（左右两排悬架的中心距）</text>
+
+  <text x="510" y="494" font-size="12" fill="#64748b">G＝车＋货的组合重心　ME＝稳定线　E＝倾翻支点</text>
+</svg>

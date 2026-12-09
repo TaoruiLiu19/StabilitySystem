@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 520" width="880" height="520" font-family="Microsoft YaHei, Segoe UI, sans-serif">
+  <defs>
+    <marker id="arRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#dc2626"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="880" height="520" fill="#ffffff"/>
+
+  <text x="45" y="52" font-size="16" fill="#0f172a" font-weight="700">「稳定角」＝能把它推到刚好翻倒的那个坡度</text>
+  <text x="45" y="76" font-size="13" fill="#64748b">慢速倾斜时，重力的作用线一旦越过支点 E，就再也回不来了</text>
+
+  <!-- 稳定面 -->
+  <line x1="70" y1="258" x2="780" y2="489" stroke="#2563eb" stroke-width="2.5"/>
+  <text x="86" y="248" font-size="12.5" fill="#2563eb" font-weight="700">稳定面（倾斜的道路）</text>
+
+  <!-- 车＋货 -->
+  <polygon points="317,339 480,392 557,154 394,101" fill="#fef3c7" stroke="#b45309" stroke-width="2.5"/>
+
+  <!-- 水平参考 -->
+  <line x1="330" y1="392" x2="520" y2="392" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="7 5"/>
+  <text x="326" y="386" font-size="12" fill="#64748b" text-anchor="end">水平线</text>
+
+  <!-- φ -->
+  <path d="M390,392 A90,90 0 0 0 394,364" fill="none" stroke="#0f172a" stroke-width="1.6"/>
+  <text x="405" y="387" font-size="14" fill="#0f172a" font-weight="700">φ</text>
+
+  <!-- H -->
+  <line x1="421" y1="373" x2="480" y2="200" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="6 4"/>
+  <text x="452" y="302" font-size="14" fill="#dc2626" font-weight="700">H</text>
+
+  <!-- 重力线 -->
+  <line x1="480" y1="200" x2="480" y2="440" stroke="#dc2626" stroke-width="2" marker-end="url(#arRed)"/>
+  <circle cx="480" cy="200" r="6" fill="#dc2626"/>
+  <text x="492" y="196" font-size="13" fill="#dc2626" font-weight="700">G（车＋货重心）</text>
+  <text x="492" y="456" font-size="12.5" fill="#dc2626">重力作用线</text>
+
+  <!-- M / E / ME -->
+  <circle cx="421" cy="373" r="5" fill="#1d4ed8"/>
+  <text x="412" y="364" font-size="13" fill="#1d4ed8" font-weight="700" text-anchor="end">M</text>
+  <circle cx="480" cy="392" r="6" fill="#1d4ed8"/>
+  <text x="491" y="412" font-size="13.5" fill="#1d4ed8" font-weight="700">E</text>
+  <line x1="421" y1="373" x2="480" y2="392" stroke="#1d4ed8" stroke-width="4"/>
+  <text x="382" y="422" font-size="12.5" fill="#1d4ed8" text-anchor="middle" font-weight="700">ME</text>
+  <line x1="392" y1="412" x2="418" y2="382" stroke="#1d4ed8" stroke-width="1" stroke-dasharray="3 3"/>
+
+  <!-- 临界提示 -->
+  <text x="608" y="120" font-size="13" fill="#b45309" font-weight="700">此刻重力线正好穿过 E：</text>
+  <text x="608" y="142" font-size="13" fill="#b45309" font-weight="700">再倾斜一点点，就侧翻了</text>
+
+  <text x="45" y="500" font-size="12.5" fill="#64748b">φ 只取决于两个量：稳定线 ME（越宽越稳）和重心高度 H（越高越危险）。ME 不变时，H 翻倍，抗倾覆能力大致减半。</text>
+</svg>

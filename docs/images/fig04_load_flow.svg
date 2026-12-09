@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 520" width="880" height="520" font-family="Microsoft YaHei, Segoe UI, sans-serif">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#94a3b8"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="880" height="520" fill="#ffffff"/>
+
+  <text x="45" y="52" font-size="16" fill="#0f172a" font-weight="700">重量是怎么一层层分下去的</text>
+  <text x="45" y="76" font-size="13" fill="#64748b">软件把「总重」拆到「每个轮子」，再逐级和允许值比较</text>
+
+  <!-- 连接箭头 -->
+  <line x1="203" y1="212" x2="233" y2="212" stroke="#94a3b8" stroke-width="2.5" marker-end="url(#ar)"/>
+  <line x1="423" y1="212" x2="453" y2="212" stroke="#94a3b8" stroke-width="2.5" marker-end="url(#ar)"/>
+  <line x1="643" y1="212" x2="673" y2="212" stroke="#94a3b8" stroke-width="2.5" marker-end="url(#ar)"/>
+
+  <!-- ① 总重 -->
+  <rect x="20" y="140" width="180" height="146" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.6"/>
+  <text x="110" y="122" font-size="13.5" fill="#0f172a" text-anchor="middle" font-weight="700">① 总重</text>
+  <rect x="62" y="188" width="96" height="34" rx="3" fill="#fef3c7" stroke="#b45309" stroke-width="1.8"/>
+  <rect x="50" y="222" width="120" height="10" rx="2" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.6"/>
+  <g stroke="#e2e8f0" stroke-width="1.5">
+    <circle cx="70" cy="242" r="9" fill="#e2e8f0"/><circle cx="95" cy="242" r="9" fill="#e2e8f0"/>
+    <circle cx="120" cy="242" r="9" fill="#e2e8f0"/><circle cx="145" cy="242" r="9" fill="#e2e8f0"/>
+  </g>
+  <text x="110" y="308" font-size="12" fill="#475569" text-anchor="middle">货物重 ＋ 挂车自重</text>
+  <text x="110" y="326" font-size="12" fill="#475569" text-anchor="middle">（含重心位置）</text>
+
+  <!-- ② 三个回路 -->
+  <rect x="240" y="140" width="180" height="146" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.6"/>
+  <text x="330" y="122" font-size="13.5" fill="#0f172a" text-anchor="middle" font-weight="700">② 三个回路</text>
+  <g stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="5 4">
+    <line x1="330" y1="180" x2="272" y2="252"/>
+    <line x1="330" y1="180" x2="388" y2="252"/>
+    <line x1="272" y1="252" x2="388" y2="252"/>
+  </g>
+  <circle cx="330" cy="180" r="6" fill="#1d4ed8"/>
+  <circle cx="272" cy="252" r="6" fill="#d97706"/>
+  <circle cx="388" cy="252" r="6" fill="#059669"/>
+  <text x="341" y="176" font-size="11.5" fill="#1d4ed8">A</text>
+  <text x="259" y="268" font-size="11.5" fill="#d97706">B</text>
+  <text x="394" y="268" font-size="11.5" fill="#059669">C</text>
+  <text x="330" y="308" font-size="12" fill="#475569" text-anchor="middle">按重心位置「跷跷板」式分配</text>
+  <text x="330" y="326" font-size="12" fill="#475569" text-anchor="middle">重心偏向谁，谁就多担</text>
+
+  <!-- ③ 每根轴 -->
+  <rect x="460" y="140" width="180" height="146" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.6"/>
+  <text x="550" y="122" font-size="13.5" fill="#0f172a" text-anchor="middle" font-weight="700">③ 每根轴 / 每个轮</text>
+  <rect x="490" y="182" width="120" height="10" rx="2" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.6"/>
+  <g stroke="#e2e8f0" stroke-width="1.5">
+    <circle cx="520" cy="212" r="11" fill="#e2e8f0"/><circle cx="580" cy="212" r="11" fill="#e2e8f0"/>
+  </g>
+  <line x1="490" y1="245" x2="610" y2="245" stroke="#94a3b8" stroke-width="2.5" marker-start="url(#ar)" marker-end="url(#ar)"/>
+  <text x="550" y="264" font-size="11.5" fill="#475569" text-anchor="middle">回路内各轴平均分</text>
+  <text x="550" y="308" font-size="12" fill="#475569" text-anchor="middle">左轮 ＋ 右轮 ＝ 这根轴的轴载</text>
+  <text x="550" y="326" font-size="12" fill="#475569" text-anchor="middle">同一回路内各轴基本相同</text>
+
+  <!-- ④ 比较 -->
+  <rect x="680" y="140" width="180" height="146" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.6"/>
+  <text x="770" y="122" font-size="13.5" fill="#0f172a" text-anchor="middle" font-weight="700">④ 与允许值比较</text>
+  <line x1="708" y1="196" x2="832" y2="196" stroke="#059669" stroke-width="9" stroke-linecap="round"/>
+  <line x1="708" y1="222" x2="832" y2="222" stroke="#e2e8f0" stroke-width="9" stroke-linecap="round"/>
+  <line x1="708" y1="222" x2="826" y2="222" stroke="#f59e0b" stroke-width="9" stroke-linecap="round"/>
+  <text x="770" y="188" font-size="11" fill="#059669" text-anchor="middle">允许值</text>
+  <text x="770" y="244" font-size="11" fill="#b45309" text-anchor="middle">实际值</text>
+  <text x="770" y="308" font-size="12" fill="#475569" text-anchor="middle">轴载 ≤ 允许轴载</text>
+  <text x="770" y="326" font-size="12" fill="#475569" text-anchor="middle">回路 ≤ 悬架允许荷载</text>
+
+  <!-- 底部说明 -->
+  <rect x="45" y="368" width="790" height="96" rx="10" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.5"/>
+  <text x="65" y="396" font-size="13" fill="#1e3a8a" font-weight="700">这一层算完，软件回答的是：</text>
+  <text x="65" y="420" font-size="13" fill="#1e3a8a">· 每根轴压多少、每个轮子压多少，会不会压垮轮胎或液压缸？</text>
+  <text x="65" y="444" font-size="13" fill="#1e3a8a">· 有没有哪根轴「吃到」特别多——多半是因为重心偏了，或编点把轴分得不均。</text>
+</svg>

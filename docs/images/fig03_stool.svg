@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 520" width="880" height="520" font-family="Microsoft YaHei, Segoe UI, sans-serif">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#334155"/>
+    </marker>
+    <marker id="arRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#dc2626"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="880" height="520" fill="#ffffff"/>
+
+  <!-- ============ 左：三脚凳 ============ -->
+  <text x="45" y="56" font-size="16" fill="#0f172a" font-weight="700">三脚凳：三条腿的受力，只有一组答案</text>
+  <text x="45" y="80" font-size="13" fill="#64748b">不管三条腿谁软谁硬，压在哪儿是确定的</text>
+
+  <line x1="45" y1="380" x2="405" y2="380" stroke="#94a3b8" stroke-width="2"/>
+  <rect x="80" y="188" width="220" height="18" rx="4" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/>
+  <g stroke="#475569" stroke-width="6" stroke-linecap="round">
+    <line x1="98" y1="206" x2="74" y2="378"/>
+    <line x1="190" y1="206" x2="190" y2="378"/>
+    <line x1="282" y1="206" x2="306" y2="378"/>
+  </g>
+  <line x1="190" y1="108" x2="190" y2="180" stroke="#dc2626" stroke-width="3" marker-end="url(#arRed)"/>
+  <text x="202" y="118" font-size="13" fill="#dc2626">货物重力</text>
+
+  <circle cx="74" cy="378" r="5" fill="#1d4ed8"/>
+  <circle cx="190" cy="378" r="5" fill="#1d4ed8"/>
+  <circle cx="306" cy="378" r="5" fill="#1d4ed8"/>
+  <text x="74" y="400" font-size="14" fill="#1d4ed8" text-anchor="middle" font-weight="700">A</text>
+  <text x="190" y="400" font-size="14" fill="#1d4ed8" text-anchor="middle" font-weight="700">B</text>
+  <text x="306" y="400" font-size="14" fill="#1d4ed8" text-anchor="middle" font-weight="700">C</text>
+
+  <rect x="45" y="418" width="360" height="70" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.5"/>
+  <text x="62" y="444" font-size="13.5" fill="#065f46" font-weight="700">静定：3 个点只要不在一条直线上，</text>
+  <text x="62" y="468" font-size="13.5" fill="#065f46" font-weight="700">A、B、C 各担多少，几何上就定死了。</text>
+
+  <!-- ============ 右：四脚凳 ============ -->
+  <text x="490" y="56" font-size="16" fill="#0f172a" font-weight="700">四脚凳：多了一条腿，反而说不清</text>
+  <text x="490" y="80" font-size="13" fill="#64748b">现实里的桌子会晃，就是因为受力取决于变形</text>
+
+  <line x1="480" y1="380" x2="850" y2="380" stroke="#94a3b8" stroke-width="2"/>
+  <rect x="500" y="188" width="240" height="18" rx="4" fill="#f1f5f9" stroke="#475569" stroke-width="2"/>
+  <g stroke="#475569" stroke-width="6" stroke-linecap="round">
+    <line x1="518" y1="206" x2="496" y2="378"/>
+    <line x1="600" y1="206" x2="600" y2="378"/>
+    <line x1="690" y1="206" x2="690" y2="378"/>
+    <line x1="722" y1="206" x2="744" y2="352"/>
+  </g>
+  <line x1="744" y1="352" x2="744" y2="380" stroke="#dc2626" stroke-width="2" stroke-dasharray="5 4"/>
+  <text x="752" y="344" font-size="12.5" fill="#dc2626" font-weight="700">悬空</text>
+
+  <line x1="620" y1="108" x2="620" y2="180" stroke="#dc2626" stroke-width="3" marker-end="url(#arRed)"/>
+  <text x="632" y="118" font-size="13" fill="#dc2626">货物重力</text>
+
+  <rect x="480" y="418" width="370" height="70" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.5"/>
+  <text x="497" y="444" font-size="13.5" fill="#92400e" font-weight="700">超静定：多出一个未知量，必须知道每条腿</text>
+  <text x="497" y="468" font-size="13.5" fill="#92400e" font-weight="700">多软、车体多硬，才能算出谁担多少。</text>
+</svg>

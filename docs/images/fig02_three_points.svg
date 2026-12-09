@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 520" width="880" height="520" font-family="Microsoft YaHei, Segoe UI, sans-serif">
+  <rect x="0" y="0" width="880" height="520" fill="#ffffff"/>
+
+  <text x="45" y="52" font-size="16" fill="#0f172a" font-weight="700">十几根轴，先归成三个「支撑脚」</text>
+  <text x="45" y="76" font-size="13" fill="#64748b">同一液压回路的悬架油压相同、受力相等，于是可以合并成一个点</text>
+
+  <!-- 车体轮廓 -->
+  <rect x="52" y="148" width="666" height="184" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="7 5"/>
+  <line x1="52" y1="240" x2="718" y2="240" stroke="#e2e8f0" stroke-width="1.5" stroke-dasharray="10 8"/>
+  <text x="718" y="140" font-size="12.5" fill="#64748b" text-anchor="end">车头方向 →</text>
+
+  <!-- 后部 4 轴 ×2 排：回路 B（上） / C（下） -->
+  <g fill="#fef3c7" stroke="#d97706" stroke-width="1.8">
+    <rect x="60" y="160" width="20" height="34" rx="3"/>
+    <rect x="174" y="160" width="20" height="34" rx="3"/>
+    <rect x="288" y="160" width="20" height="34" rx="3"/>
+    <rect x="402" y="160" width="20" height="34" rx="3"/>
+  </g>
+  <g fill="#d1fae5" stroke="#059669" stroke-width="1.8">
+    <rect x="60" y="286" width="20" height="34" rx="3"/>
+    <rect x="174" y="286" width="20" height="34" rx="3"/>
+    <rect x="288" y="286" width="20" height="34" rx="3"/>
+    <rect x="402" y="286" width="20" height="34" rx="3"/>
+  </g>
+  <!-- 前部 2 轴 ×2 排：回路 A -->
+  <g fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.8">
+    <rect x="516" y="160" width="20" height="34" rx="3"/>
+    <rect x="630" y="160" width="20" height="34" rx="3"/>
+    <rect x="516" y="286" width="20" height="34" rx="3"/>
+    <rect x="630" y="286" width="20" height="34" rx="3"/>
+  </g>
+
+  <!-- 三角形 -->
+  <g stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="6 5" fill="none">
+    <line x1="583" y1="240" x2="241" y2="177"/>
+    <line x1="583" y1="240" x2="241" y2="303"/>
+    <line x1="241" y1="177" x2="241" y2="303"/>
+  </g>
+
+  <!-- 三个合力点 -->
+  <circle cx="583" cy="240" r="7.5" fill="#1d4ed8"/>
+  <text x="596" y="245" font-size="15" fill="#1d4ed8" font-weight="700">A</text>
+  <circle cx="241" cy="177" r="7.5" fill="#d97706"/>
+  <text x="241" y="142" font-size="15" fill="#d97706" font-weight="700" text-anchor="middle">B</text>
+  <circle cx="241" cy="303" r="7.5" fill="#059669"/>
+  <text x="241" y="350" font-size="15" fill="#059669" font-weight="700" text-anchor="middle">C</text>
+
+  <!-- 重心投影 M -->
+  <line x1="355" y1="228" x2="355" y2="252" stroke="#dc2626" stroke-width="2"/>
+  <line x1="343" y1="240" x2="367" y2="240" stroke="#dc2626" stroke-width="2"/>
+  <text x="355" y="222" font-size="12.5" fill="#dc2626" text-anchor="middle" font-weight="700">M</text>
+
+  <!-- 图例 -->
+  <rect x="55" y="372" width="15" height="15" rx="3" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.8"/>
+  <text x="79" y="384" font-size="12.5" fill="#334155">回路 A：前部左右合并 → 一个点</text>
+  <rect x="345" y="372" width="15" height="15" rx="3" fill="#fef3c7" stroke="#d97706" stroke-width="1.8"/>
+  <text x="369" y="384" font-size="12.5" fill="#334155">回路 B：左后 4 轴 → 左后一点</text>
+
+  <rect x="55" y="398" width="15" height="15" rx="3" fill="#d1fae5" stroke="#059669" stroke-width="1.8"/>
+  <text x="79" y="410" font-size="12.5" fill="#334155">回路 C：右后 4 轴 → 右后一点</text>
+  <line x1="345" y1="405" x2="359" y2="405" stroke="#dc2626" stroke-width="2"/>
+  <line x1="352" y1="398" x2="352" y2="412" stroke="#dc2626" stroke-width="2"/>
+  <text x="369" y="410" font-size="12.5" fill="#334155">M：车＋货重心在车板上的铅垂投影</text>
+
+  <text x="45" y="450" font-size="12.5" fill="#64748b">★ 三个点不是车轮位置，而是各组悬架位置的「平均值」；三点连成的三角形，就是算稳定性时的支撑边界。</text>
+  <text x="45" y="476" font-size="12.5" fill="#64748b">★ 编点（把哪些轴并到同一个回路）会改变三角形形状，也就改变抗侧翻能力——这是操作人员能调的唯一「几何杠杆」。</text>
+</svg>

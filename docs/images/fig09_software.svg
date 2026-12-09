@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 520" width="880" height="520" font-family="Microsoft YaHei, Segoe UI, sans-serif">
+  <defs>
+    <marker id="arG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#64748b"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="880" height="520" fill="#ffffff"/>
+
+  <text x="45" y="52" font-size="16" fill="#0f172a" font-weight="700">软件到底在算什么：一张图看完</text>
+  <text x="45" y="76" font-size="13" fill="#64748b">你填五类参数，软件回答三个问题，最后给出可交差的图和报告</text>
+
+  <text x="40" y="112" font-size="12" fill="#64748b">输入（你填）</text>
+  <text x="312" y="112" font-size="12" fill="#64748b">计算（软件算）</text>
+  <text x="650" y="112" font-size="12" fill="#64748b">输出（你看 / 交差）</text>
+
+  <!-- 输入 -->
+  <g font-size="12" fill="#334155">
+    <rect x="40" y="124" width="212" height="34" rx="7" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.4"/>
+    <text x="54" y="146">货物：重量、重心、外形</text>
+    <rect x="40" y="166" width="212" height="34" rx="7" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.4"/>
+    <text x="54" y="188">挂车：轴数、轴距、纵列距、自重</text>
+    <rect x="40" y="208" width="212" height="34" rx="7" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.4"/>
+    <text x="54" y="230">编点：哪些轴并进同一回路</text>
+    <rect x="40" y="250" width="212" height="34" rx="7" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.4"/>
+    <text x="54" y="272">轮胎 / 液压：软硬、允许荷载</text>
+    <rect x="40" y="292" width="212" height="34" rx="7" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.4"/>
+    <text x="54" y="314">道路 / 风 / 制动：坡、风级、附着</text>
+  </g>
+
+  <!-- 汇聚线 -->
+  <line x1="252" y1="168" x2="282" y2="168" stroke="#94a3b8" stroke-width="1.4"/>
+  <line x1="252" y1="268" x2="282" y2="268" stroke="#94a3b8" stroke-width="1.4"/>
+  <line x1="252" y1="309" x2="282" y2="309" stroke="#94a3b8" stroke-width="1.4"/>
+  <line x1="282" y1="164" x2="282" y2="314" stroke="#94a3b8" stroke-width="1.4"/>
+  <line x1="282" y1="168" x2="306" y2="168" stroke="#94a3b8" stroke-width="1.4" marker-end="url(#arG)"/>
+  <line x1="282" y1="268" x2="306" y2="268" stroke="#94a3b8" stroke-width="1.4" marker-end="url(#arG)"/>
+  <line x1="282" y1="309" x2="306" y2="309" stroke="#94a3b8" stroke-width="1.4" marker-end="url(#arG)"/>
+
+  <!-- 中间三个问题 -->
+  <rect x="310" y="132" width="290" height="72" rx="9" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.6"/>
+  <text x="326" y="158" font-size="14" fill="#1e3a8a" font-weight="700">① 会不会翻？</text>
+  <text x="326" y="180" font-size="11.5" fill="#1e40af">稳定角 → 允许横坡 / 纵坡 / 极限侧风</text>
+  <text x="326" y="196" font-size="11.5" fill="#1e40af">还要叠加轮胎、液压、偏心、坡度、风、刹车</text>
+
+  <rect x="310" y="232" width="290" height="72" rx="9" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.6"/>
+  <text x="326" y="258" font-size="14" fill="#1e3a8a" font-weight="700">② 会不会压爆？</text>
+  <text x="326" y="280" font-size="11.5" fill="#1e40af">总重 → 三个回路 → 每根轴 → 每个轮</text>
+  <text x="326" y="296" font-size="11.5" fill="#1e40af">和允许轴载、悬架允许荷载逐级比</text>
+
+  <rect x="310" y="332" width="290" height="72" rx="9" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.6"/>
+  <text x="326" y="358" font-size="14" fill="#1e3a8a" font-weight="700">③ 车架会不会弯？</text>
+  <text x="326" y="380" font-size="11.5" fill="#1e40af">两个货物支点把纵梁压弯</text>
+  <text x="326" y="396" font-size="11.5" fill="#1e40af">算弯矩、剪力、挠度，与厂家允许值比</text>
+
+  <!-- 箭头到输出 -->
+  <line x1="602" y1="168" x2="642" y2="168" stroke="#94a3b8" stroke-width="1.4" marker-end="url(#arG)"/>
+  <line x1="602" y1="268" x2="642" y2="268" stroke="#94a3b8" stroke-width="1.4" marker-end="url(#arG)"/>
+  <line x1="602" y1="368" x2="642" y2="368" stroke="#94a3b8" stroke-width="1.4" marker-end="url(#arG)"/>
+
+  <!-- 输出 -->
+  <g font-size="12" fill="#065f46">
+    <rect x="650" y="132" width="196" height="72" rx="9" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.5"/>
+    <text x="664" y="158" font-weight="700">稳定性等级</text>
+    <text x="664" y="176" fill="#047857">允许横坡、允许风力</text>
+    <text x="664" y="194" fill="#047857">塌点：能不能扛住一条腿失效</text>
+
+    <rect x="650" y="232" width="196" height="72" rx="9" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.5"/>
+    <text x="664" y="258" font-weight="700">逐轴荷载表</text>
+    <text x="664" y="276" fill="#047857">哪根轴最重、超没超</text>
+    <text x="664" y="294" fill="#047857">控制建议（降重心 / 改编点…）</text>
+
+    <rect x="650" y="332" width="196" height="72" rx="9" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.5"/>
+    <text x="664" y="358" font-weight="700">内力与变形</text>
+    <text x="664" y="376" fill="#047857">弯矩图、变形曲线</text>
+    <text x="664" y="394" fill="#047857">缺允许值时明确标「未校核」</text>
+  </g>
+
+  <rect x="45" y="428" width="790" height="52" rx="9" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.4"/>
+  <text x="65" y="452" font-size="12" fill="#475569">统一出口：编点图（PNG / DXF）、三维受力图、Word 计算报告、JSON 结果文件。</text>
+  <text x="65" y="471" font-size="12" fill="#475569">「不满足」＝ 超过已填限值；「未校核」＝ 缺限值，不能当作合格。</text>
+</svg>
