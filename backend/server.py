@@ -25,6 +25,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
+        if path.startswith('/docs-images/'):
+            name = path.removeprefix('/docs-images/')
+            image = ROOT / 'docs' / 'images' / name
+            if name not in {f'fig{i:02d}_{suffix}.png' for i, suffix in enumerate(
+                ('scene', 'three_points', 'stool', 'load_flow', 'tip_angle',
+                 'hidden_effects', 'collapse', 'beam', 'software'), 1)} or not image.is_file():
+                self.send_error(404); return
+            self.send_data(200, image.read_bytes(), 'image/png')
+            return
         if path == '/api/examples':
             self.json_response(200, [{'name': p.stem, 'model': json.loads(p.read_text(encoding='utf-8-sig'))} for p in EXAMPLES])
             return
@@ -35,7 +44,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_data(200, file.read_bytes(), (mimetypes.guess_type(file.name)[0] or 'text/plain') + '; charset=utf-8')
 
     def do_POST(self):
-        if self.path not in ('/api/calculate', '/api/export/support', '/api/export/support_dxf', '/api/export/forces', '/api/export/report'):
+        if self.path not in ('/api/calculate', '/api/export/support', '/api/export/support_dxf', '/api/export/forces', '/api/export/report', '/api/export/loading', '/api/export/beam_forces', '/api/export/moment', '/api/export/shear'):
             self.send_error(404); return
         host = self.headers.get('Host', '')
         origin = self.headers.get('Origin')

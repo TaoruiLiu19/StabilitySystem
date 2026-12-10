@@ -73,12 +73,48 @@ class HttpTests(unittest.TestCase):
         with urlopen(self.url + '/api/examples') as r: self.assertEqual(len(json.load(r)), 3)
         req = Request(self.url + '/api/calculate', data=json.dumps(sample()).encode(), headers={'Content-Type':'application/json'})
         with urlopen(req) as r: self.assertIn('results', json.load(r))
+
+    def test_bundled_manual_and_illustrations(self):
+        with urlopen(self.url + '/docs.js') as response:
+            payload = response.read().decode('utf-8')
+        docs = json.loads(payload.removeprefix('window.STABILITY_DOCS=').strip().removesuffix(';'))
+        self.assertEqual([d['id'] for d in docs], ['manual', 'intro', 'ch2', 'ch3', 'ch4'])
+        self.assertIn('顶部搜索框', docs[0]['html'])
+        self.assertEqual(docs[2]['html'].count('class="math-equation"'), 3)
+        self.assertEqual(docs[3]['html'].count('class="math-equation"'), 4)
+        self.assertEqual(docs[4]['html'].count('class="math-equation"'), 4)
+        self.assertIn('<mfrac>', docs[3]['html'])
+        self.assertIn('<mfrac>', docs[4]['html'])
+        self.assertIn('<msub>', docs[2]['html'])
+        self.assertIn('<pre><code>', docs[3]['html'])  # 未转换的公式仍保留原文
+        import re
+        images = re.findall(r'src="(/docs-images/[^"]+)"', docs[1]['html'])
+        self.assertEqual(len(images), 9)
+        for image in images:
+            with urlopen(self.url + image) as response:
+                self.assertTrue(response.read().startswith(b'\x89PNG\r\n\x1a\n'))
+        with self.assertRaises(HTTPError) as error:
+            urlopen(self.url + '/docs-images/not-allowed.png')
+        self.assertEqual(error.exception.code, 404)
     def test_invalid_request_and_cross_origin(self):
         for origin, payload, code in [(None, b'{}', 400), ('http://evil.example', b'{}', 403)]:
             headers={'Content-Type':'application/json'}
             if origin: headers['Origin']=origin
             with self.assertRaises(HTTPError) as e: urlopen(Request(self.url+'/api/calculate', data=payload, headers=headers))
             self.assertEqual(e.exception.code, code)
+
+    @unittest.skipUnless(importlib.util.find_spec('matplotlib'), 'matplotlib not installed')
+    def test_cargo_beam_diagrams_export_as_png(self):
+        model = json.loads((ROOT / 'docs' / '受力与变形演示.stab_model').read_text(encoding='utf-8-sig'))
+        for kind in ('loading', 'beam_forces', 'moment', 'shear'):
+            request = Request(self.url + '/api/export/' + kind, data=json.dumps(model).encode(), headers={'Content-Type':'application/json'})
+            with urlopen(request) as response:
+                self.assertEqual(response.headers.get_content_type(), 'image/png')
+                self.assertTrue(response.read().startswith(b'\x89PNG\r\n\x1a\n'))
+        model['beam_enabled'] = False
+        with self.assertRaises(HTTPError) as error:
+            urlopen(Request(self.url + '/api/export/shear', data=json.dumps(model).encode(), headers={'Content-Type':'application/json'}))
+        self.assertEqual(error.exception.code, 400)
 
     @unittest.skipUnless(importlib.util.find_spec('docx') and importlib.util.find_spec('matplotlib') and importlib.util.find_spec('ezdxf'), 'export dependencies not installed')
     def test_export_report_and_diagram(self):

@@ -51,4 +51,4 @@ python cli.py export "examples/例3-3初算_一点在前_储能器开启.stab_mo
 
 ## 开发和验证
 
-`frontend/app.ts` 是界面源代码，`frontend/app.js` 是已编译的运行文件；修改 TypeScript 后用 Node.js 和 npm 运行 `npm install`、`npm run build`。`frontend/docs.js` 是内置到「设置 · 计算依据」中的教材整理稿，由 `python tools/build_docs.py` 从 `docs/*.md` 生成，改动文档后需重新运行并一并提交。`desktop.py` 管理窗口和本地服务生命周期；`backend/server.py` 是本地 HTTP 适配层，`app/service.py` 负责校验和数据转换，`app/core/` 保留计算核心。运行 `python -m unittest discover -s tests -v` 验证服务和示例，`python verify.py` 复算原书例题。Windows 终端如遇字符编码问题，可先设置 `$env:PYTHONIOENCODING="utf-8"`。
+`frontend/app.ts` 是界面源代码，`frontend/app.js` 是已编译的运行文件；修改 TypeScript 后用 Node.js 和 npm 运行 `npm install`、`npm run build`。`frontend/docs.js` 是内置到「设置 · 计算依据」中的教材整理稿，先运行 `python -m pip install -r requirements-docs.txt` 安装文档构建依赖，再运行 `python tools/build_docs.py` 从 `docs/*.md` 生成，改动文档后需重新运行并一并提交。`desktop.py` 管理窗口和本地服务生命周期；`backend/server.py` 是本地 HTTP 适配层，`app/service.py` 负责校验和数据转换，`app/core/` 保留计算核心。运行 `python -m unittest discover -s tests -v` 验证服务和示例，`python verify.py` 复算原书例题。Windows 终端如遇字符编码问题，可先设置 `$env:PYTHONIOENCODING="utf-8"`。

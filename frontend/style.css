@@ -184,3 +184,27 @@ body:not(.results-mode) .input-workspace{flex:1;min-height:0}
 .demo-item strong{display:block;font-size:13.5px;color:#1f3a5c;margin-bottom:4px}
 .demo-item p{margin:0;font-size:11.5px;color:#7b8da4;line-height:1.6}
 .demo-item .button{flex-shrink:0;padding:7px 14px;font-size:12px}
+
+/* 阅读与填写帮助 */
+.doc-tools{display:flex;align-items:center;gap:12px;padding:8px 20px;border-bottom:1px solid #edf1f6}
+.doc-tools[hidden],.doc-toc[hidden]{display:none!important}
+.doc-tools input{width:min(320px,65%);border:1px solid #cfdded;border-radius:7px;padding:8px 10px;color:#244464;background:#f8fbff}
+.doc-tools span{font-size:12px;color:#637c9b}
+.doc-layout{display:grid;grid-template-columns:210px minmax(0,1fr);flex:1;min-height:0}
+.doc-layout.demo-layout{display:flex}
+.doc-toc{min-width:0;overflow:auto;border-right:1px solid #e4ecf5;background:#f8fafd;padding:12px 8px}
+.doc-toc button{display:block;width:100%;text-align:left;border:0;border-radius:6px;padding:7px 9px;background:transparent;color:#526b89;font-size:12px;line-height:1.5;white-space:normal}
+.doc-toc button:hover,.doc-toc button:focus-visible{background:#e8f1fc;color:#245fae}
+.modal-body{min-width:0;overflow:auto;scroll-behavior:smooth}
+.modal-body img{display:block;max-width:100%;height:auto;margin:14px auto;border:1px solid #e3ebf5;border-radius:8px}
+.modal-body mark{background:#ffecac;color:#3a3422;border-radius:2px}
+.guide-field{display:flex;align-items:baseline;gap:5px;width:100%;border:0;text-align:left;padding:3px 4px;background:transparent;color:inherit;font-size:inherit;border-radius:5px}
+.guide-field:hover,.guide-field:focus-visible{background:#e9f2fd;outline:1px solid #bdd4ef}
+.result-verdict.ok{color:#245fae;background:#eaf2fd}.result-level.ok{background:#f0f5fc;border-left-color:#4a7ec1;color:#234f8b}.result-level.ok small{color:#718eaf}.check.ok{color:#245fae}.collapse-result.ok{background:#eef4fd;color:#27568d;border-color:#dbe8f8}
+@media(max-width:800px){.doc-layout{grid-template-columns:1fr}.doc-toc{max-height:85px;border-right:0;border-bottom:1px solid #e4ecf5;display:flex;gap:3px}.doc-toc button{width:auto;white-space:nowrap}.modal-card{width:96vw;height:90vh}.top-actions{flex-wrap:wrap}}
+
+/* 数学公式：允许横向滚动，保留长式完整内容 */
+.math-equation{margin:12px 0;padding:10px 14px;overflow-x:auto;overflow-y:hidden;border:1px solid #e2eaf4;border-radius:7px;background:#f8fafd;color:#203b5d}
+.math-equation math{min-width:max-content;font-size:1.08em}
+.modal-body pre{white-space:pre;overflow-x:auto}
+.engineering-card{margin-top:18px;background:#fff;border:1px solid #e2e9f2;border-radius:12px;overflow:hidden;box-shadow:0 8px 30px #1e3c6510}.engineering-head{padding:20px 24px 12px}.engineering-head h2{margin:5px 0}.engineering-head p,.engineering-note{font-size:12px;color:#71849d;margin:0}.engineering-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:8px 24px 14px}.engineering-item{border:1px solid #e0e9f3;border-radius:9px;overflow:hidden;background:#fff}.engineering-title{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;border-bottom:1px solid #edf2f7;color:#284c74;font-size:13px}.engineering-picture{min-height:140px;display:grid;place-items:center;background:#fff;color:#74869d;font-size:12px}.engineering-picture img{width:100%;height:auto;display:block}.engineering-picture img[hidden],.engineering-picture span[hidden]{display:none}.engineering-note{padding:0 24px 18px}.engineering-empty{margin:4px 24px 22px;padding:18px;background:#f3f7fc;border-radius:8px;color:#3c5b7b;font-size:13px}.engineering-empty p{margin:6px 0 0;line-height:1.7;color:#6d8099}@media(max-width:1000px){.engineering-grid{grid-template-columns:1fr}}

@@ -17,6 +17,12 @@ def render(model, kind):
     except ImportError as exc:
         raise ValueError('导出需要安装绘图和报告组件；请运行 python -m pip install -r requirements-export.txt') from exc
     params, out = calculate_raw(model)
+    if kind in ('loading', 'beam_forces', 'moment', 'shear'):
+        from app.rendering.beam_charts import render_beam_chart
+        if 'structural' not in out['results']:
+            raise ValueError('请先启用挂车受力与变形计算')
+        with _RENDER_LOCK:
+            return render_beam_chart(out['results']['structural'], kind)
     with _RENDER_LOCK, TemporaryDirectory() as tmp:
         first = str(Path(tmp) / 'support.png')
         second = str(Path(tmp) / 'forces.png')
