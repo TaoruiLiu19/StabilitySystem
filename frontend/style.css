@@ -200,7 +200,6 @@ body:not(.results-mode) .input-workspace{flex:1;min-height:0}
 .modal-body mark{background:#ffecac;color:#3a3422;border-radius:2px}
 .guide-field{display:flex;align-items:baseline;gap:5px;width:100%;border:0;text-align:left;padding:3px 4px;background:transparent;color:inherit;font-size:inherit;border-radius:5px}
 .guide-field:hover,.guide-field:focus-visible{background:#e9f2fd;outline:1px solid #bdd4ef}
-.result-verdict.ok{color:#245fae;background:#eaf2fd}.result-level.ok{background:#f0f5fc;border-left-color:#4a7ec1;color:#234f8b}.result-level.ok small{color:#718eaf}.check.ok{color:#245fae}.collapse-result.ok{background:#eef4fd;color:#27568d;border-color:#dbe8f8}
 @media(max-width:800px){.doc-layout{grid-template-columns:1fr}.doc-toc{max-height:85px;border-right:0;border-bottom:1px solid #e4ecf5;display:flex;gap:3px}.doc-toc button{width:auto;white-space:nowrap}.modal-card{width:96vw;height:90vh}.top-actions{flex-wrap:wrap}}
 
 /* 数学公式：允许横向滚动，保留长式完整内容 */
