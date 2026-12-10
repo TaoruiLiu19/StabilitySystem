@@ -365,6 +365,31 @@ body:not(.results-mode) .input-workspace{flex:1;min-height:0}
 @media(max-width:1050px){.hydraulic-detail{grid-template-columns:1fr;gap:0}}
 
 .results-heading-tools{min-width:0;flex-shrink:0;text-align:right}
+.results-mode main{padding-top:20px}
+.results-heading{margin-bottom:14px}
+.results-heading #result-project-name{color:#466686;font-weight:600;overflow-wrap:anywhere}
+.result-tabs{position:sticky;top:0;z-index:2;display:flex;gap:4px;padding:4px 5px;margin-bottom:14px;
+ background:#f0f5fc;border:1px solid #dce7f5;border-radius:9px;overflow-x:auto}
+.result-tabs button{flex:0 0 auto;padding:8px 14px;border:1px solid transparent;border-radius:6px;
+ background:transparent;color:#416387;font-size:13px;white-space:nowrap;cursor:pointer}
+.result-tabs button:hover{background:#e6effb;color:#215b9c}
+.result-tabs button[aria-selected="true"]{background:#fff;border-color:#d2e1f4;color:#205c9f;font-weight:700}
+.result-tabs button:focus-visible,.results-mode [role="tabpanel"]:focus-visible{outline:2px solid #2b6cb9;outline-offset:-2px}
+.result-tabs button[hidden],.drawing-state button[hidden]{display:none}
+.results-mode :is(.drawing-card,.engineering-card,.process-card){margin-top:0}
+.results-mode .cad-sheet .drawing-viewport{height:clamp(300px,calc(100vh - 310px),790px)}
+.drawing-state{position:absolute;max-width:calc(100% - 32px);padding:10px 13px;display:grid;justify-items:center;
+ gap:9px;background:#f5f8fc;border:1px solid #dbe7f5;border-radius:8px;cursor:auto}
+.drawing-state:has(#drawing-message:empty){display:none}
+.drawing-state #drawing-message{position:static;background:none;padding:0;margin:0;color:#436080;text-align:center;line-height:1.5}
+.beam-overview{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:9px;padding:11px 14px;
+ margin:13px 0;background:#f4f8fe;border:1px solid #dce9f8;border-radius:8px;color:#294c72;font-size:13px}
+.beam-overview.warn{background:#fff8f0;border-color:#f0ddc6;color:#80522e}
+.beam-overview p,.beam-analysis-summary>p{margin:4px 0 0;color:#526b86;font-size:12px}
+.beam-analysis-summary{padding:0 24px 12px}
+.beam-analysis-summary .metrics{margin:10px 0;grid-template-columns:repeat(4,minmax(0,1fr))}
+.beam-analysis-summary .support-table{margin:10px 0}
+@media(max-width:1100px){.beam-analysis-summary .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .results-heading-buttons{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px}
 .results-heading .review-export-status{margin-top:5px;color:#526c8e;max-width:290px;overflow-wrap:anywhere}
 .review-export-status:empty{margin-top:0}

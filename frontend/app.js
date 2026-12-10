@@ -1531,46 +1531,79 @@ document.addEventListener('keydown', event => {
     if (key === 'n')
         newModel();
 });
+const resultTabs = Array.from(document.querySelectorAll('#result-tabs [data-result-tab]'));
+const openedResultPanels = new Set();
+function openResultPanel(panel, drawing) {
+    if (!resultModel)
+        return;
+    const activeTab = resultTabs.find(tab => tab.dataset.resultTab === panel && !tab.hidden);
+    if (!activeTab)
+        return;
+    for (const tab of resultTabs) {
+        const active = tab === activeTab;
+        tab.setAttribute('aria-selected', String(active));
+        tab.tabIndex = active ? 0 : -1;
+        document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
+    }
+    const firstVisit = !openedResultPanels.has(panel);
+    openedResultPanels.add(panel);
+    if (panel === 'drawings' && (firstVisit || drawing))
+        void showDrawing(drawing?.kind ?? 'support', resultModel, drawingToken, drawing?.circuit ?? '');
+    if (panel === 'engineering' && firstVisit)
+        renderEngineering(resultModel, revision, result.results.structural);
+    if (panel === 'process' && firstVisit)
+        renderProcess(result.steps);
+    window.scrollTo(0, 0);
+    activeTab.focus({ preventScroll: true });
+}
+for (const tab of resultTabs)
+    tab.addEventListener('click', () => openResultPanel(tab.dataset.resultTab));
+$('#result-tabs').addEventListener('keydown', (event) => {
+    const tabs = resultTabs.filter(tab => !tab.hidden);
+    const current = tabs.indexOf(event.target);
+    const offset = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+    if (current < 0 || (!offset && event.key !== 'Home' && event.key !== 'End'))
+        return;
+    event.preventDefault();
+    const index = offset ? (current + offset + tabs.length) % tabs.length : event.key === 'Home' ? 0 : tabs.length - 1;
+    openResultPanel(tabs[index].dataset.resultTab);
+});
 async function run() {
+    const button = $('#calculate');
+    if (button.disabled)
+        return;
     navigationId++;
     commitAxleCount();
-    if (validateAll() >= 0) {
-        $('#status').textContent = '请填写必填项';
-        $('#status').className = 'status error';
-        $('#back-input').click();
+    if (validateAll() >= 0)
         return;
-    }
-    let button = $('#calculate'), current = ++revision, snapshot = structuredClone(model);
+    const current = ++revision, snapshot = structuredClone(model);
     clearDrawings();
     button.disabled = true;
     $('#input-error').hidden = true;
     button.textContent = '计算中…';
-    $('#status').textContent = '计算中';
     try {
-        let res = await fetch('/api/calculate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot) });
-        let data = await res.json();
+        const response = await fetch('/api/calculate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot) });
+        const data = await response.json();
         if (current !== revision)
             return;
-        if (!res.ok)
+        if (!response.ok)
             throw Error(friendlyError(data.error || '计算失败'));
         result = data;
         resultModel = snapshot;
         showResult();
-        renderProcess(data.steps);
-        startDrawing(snapshot, current);
-        renderEngineering(snapshot, current, data.results.structural);
+        prepareDrawings();
+        $('#result-project-name').textContent = snapshot.case_name || '未命名项目';
+        $('#result-tab-engineering').hidden = !data.results.structural;
         $('#input-page').hidden = true;
         $('#results-page').hidden = false;
         document.body.classList.add('results-mode');
-        window.scrollTo(0, 0);
+        openResultPanel('overview');
     }
     catch (err) {
         if (current !== revision)
             return;
-        $('#status').textContent = '请检查输入';
-        $('#status').className = 'status error';
         const message = String(err.message);
-        let index = /第 \d+ 路段|路段工况/.test(message) ? 7 : fields.findIndex(g => g.fields.some(f => message.includes(f[1])));
+        let index = /第 \d+ 路段|路段工况/.test(message) ? 7 : fields.findIndex(group => group.fields.some(field => message.includes(field[1])));
         if (index < 0 && /纵列/.test(message))
             index = 2;
         if (index < 0 && /编点|悬架布置|合力点|合力位置|轴数/.test(message))
@@ -1610,7 +1643,7 @@ function showResult() {
     let metric = (label, key, unit) => `<div class="metric">${label}<strong>${typeof r[key] === 'number' ? r[key].toFixed(2) : '—'} ${unit}</strong></div>`;
     $('#status').textContent = '计算完成';
     $('#status').className = 'status done';
-    $('#result').innerHTML = `<span class="result-verdict ${state}">${verdict}</span><div class="result-level ${state}"><small>稳定性评价</small><br><strong>${esc(r.level === '不足' ? '稳定性不足' : (r.level || '—') + ' 级')}</strong><p>${esc(r.level_desc || '')}</p></div>${r.lateral_ok === false ? '<div class="warnings"><strong>当前道路横坡未满足计算条件，请检查运输条件并复核方案。</strong></div>' : ''}<div class="metrics">${metric('允许横坡', 'ak_deg', '°')}${metric('允许横倾角', 'psik_deg', '°')}${metric('组合重心高度', 'H_mm', 'mm')}${metric('几何稳定角', 'phi_deg', '°')}${metric('塌点临界重心高度', 'Hp_mm', 'mm')}${metric('塌点后倾斜角', 'theta_deg', '°')}</div><div class="collapse-result ${r.collapse_ok === true ? 'ok' : 'warn'}"><strong>塌点校核：${r.collapse_ok === true ? '满足' : r.collapse_ok === false ? '不满足' : '无法判定'}</strong><span>按原书三点支承、C 点失去支承的工况计算。</span></div>${result.warnings.length ? `<div class="warnings"><strong>计算提示</strong><ul>${result.warnings.map(w => `<li>${esc(friendlyError(w).replace(/β1/g, '轮胎变形角').replace(/β2/g, '储能器倾斜角'))}</li>`).join('')}</ul></div>` : ''}${beamSummary(r.structural)}<div class="result-advice">${(r.level_advice || []).length ? `<strong>控制建议</strong><ul>${r.level_advice.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}<p>图纸与完整计算过程显示在下方。</p></div><div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="support">导出编点图 ↓</button><button class="text-button" data-export="support_dxf">导出 CAD 图纸 ↓</button><button class="text-button" data-export="geometry">导出几何校核图 ↓</button><button class="text-button" data-export="forces">导出受力图 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`;
+    $('#result').innerHTML = `<span class="result-verdict ${state}">${verdict}</span><div class="result-level ${state}"><small>稳定性评价</small><br><strong>${esc(r.level === '不足' ? '稳定性不足' : (r.level || '—') + ' 级')}</strong><p>${esc(r.level_desc || '')}</p></div>${r.lateral_ok === false ? '<div class="warnings"><strong>当前道路横坡未满足计算条件，请检查运输条件并复核方案。</strong></div>' : ''}<div class="metrics">${metric('允许横坡', 'ak_deg', '°')}${metric('允许横倾角', 'psik_deg', '°')}${metric('组合重心高度', 'H_mm', 'mm')}${metric('几何稳定角', 'phi_deg', '°')}${metric('塌点临界重心高度', 'Hp_mm', 'mm')}${metric('塌点后倾斜角', 'theta_deg', '°')}</div><div class="collapse-result ${r.collapse_ok === true ? 'ok' : 'warn'}"><strong>塌点校核：${r.collapse_ok === true ? '满足' : r.collapse_ok === false ? '不满足' : '无法判定'}</strong><span>按原书三点支承、C 点失去支承的工况计算。</span></div>${result.warnings.length ? `<div class="warnings"><strong>计算提示</strong><ul>${result.warnings.map(w => `<li>${esc(friendlyError(w).replace(/β1/g, '轮胎变形角').replace(/β2/g, '储能器倾斜角'))}</li>`).join('')}</ul></div>` : ''}${beamOverview(r.structural)}<div class="result-advice">${(r.level_advice || []).length ? `<strong>控制建议</strong><ul>${r.level_advice.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}</div><div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`;
     $('#export-result').onclick = () => download(projectFileStem(resultModel) + '-计算结果.json', result);
     document.querySelectorAll('#result [data-export]').forEach(b => b.onclick = () => exportFile(b));
 }
@@ -1643,19 +1676,15 @@ function showHydraulicResult(r) {
   ${groups.length === 4 ? fourCircuitFailure(h.failure_cases, groups) : ''}
   ${collapseSummary(h.collapse)}
   <div class="warnings"><strong>计算范围</strong><ul>${result.warnings.map((message) => `<li>${esc(message)}</li>`).join('')}</ul></div>
-  ${beamSummary(r.structural)}
+  ${beamOverview(r.structural)}
   <div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`;
     $('#export-result').onclick = () => download(projectFileStem(resultModel) + '-计算结果.json', result);
-    document.querySelectorAll('[data-export="report"]').forEach(button => button.onclick = () => exportFile(button));
+    document.querySelectorAll('#result [data-export="report"]').forEach(button => button.onclick = () => exportFile(button));
     const routeExport = document.querySelector('[data-export="route_csv"]');
     if (routeExport)
         routeExport.onclick = () => exportFile(routeExport);
     document.querySelectorAll('#result [data-fault-drawing]').forEach(button => button.onclick = () => {
-        if (!resultModel)
-            return;
-        void showDrawing(button.dataset.faultDrawing, resultModel, drawingToken, button.dataset.circuit);
-        $('#drawing-title').focus({ preventScroll: true });
-        $('#drawing-card').scrollIntoView({ block: 'start' });
+        openResultPanel('drawings', { kind: button.dataset.faultDrawing, circuit: button.dataset.circuit });
     });
 }
 function fourCircuitInputs(circuits) {
@@ -1769,14 +1798,26 @@ function settledSummary(group, s, expanded) {
     const attention = !stand || s.overloaded_circuits.length || s.overloaded_stops.length;
     return `<details class="settled-reactions" ${expanded ? 'open' : ''}><summary><span>${esc(group)} 回路完全失压</span><strong class="${attention ? 'settled-overload' : ''}">${esc(s.state.replace(/^完全失压后/, ''))}</strong></summary>${table}${stand ? `<p>限位合计 ${format(s.total_stops_kN)} · 最小边线余量 ${(s.margin_m * 1000).toFixed(1)} mm · ${reference} ${s.tilt_deg.toFixed(3)}°</p>${faultDrawingButton('settled', group, '看静载图')}` : ''}</details>`;
 }
+function beamOverview(beam) {
+    if (!beam)
+        return '';
+    const checks = Object.values(beam.checks);
+    const exceeded = checks.filter(value => value === false).length;
+    const missing = checks.filter(value => value === null).length;
+    const finding = exceeded ? `${exceeded} 项超过输入限值` : checks.every(value => value === true) ? '各项均满足输入限值' : '已计算纵梁内力和变形';
+    return `<section class="beam-overview ${exceeded ? 'warn' : ''}"><div><strong>挂车受力与变形</strong><p>${finding}${missing ? ` · ${missing} 项未填写限值` : ''}</p></div>
+  <button class="button secondary" type="button" data-open-engineering>查看车架分析</button></section>`;
+}
+$('#result').addEventListener('click', (event) => {
+    if (event.target.closest('[data-open-engineering]'))
+        openResultPanel('engineering');
+});
 function beamSummary(b) {
-    if (!b)
-        return '<div class="result-advice"><strong>挂车受力与变形</strong><p>本次未启用计算。可在参数页开启，并填写货物支点及车架刚度。</p></div>';
     const check = (v) => v === null ? '<span class="check na">未校核</span>' : v ? '<span class="check ok">✓ 满足</span>' : '<span class="check bad">✗ 不满足</span>';
     const sections = b.rigidity_sections?.length ? `<details class="details beam-rigidity"><summary>查看分段抗弯刚度</summary><div class="support-table"><table>
   <thead><tr><th scope="col">距前端起点 / m</th><th scope="col">距前端终点 / m</th><th scope="col">合计抗弯刚度 / kN·m²</th></tr></thead>
   <tbody>${b.rigidity_sections.map(s => `<tr><td>${s.start_m.toFixed(3)}</td><td>${s.end_m.toFixed(3)}</td><td>${s.ei_kNm2.toFixed(2)}</td></tr>`).join('')}</tbody></table></div></details>` : '';
-    return `<div class="result-advice"><strong>挂车受力与变形</strong><p>货物静载、整车纵梁合计；相对端点连线的变形。自重、动载及局部强度需另行校核。</p><div class="metrics"><div class="metric">最大正弯矩<strong>${b.positive_moment_kNm.toFixed(2)} kN·m</strong>${check(b.checks.positive)}</div><div class="metric">最小负弯矩<strong>${b.negative_moment_kNm.toFixed(2)} kN·m</strong>${check(b.checks.negative)}</div><div class="metric">最大绝对剪力<strong>${b.shear_kN.toFixed(2)} kN</strong>${check(b.checks.shear)}</div><div class="metric">最大相对变形<strong>${b.deflection_mm.toFixed(2)} mm</strong>${check(b.checks.deflection)} · 距前端 ${b.deflection_position_m.toFixed(2)} m</div></div>${supportTable(b.supports)}${sections}</div>`;
+    return `<div class="beam-analysis-summary"><p>计算货物静载作用下的纵梁合计内力。位移以车架两端连线为基准。</p><div class="metrics"><div class="metric">最大正弯矩<strong>${b.positive_moment_kNm.toFixed(2)} kN·m</strong>${check(b.checks.positive)}</div><div class="metric">最小负弯矩<strong>${b.negative_moment_kNm.toFixed(2)} kN·m</strong>${check(b.checks.negative)}</div><div class="metric">最大绝对剪力<strong>${b.shear_kN.toFixed(2)} kN</strong>${check(b.checks.shear)}</div><div class="metric">最大相对变形<strong>${b.deflection_mm.toFixed(2)} mm</strong>${check(b.checks.deflection)} · 距前端 ${b.deflection_position_m.toFixed(2)} m</div></div>${supportTable(b.supports)}${sections}</div>`;
 }
 const engineeringKinds = [['loading', '装载布置图'], ['beam_forces', '纵梁受力简图'], ['moment', '弯矩图'], ['shear', '切向力图'], ['deflection', '变形图']];
 const drawingNames = { support: '编点图', geometry: '几何校核图', forces: '受力图',
@@ -1803,10 +1844,8 @@ async function exportFile(button, circuit = '') {
         const blob = await response.blob();
         if (current !== revision)
             return;
-        const url = URL.createObjectURL(blob), link = document.createElement('a');
-        link.href = url;
-        link.download = projectFileStem(snapshot) + (circuit ? `-${circuit}回路` : '') + '-' + filename;
-        link.click();
+        const url = URL.createObjectURL(blob);
+        saveDownload(url, projectFileStem(snapshot) + (circuit ? `-${circuit}回路` : '') + '-' + filename);
         setTimeout(() => URL.revokeObjectURL(url), 600000);
         if (kind === 'review_zip')
             message.textContent = '资料已生成，请查看下载提示。';
@@ -1824,13 +1863,23 @@ async function exportFile(button, circuit = '') {
             button.disabled = false;
     }
 }
+function saveDownload(url, name) {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    link.click();
+}
 let engineeringUrls = [];
 const engineeringPreview = document.querySelector('#engineering-preview');
 const previewImage = engineeringPreview.querySelector('img');
 const engineeringDownload = document.querySelector('#engineering-preview-dxf');
+const engineeringPng = document.querySelector('#engineering-preview-png');
 engineeringDownload.onclick = () => exportFile(engineeringDownload);
 $('#review-export').onclick = () => exportFile($('#review-export'));
-engineeringPreview.addEventListener('close', () => previewImage.removeAttribute('src'));
+engineeringPreview.addEventListener('close', () => {
+    previewImage.removeAttribute('src');
+    engineeringPng.removeAttribute('href');
+});
 function clearEngineering() {
     if (engineeringPreview.open)
         engineeringPreview.close();
@@ -1871,7 +1920,7 @@ function renderEngineering(snapshot, current, structural) {
  <button class="text-button" type="button" aria-label="导出${title} DXF" data-export="${kind}_dxf" data-beam-dxf>DXF</button></div></div>
  <div class="engineering-picture"><img alt="${title}" hidden><span role="status" data-preview-status>正在生成…</span></div>
  <p class="engineering-export-status" role="status" data-export-status></p></article>`);
-    content.innerHTML = `${beamSectionDetails(structural)}<div class="engineering-grid">${cards.join('')}</div><p class="engineering-note">预览由 DXF 图纸渲染。图中荷载为货物静载，装载轮廓为示意。</p>`;
+    content.innerHTML = `${beamSummary(structural)}${beamSectionDetails(structural)}<div class="engineering-grid">${cards.join('')}</div><p class="engineering-note">预览由 DXF 图纸渲染。图中荷载为货物静载，装载轮廓为示意。</p>`;
     const sectionsExport = content.querySelector('[data-export="beam_csv"]');
     sectionsExport.onclick = () => exportFile(sectionsExport);
     engineeringKinds.forEach(async ([kind, title]) => {
@@ -1895,14 +1944,17 @@ function renderEngineering(snapshot, current, structural) {
             image.hidden = false;
             message.hidden = true;
             const exportLink = card.querySelector('[data-beam-export]');
+            const filename = `${projectFileStem(snapshot)}-${title}.png`;
             exportLink.href = url;
-            exportLink.download = `${projectFileStem(snapshot)}-${title}.png`;
+            exportLink.download = filename;
             exportLink.hidden = false;
             const preview = card.querySelector('[data-beam-preview]');
             preview.onclick = () => {
                 $('#engineering-preview-title').textContent = title;
                 previewImage.alt = title;
                 previewImage.src = url;
+                engineeringPng.href = url;
+                engineeringPng.download = filename;
                 engineeringDownload.dataset.export = kind + '_dxf';
                 engineeringPreview.querySelector('[data-export-status]').textContent = '';
                 engineeringPreview.showModal();
@@ -1917,6 +1969,10 @@ function renderEngineering(snapshot, current, structural) {
 }
 let drawingKind = 'support', drawingCircuit = '', drawingUrls = {}, drawingToken = 0;
 const drawingCircuitSelect = document.querySelector('#drawing-circuit');
+const displayedDrawings = new Map();
+const drawingImage = document.querySelector('#drawing-image');
+const drawingPng = document.querySelector('#drawing-png');
+const retryDrawing = document.querySelector('#retry-drawing');
 function drawingGroups(kind) {
     const hydraulic = result?.results.hydraulic;
     if (!hydraulic)
@@ -1939,13 +1995,17 @@ const DRAWING_CAPTION = {
 };
 let drawingScale = 1, drawingX = 0, drawingY = 0, dragging = false, dragStartX = 0, dragStartY = 0;
 function clearDrawings() {
+    openedResultPanels.clear();
     clearEngineering();
     drawingToken++;
     Object.values(drawingUrls).forEach(url => URL.revokeObjectURL(url));
     drawingUrls = {};
-    $('#drawing-image').removeAttribute('src');
+    displayedDrawings.clear();
+    drawingImage.removeAttribute('src');
+    drawingPng.disabled = true;
     $('#drawing-card').hidden = true;
     $('#process-card').hidden = true;
+    $('#process-content').replaceChildren();
     $('#drawing-export-status').textContent = '';
 }
 function renderProcess(steps) {
@@ -1955,11 +2015,23 @@ function renderProcess(steps) {
         (groups[name] || (groups[name] = [])).push(step);
     }
     $('#process-content').innerHTML = Object.entries(groups).map(([name, items], i) => `<details class="process-group" ${i === 0 ? 'open' : ''}><summary>${esc(name)} <span>（${items.length} 项）</span></summary><div class="process-list">${items.map(s => `<div class="process-step"><strong>${esc(plainTitle(s.title))}</strong>${s.formula ? `<div class="process-row"><span>计算公式</span><span>${esc(s.formula)}</span></div>` : ''}${s.substituted ? `<div class="process-row"><span>数值代入</span><span>${esc(s.substituted)}</span></div>` : ''}${s.value !== null ? `<div class="process-row value"><span>计算结果</span><span>${esc(s.value)} ${esc(s.unit)}</span></div>` : ''}${s.note ? `<div class="process-row"><span>说明</span><span>${esc(s.note)}</span></div>` : ''}</div>`).join('')}</div></details>`).join('');
-    $('#process-card').hidden = false;
 }
 function resetView() { drawingScale = 1; drawingX = 0; drawingY = 0; applyView(); }
 function applyView() { $('#drawing-image').style.transform = `translate(${drawingX}px,${drawingY}px) scale(${drawingScale})`; }
 function setZoom(factor) { drawingScale = Math.max(.5, Math.min(5, drawingScale * factor)); applyView(); }
+async function requestDrawing(kind, circuit, snapshot) {
+    const response = await fetch(exportPath(kind, circuit), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot) });
+    if (!response.ok) {
+        const { error } = await response.json();
+        throw Error(String(error || '生成失败').includes('导出需要安装') ? '缺少绘图组件，请参阅使用手册。' : friendlyError(error || '生成失败'));
+    }
+    return response.blob();
+}
+function displayDrawing(url) {
+    drawingImage.src = url;
+    drawingPng.disabled = false;
+    $('#drawing-message').textContent = '';
+}
 async function showDrawing(kind, snapshot, token, circuit = drawingCircuit) {
     const groups = drawingGroups(kind);
     drawingKind = kind;
@@ -1981,37 +2053,37 @@ async function showDrawing(kind, snapshot, token, circuit = drawingCircuit) {
     $('#drawing-caption').textContent = h && kind === 'forces'
         ? (result.results.hydraulic.road_loads ? '对照各工况的单悬架载荷及合力落点。' : '列出各回路单悬架静载，虚线标示额定载荷。')
         : DRAWING_CAPTION[kind];
-    $('#drawing-image').removeAttribute('src');
-    $('#drawing-image').alt = (selectedCircuit ? `${selectedCircuit} 回路 · ` : '') + drawingNames[kind];
+    drawingImage.removeAttribute('src');
+    drawingImage.alt = (selectedCircuit ? `${selectedCircuit} 回路 · ` : '') + drawingNames[kind];
+    drawingPng.disabled = true;
+    retryDrawing.hidden = true;
     if (drawingUrls[key]) {
-        $('#drawing-image').src = drawingUrls[key];
-        $('#drawing-message').textContent = '';
+        displayDrawing(drawingUrls[key]);
         return;
     }
     $('#drawing-message').textContent = '正在生成图纸…';
+    const pending = displayedDrawings.get(key) ?? requestDrawing(kind, selectedCircuit, snapshot);
+    displayedDrawings.set(key, pending);
     try {
-        const response = await fetch(exportPath(kind, selectedCircuit), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot) });
-        if (!response.ok) {
-            const data = await response.json();
-            throw Error(String(data.error || '生成失败').includes('导出需要安装') ? '缺少绘图组件，请参阅使用说明。' : friendlyError(data.error || '生成失败'));
-        }
-        const blob = await response.blob();
+        const blob = await pending;
         if (token !== drawingToken)
             return;
         const url = drawingUrls[key] ?? (drawingUrls[key] = URL.createObjectURL(blob));
-        if (drawingKey(drawingKind, drawingCircuit) === key) {
-            $('#drawing-image').src = url;
-            $('#drawing-message').textContent = '';
-        }
+        if (drawingKey(drawingKind, drawingCircuit) === key)
+            displayDrawing(url);
     }
     catch (error) {
-        if (token === drawingToken && drawingKey(drawingKind, drawingCircuit) === key)
+        if (token === drawingToken && drawingKey(drawingKind, drawingCircuit) === key) {
             $('#drawing-message').textContent = '图纸生成失败：' + error.message;
+            retryDrawing.hidden = false;
+        }
+    }
+    finally {
+        if (displayedDrawings.get(key) === pending)
+            displayedDrawings.delete(key);
     }
 }
-function startDrawing(snapshot, current) {
-    if (current !== revision)
-        return;
+function prepareDrawings() {
     const hydraulic = !!result.results.hydraulic;
     $('[data-drawing="geometry"]').hidden = hydraulic;
     $('[data-drawing="forces"]').textContent = hydraulic ? (result.results.hydraulic.road_loads ? '力学工况图' : '回路静载图') : '三维受力图';
@@ -2019,9 +2091,6 @@ function startDrawing(snapshot, current) {
     $('[data-drawing="collapse"]').hidden = !loss?.collapse.length;
     $('[data-drawing="failure"]').hidden = !loss?.failure_cases.length;
     $('[data-drawing="settled"]').hidden = !loss?.collapse.some((entry) => entry.settled?.support_m);
-    $('#drawing-card').hidden = false;
-    drawingToken++;
-    showDrawing('support', snapshot, drawingToken, '');
 }
 document.querySelectorAll('[data-drawing]').forEach(b => b.onclick = () => { if (resultModel)
     showDrawing(b.dataset.drawing, resultModel, drawingToken); });
@@ -2030,7 +2099,15 @@ $('#zoom-out').onclick = () => setZoom(.8);
 $('#zoom-reset').onclick = resetView;
 drawingCircuitSelect.onchange = () => { if (resultModel)
     showDrawing(drawingKind, resultModel, drawingToken, drawingCircuitSelect.value); };
-$('#drawing-png').onclick = () => { const b = $('#drawing-png'); b.dataset.export = drawingKind; exportFile(b, drawingCircuit); };
+retryDrawing.onclick = () => { if (resultModel)
+    void showDrawing(drawingKind, resultModel, drawingToken); };
+drawingPng.onclick = () => {
+    const url = drawingUrls[drawingKey(drawingKind, drawingCircuit)];
+    if (!resultModel || !url)
+        return;
+    const circuit = drawingCircuit ? `-${drawingCircuit}回路` : '';
+    saveDownload(url, `${projectFileStem(resultModel)}${circuit}-${drawingNames[drawingKind]}.png`);
+};
 $('#drawing-export').onclick = () => {
     const button = $('#drawing-export');
     if (!cadDrawings.has(drawingKind))
