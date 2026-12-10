@@ -44,7 +44,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_data(200, file.read_bytes(), (mimetypes.guess_type(file.name)[0] or 'text/plain') + '; charset=utf-8')
 
     def do_POST(self):
-        if self.path not in ('/api/calculate', '/api/export/support', '/api/export/support_dxf', '/api/export/forces', '/api/export/report', '/api/export/loading', '/api/export/beam_forces', '/api/export/moment', '/api/export/shear'):
+        from backend.export import EXPORT_KINDS
+        allowed = {'/api/calculate'} | {f'/api/export/{kind}' for kind in EXPORT_KINDS}
+        if self.path not in allowed:
             self.send_error(404); return
         host = self.headers.get('Host', '')
         origin = self.headers.get('Origin')
@@ -65,6 +67,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_data(200, data, content_type)
         except (ValueError, KeyError, TypeError, ArithmeticError) as e:
             self.json_response(400, {'error': str(e)})
+        except Exception as e:  # 兜底：本地工具不向浏览器暴露堆栈，统一走 400 口径
+            self.json_response(400, {'error': f'计算或导出失败：{type(e).__name__}: {e}'})
 
 def serve(port=8765, open_browser=False):
     server = ThreadingHTTPServer(('127.0.0.1', port), Handler)

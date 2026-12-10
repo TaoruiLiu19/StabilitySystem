@@ -124,6 +124,8 @@ function validateAll() {
         const missing = missingOf(fields[i]);
         if (missing.length) {
             page = i;
+            overviewMode = false;
+            $('#toggle-view').textContent = '分组总览';
             invalidKeys = new Set(missing.map(field => field[0]));
             render();
             showPageError(missing);
@@ -165,8 +167,43 @@ function pageHint(group, count) {
         return '<div class="page-hint"><strong>本页只有 ' + count + ' 项</strong><p>确认后点击「下一步」继续；其余参数在前面的步骤中填写。</p></div>';
     return '';
 }
+function fieldHTML([key, label, type, extra, help]) {
+    let value = model[key] ?? (key === 'column_count' ? '2纵列' : key === 'beam_enabled' ? false : '');
+    let input = type === 'select' ? `<select id="field-${key}" data-key="${key}">${!extra.includes(String(value)) ? '<option value="">请选择</option>' : ''}${extra.map(v => `<option ${String(v) === String(value) ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>` : type === 'bool' ? `<select id="field-${key}" data-key="${key}">${typeof value !== 'boolean' ? '<option value="">请选择</option>' : ''}<option value="true" ${value === true ? 'selected' : ''}>启用</option><option value="false" ${value !== true ? 'selected' : ''}>关闭</option></select>` : `<input id="field-${key}" data-key="${key}" type="${type === 'text' || type === 'date' ? type : 'number'}" ${type !== 'text' && type !== 'date' ? 'step="any"' : ''} value="${esc(value)}">`;
+    return `<div class="field${invalidKeys.has(key) ? ' invalid' : ''}" data-field="${key}"><label for="field-${key}">${esc(label)} ${!['select', 'bool', 'text', 'date'].includes(type) && type ? ' · ' + esc(type) : ''}</label>${input}${(typeof extra === 'string' || help) ? `<small>${esc(help || String(extra))}</small>` : ''}</div>`;
+}
+// 分组总览：沿用老界面「参数分组并列面板」布局，一屏查看/填写全部参数。
+// 复用 #form 元素与其 oninput 事件委托，校验仍走 validateAll（出错自动切回分步定位）。
+let overviewMode = false;
+function renderOverview() {
+    $('#form').classList.add('overview');
+    $('#form').innerHTML = fields.map((group, i) => {
+        const visible = visibleFields(group);
+        return `<section class="overview-group"><div class="overview-group-head"><span class="overview-group-no">${String(i + 1).padStart(2, '0')}</span><div><h3>${esc(group.title)}</h3><p>${esc(group.desc)}</p></div></div><div class="overview-fields">${visible.map(fieldHTML).join('')}</div></section>`;
+    }).join('');
+    $('#step-label').textContent = '分组总览';
+    $('#step-title').textContent = '全部参数';
+    $('#step-desc').textContent = '按分组一屏查看与填写，适合熟悉老界面的用户逐组核对。';
+    $('#guide-title').textContent = '总览填写';
+    $('#guide-text').textContent = '所有参数集中在一屏。点击「开始计算」时会逐组校验，如有遗漏将自动定位到对应分组。';
+    $('#guide-req-title').textContent = '填写提示';
+    $('#guide-list').innerHTML = '<li>数值项请按车辆与货物资料逐项填写。</li><li>enable 开关关闭时，其下属参数无需填写。</li>';
+    $('#guide-next').textContent = '可随时切回分步模式，获得逐步填写指引。';
+    $('#progress').style.width = '100%';
+    $('#counter').textContent = `共 ${fields.length} 组`;
+    $('#nav').innerHTML = fields.map((x, i) => `<button type="button" data-page="${i}"><span>${String(i + 1).padStart(2, '0')}</span>${x.title}</button>`).join('');
+    $('.form-footer').hidden = true;
+    $('#page-error').hidden = true;
+}
 function render() {
+    if (overviewMode) {
+        $('#current-project').textContent = model.case_name || '未命名项目';
+        renderOverview();
+        return;
+    }
     let group = fields[page];
+    $('#form').classList.remove('overview');
+    $('.form-footer').hidden = false;
     const origins = {
         example: ['参考案例', '案例仅供学习，实际计算前请替换全部参数。'],
         imported: ['项目模型', '请核对本次运输方案的参数。'],
@@ -191,13 +228,14 @@ function render() {
     $('.aside-help').style.display = modelOrigin === 'new' ? 'none' : '';
     $('#guide-next').textContent = page < fields.length - 1 ? '下一步：' + fields[page + 1].title + '。' : '确认参数后开始计算。';
     $('#counter').textContent = `${page + 1} / ${fields.length}`;
-    $('#form').innerHTML = visible.map(([key, label, type, extra, help]) => { let value = model[key] ?? (key === 'column_count' ? '2纵列' : key === 'beam_enabled' ? false : ''); let input = type === 'select' ? `<select id="field-${key}" data-key="${key}">${!extra.includes(String(value)) ? '<option value="">请选择</option>' : ''}${extra.map(v => `<option ${String(v) === String(value) ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>` : type === 'bool' ? `<select id="field-${key}" data-key="${key}">${typeof value !== 'boolean' ? '<option value="">请选择</option>' : ''}<option value="true" ${value === true ? 'selected' : ''}>启用</option><option value="false" ${value !== true ? 'selected' : ''}>关闭</option></select>` : `<input id="field-${key}" data-key="${key}" type="${type === 'text' || type === 'date' ? type : 'number'}" ${type !== 'text' && type !== 'date' ? 'step="any"' : ''} value="${esc(value)}">`; return `<div class="field${invalidKeys.has(key) ? ' invalid' : ''}" data-field="${key}"><label for="field-${key}">${esc(label)} ${!['select', 'bool', 'text', 'date'].includes(type) && type ? ' · ' + esc(type) : ''}</label>${input}${(typeof extra === 'string' || help) ? `<small>${esc(help || String(extra))}</small>` : ''}</div>`; }).join('');
+    $('#form').innerHTML = visible.map(fieldHTML).join('');
     $('#form').insertAdjacentHTML('beforeend', pageHint(group, visible.length));
     $('#prev').disabled = page === 0;
     $('#next').textContent = page === fields.length - 1 ? '开始计算 →' : '下一步 →';
 }
+$('#toggle-view').onclick = () => { overviewMode = !overviewMode; invalidKeys = new Set(); $('#page-error').hidden = true; $('#toggle-view').textContent = overviewMode ? '分步视图' : '分组总览'; render(); };
 $('#nav').onclick = e => { let b = e.target.closest('[data-page]'); if (!b)
-    return; const target = +b.dataset.page; if (target > page) {
+    return; const target = +b.dataset.page; overviewMode = false; $('#toggle-view').textContent = '分组总览'; if (target > page) {
     for (let i = page; i < target; i++) {
         page = i;
         if (!validatePage())
@@ -358,7 +396,7 @@ async function run() {
         button.innerHTML = '开始计算 <span>→</span>';
     }
 }
-function showResult() { let r = result.results; const state = r.level === '不足' ? 'fail' : (r.lateral_ok === false ? 'warn' : 'ok'); const verdict = state === 'ok' ? '稳定性评价已完成' : state === 'warn' ? '需复核横坡' : '稳定性不足'; let metric = (label, key, unit) => `<div class="metric">${label}<strong>${typeof r[key] === 'number' ? r[key].toFixed(2) : '—'} ${unit}</strong></div>`; $('#status').textContent = '计算完成'; $('#status').className = 'status done'; $('#result').innerHTML = `<span class="result-verdict ${state}">${verdict}</span><div class="result-level ${state}"><small>稳定性评价</small><br><strong>${esc(r.level === '不足' ? '稳定性不足' : (r.level || '—') + ' 级')}</strong><p>${esc(r.level_desc || '')}</p></div>${r.lateral_ok === false ? '<div class="warnings"><strong>当前道路横坡未满足计算条件，请检查运输条件并复核方案。</strong></div>' : ''}<div class="metrics">${metric('允许横坡', 'ak_deg', '°')}${metric('允许横倾角', 'psik_deg', '°')}${metric('组合重心高度', 'H_mm', 'mm')}${metric('几何稳定角', 'phi_deg', '°')}${metric('塌点临界重心高度', 'Hp_mm', 'mm')}${metric('塌点后倾斜角', 'theta_deg', '°')}</div><div class="collapse-result ${r.collapse_ok === true ? 'ok' : 'warn'}"><strong>塌点校核：${r.collapse_ok === true ? '满足' : r.collapse_ok === false ? '不满足' : '无法判定'}</strong><span>按原书三点支承、C 点失去支承的工况计算。</span></div>${result.warnings.length ? `<div class="warnings"><strong>计算提示</strong><ul>${result.warnings.map(w => `<li>${esc(friendlyError(w).replace(/β1/g, '轮胎变形角').replace(/β2/g, '储能器倾斜角'))}</li>`).join('')}</ul></div>` : ''}${beamSummary(r.structural)}<div class="result-advice">${(r.level_advice || []).length ? `<strong>控制建议</strong><ul>${r.level_advice.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}<p>图纸与完整计算过程显示在下方。</p></div><div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="support">导出编点图 ↓</button><button class="text-button" data-export="support_dxf">导出 CAD 图纸 ↓</button><button class="text-button" data-export="forces">导出受力图 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`; $('#export-result').onclick = () => download(safeName(resultModel.case_name) + '-计算结果.json', result); document.querySelectorAll('[data-export]').forEach(b => b.onclick = () => exportFile(b)); }
+function showResult() { let r = result.results; const state = r.level === '不足' ? 'fail' : (r.lateral_ok === false ? 'warn' : 'ok'); const verdict = state === 'ok' ? '稳定性评价已完成' : state === 'warn' ? '需复核横坡' : '稳定性不足'; let metric = (label, key, unit) => `<div class="metric">${label}<strong>${typeof r[key] === 'number' ? r[key].toFixed(2) : '—'} ${unit}</strong></div>`; $('#status').textContent = '计算完成'; $('#status').className = 'status done'; $('#result').innerHTML = `<span class="result-verdict ${state}">${verdict}</span><div class="result-level ${state}"><small>稳定性评价</small><br><strong>${esc(r.level === '不足' ? '稳定性不足' : (r.level || '—') + ' 级')}</strong><p>${esc(r.level_desc || '')}</p></div>${r.lateral_ok === false ? '<div class="warnings"><strong>当前道路横坡未满足计算条件，请检查运输条件并复核方案。</strong></div>' : ''}<div class="metrics">${metric('允许横坡', 'ak_deg', '°')}${metric('允许横倾角', 'psik_deg', '°')}${metric('组合重心高度', 'H_mm', 'mm')}${metric('几何稳定角', 'phi_deg', '°')}${metric('塌点临界重心高度', 'Hp_mm', 'mm')}${metric('塌点后倾斜角', 'theta_deg', '°')}</div><div class="collapse-result ${r.collapse_ok === true ? 'ok' : 'warn'}"><strong>塌点校核：${r.collapse_ok === true ? '满足' : r.collapse_ok === false ? '不满足' : '无法判定'}</strong><span>按原书三点支承、C 点失去支承的工况计算。</span></div>${result.warnings.length ? `<div class="warnings"><strong>计算提示</strong><ul>${result.warnings.map(w => `<li>${esc(friendlyError(w).replace(/β1/g, '轮胎变形角').replace(/β2/g, '储能器倾斜角'))}</li>`).join('')}</ul></div>` : ''}${beamSummary(r.structural)}<div class="result-advice">${(r.level_advice || []).length ? `<strong>控制建议</strong><ul>${r.level_advice.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}<p>图纸与完整计算过程显示在下方。</p></div><div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="support">导出编点图 ↓</button><button class="text-button" data-export="support_dxf">导出 CAD 图纸 ↓</button><button class="text-button" data-export="geometry">导出几何校核图 ↓</button><button class="text-button" data-export="forces">导出受力图 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`; $('#export-result').onclick = () => download(safeName(resultModel.case_name) + '-计算结果.json', result); document.querySelectorAll('[data-export]').forEach(b => b.onclick = () => exportFile(b)); }
 function beamSummary(b) {
     if (!b)
         return '<div class="result-advice"><strong>挂车受力与变形</strong><p>本次未启用计算。可在参数页开启，并填写货物支点及车架刚度。</p></div>';
@@ -377,7 +415,7 @@ async function exportFile(button) { let kind = button.dataset.export, snapshot =
         return;
     let url = URL.createObjectURL(blob), a = document.createElement('a');
     a.href = url;
-    a.download = safeName(snapshot.case_name) + ({ 'support': '-编点图.png', 'support_dxf': '-编点图.dxf', 'forces': '-受力图.png', 'loading': '-装载图.png', 'beam_forces': '-纵梁受力简图.png', 'moment': '-弯矩图.png', 'shear': '-切向力图.png', 'report': '-计算报告.docx' }[kind]);
+    a.download = safeName(snapshot.case_name) + ({ 'support': '-编点图.png', 'support_dxf': '-编点图.dxf', 'geometry': '-几何校核图.png', 'forces': '-受力图.png', 'loading': '-装载图.png', 'beam_forces': '-纵梁受力简图.png', 'moment': '-弯矩图.png', 'shear': '-切向力图.png', 'report': '-计算报告.docx' }[kind]);
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 600000);
     $('#export-message').textContent = '';
@@ -423,6 +461,11 @@ function renderEngineering(snapshot, current, structural) {
     } });
 }
 let drawingKind = 'support', drawingUrls = {}, drawingToken = 0;
+const DRAWING_CAPTION = {
+    support: '预览由本次 DXF 图纸渲染；车体外框为示意，不代表实际外形尺寸。',
+    geometry: '几何校核图：重心投影 M、稳定线 ME 与支承三角形，用于理解几何稳定角 φ。',
+    forces: '受力示意图用于理解计算条件，请结合完整计算书复核。'
+};
 let drawingScale = 1, drawingX = 0, drawingY = 0, dragging = false, dragStartX = 0, dragStartY = 0;
 function clearDrawings() {
     clearEngineering();
@@ -450,7 +493,7 @@ async function showDrawing(kind, snapshot, token) {
     resetView();
     document.querySelectorAll('[data-drawing]').forEach(b => b.classList.toggle('active', b.dataset.drawing === kind));
     $('#drawing-export').hidden = kind !== 'support';
-    $('#drawing-caption').textContent = kind === 'support' ? '预览由本次 DXF 图纸渲染；车体外框为示意，不代表实际外形尺寸。' : '受力示意图用于理解计算条件，请结合完整计算书复核。';
+    $('#drawing-caption').textContent = DRAWING_CAPTION[kind];
     $('#drawing-image').removeAttribute('src');
     if (drawingUrls[kind]) {
         $('#drawing-image').src = drawingUrls[kind];

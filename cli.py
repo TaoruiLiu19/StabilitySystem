@@ -12,7 +12,8 @@ def main():
     calc.add_argument('-o', '--output', help='结果 JSON 文件')
     export = sub.add_parser('export', help='导出工程图或 Word 计算报告')
     export.add_argument('model', help='.stab_model 或 JSON 文件')
-    export.add_argument('--type', choices=('support', 'support_dxf', 'forces', 'report'), required=True)
+    from backend.export import EXPORT_KINDS
+    export.add_argument('--type', choices=EXPORT_KINDS, required=True)
     export.add_argument('-o', '--output', required=True, help='输出文件路径')
     server = sub.add_parser('serve', help='启动本地工作台')
     server.add_argument('--port', type=int, default=8765)

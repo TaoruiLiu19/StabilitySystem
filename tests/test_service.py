@@ -78,7 +78,7 @@ class HttpTests(unittest.TestCase):
         with urlopen(self.url + '/docs.js') as response:
             payload = response.read().decode('utf-8')
         docs = json.loads(payload.removeprefix('window.STABILITY_DOCS=').strip().removesuffix(';'))
-        self.assertEqual([d['id'] for d in docs], ['manual', 'intro', 'ch2', 'ch3', 'ch4'])
+        self.assertEqual([d['id'] for d in docs], ['manual', 'intro', 'ch2', 'ch3', 'ch4', 'norms', 'drawings'])
         self.assertIn('顶部搜索框', docs[0]['html'])
         self.assertEqual(docs[2]['html'].count('class="math-equation"'), 3)
         self.assertEqual(docs[3]['html'].count('class="math-equation"'), 4)
@@ -102,6 +102,17 @@ class HttpTests(unittest.TestCase):
             if origin: headers['Origin']=origin
             with self.assertRaises(HTTPError) as e: urlopen(Request(self.url+'/api/calculate', data=payload, headers=headers))
             self.assertEqual(e.exception.code, code)
+
+    @unittest.skipUnless(importlib.util.find_spec('matplotlib'), 'matplotlib not installed')
+    def test_geometry_diagram_exports_as_png(self):
+        """稳定性几何校核图（对应老系统「几何学校核」）须可单独导出。"""
+        model = sample()
+        req = Request(self.url + '/api/export/geometry', data=json.dumps(model).encode(),
+                      headers={'Content-Type': 'application/json'})
+        with urlopen(req) as response:
+            self.assertEqual(response.headers.get_content_type(), 'image/png')
+            body = response.read()
+        self.assertTrue(body.startswith(b'\x89PNG\r\n\x1a\n'))
 
     @unittest.skipUnless(importlib.util.find_spec('matplotlib'), 'matplotlib not installed')
     def test_cargo_beam_diagrams_export_as_png(self):
