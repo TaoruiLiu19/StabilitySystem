@@ -247,6 +247,19 @@ body:not(.results-mode) .input-workspace{flex:1;min-height:0}
 #engineering-preview img{display:block;width:100%;height:auto;max-height:calc(100vh - 132px);object-fit:contain}
 .engineering-export-status{margin:0;padding:0 14px 9px;color:#526e90;font-size:12px;line-height:1.5}
 .engineering-export-status:empty{display:none}
+.beam-sections{margin:0 24px 10px;border:1px solid #dfe9f7;border-radius:8px;color:#25476d;background:#f8fbff;overflow:hidden}
+.beam-sections summary{padding:10px 13px;font-size:12.5px;font-weight:700;cursor:pointer}
+.beam-sections summary span{margin-left:7px;color:#526e90;font-size:11.5px;font-weight:400}
+.beam-sections summary:focus-visible,.beam-section-scroll:focus-visible{outline:2px solid #2b6cb9;outline-offset:-2px}
+.beam-section-tools{display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;padding:0 12px 9px}
+.beam-section-tools p{font-size:12px;color:#526c8e;margin:0}
+.beam-section-tools .button{padding:5px 10px;font-size:12px}
+.beam-section-scroll{margin:0 12px 10px;max-height:285px;overflow:auto;border:1px solid #e1ebf6;border-radius:5px;background:#fff}
+.beam-section-scroll table{width:100%;min-width:620px;border-collapse:separate;border-spacing:0;font-size:12px;font-variant-numeric:tabular-nums}
+.beam-section-scroll :is(td,th){padding:6px 9px;border-bottom:1px solid #e1ebf6;text-align:right;white-space:nowrap}
+.beam-section-scroll thead th{position:sticky;top:0;background:#edf4ff}
+.beam-section-scroll :is(th,td):first-child{text-align:left}
+.beam-section-scroll tbody tr:nth-child(even){background:#f8fbff}
 .suspension-field{min-width:0;margin:0;padding:12px;border:1px solid #dbe4ef;border-radius:8px}
 .suspension-field.invalid{border-color:#bf6b5e}.suspension-field legend{padding:0 6px;font-weight:700;color:#294e78;font-size:13px}
 .suspension-field p{margin:0 0 10px;font-size:12px;color:#526781}

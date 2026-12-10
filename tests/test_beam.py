@@ -134,6 +134,34 @@ class BeamTests(unittest.TestCase):
         self.assertAlmostEqual(result['deflection_mm'], -1000*value, places=6)
         self.assertAlmostEqual(result['shear_steps'][-1]['right_kN'], 0.)
 
+    def test_book_midspan_difference_is_explained_by_the_conjugate_load_area(self):
+        from app.service import calculate
+
+        # Published right-edge position, virtual-load area and centroid
+        # offset for each interval of the symmetric half-beam (Table 4-3).
+        intervals = [
+            (1.5,140.63,.50),(3,703.13,.60),(4.5,1828.13,.65),(6,3515.63,.68),
+            (7,5625,.47),(7.5,1211.72,.24),(9,4717.97,.70),(10,4159.38,.48),
+            (10.5,2242.97,.25),(12,6161.72,.77),(13.5,5542.97,.76),(15,5233.59,.75),
+        ]
+        def midspan_virtual_moment(areas):
+            return -sum(area*(right-offset) for right,area,offset in areas)
+
+        self.assertAlmostEqual(sum(area for _,area,_ in intervals),41082.84)
+        self.assertAlmostEqual(midspan_virtual_moment(intervals),-389237.,delta=.1)
+        baseline_ei = 205000 * 6.58e9 * 1e-9
+        self.assertEqual(round(midspan_virtual_moment(intervals)*1000/baseline_ei),-289)
+
+        # At x=7 the strengthening begins. The previous interval uses
+        # the unreinforced moment at 7-, before the stiffness change.
+        true_area = (7-6)*(3000+4125)/2
+        self.assertEqual(true_area,3562.5)
+        intervals[4] = (7,true_area,.47)
+        corrected = midspan_virtual_moment(intervals)*1000/baseline_ei
+        self.assertAlmostEqual(corrected,-278.5743,places=4)
+        result = calculate(json.loads(EXAMPLE_4_1.read_text(encoding='utf-8')))['results']['structural']
+        self.assertAlmostEqual(result['deflection_mm'],corrected,delta=.1)
+
     def test_multiple_reinforcement_zones_against_virtual_work(self):
         from app.service import calculate
 

@@ -150,7 +150,8 @@
     "checks": [
       {"label": "前端货物托架反力", "path": ["structural", "front_force_kN"], "value": 2500, "unit": "kN", "digits": 0},
       {"label": "第二托架反力", "path": ["structural", "supports", 1, "force_kN"], "value": 0, "unit": "kN", "digits": 0},
-      {"label": "最大正弯矩", "path": ["structural", "positive_moment_kNm"], "value": 8375, "unit": "kN·m", "digits": 0}
+      {"label": "最大正弯矩", "path": ["structural", "positive_moment_kNm"], "value": 8375, "unit": "kN·m", "digits": 0},
+      {"label": "跨中弹性位移", "path": ["structural", "deflection_mm"], "value": -278.60, "unit": "mm", "digits": 2}
     ]
   },
   "练习_四托架_两段纵梁加强": {

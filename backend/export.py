@@ -10,7 +10,7 @@ BEAM_EXPORT_KINDS = ('loading', 'beam_forces', 'moment', 'shear', 'deflection')
 CAD_EXPORT_KINDS = ('support_dxf',*(f'{kind}_dxf' for kind in (*FAULT_EXPORT_KINDS,*BEAM_EXPORT_KINDS)))
 # Single source of truth for export kinds, shared by the HTTP layer and the CLI.
 EXPORT_KINDS = (
-    'support', *CAD_EXPORT_KINDS, 'geometry', 'forces', *FAULT_EXPORT_KINDS, 'report', 'route_csv', 'review_zip',
+    'support', *CAD_EXPORT_KINDS, 'geometry', 'forces', *FAULT_EXPORT_KINDS, 'report', 'route_csv', 'beam_csv', 'review_zip',
     *BEAM_EXPORT_KINDS,
 )
 
@@ -33,6 +33,9 @@ def _render_calculated(params, out, kind, companion_images=None, *, circuit=None
     if kind == 'route_csv':
         from app.rendering.route_csv import export_route_csv
         return export_route_csv(out['results'].get('hydraulic'))
+    if kind == 'beam_csv':
+        from app.rendering.beam_csv import export_beam_csv
+        return export_beam_csv(out['results'].get('structural'))
     try:
         from app.rendering.charts import draw_hydraulic_loads, draw_stability_3d, draw_support_plan
         from app.rendering.cad import build_support_dxf, save_dxf, preview_dxf

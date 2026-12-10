@@ -51,6 +51,8 @@ python cli.py export "examples/例3-3初算_一点在前_储能器开启.stab_mo
 
 结果页的五张车架工程图可逐张导出 DXF 或 PNG，计算书引用同一组图纸。命令行类型为 `loading_dxf`、`beam_forces_dxf`、`moment_dxf`、`shear_dxf`、`deflection_dxf`。DXF 中纵向位置按毫米绘制，曲线纵坐标按图示单位读取。
 
+「车架分析」可展开「纵梁截面明细」，逐处核对弯矩、截面两侧切向力、弹性变形和加载后线形。可单独导出 CSV（`beam_csv`），也可随复核资料交接。
+
 多托架、预拱和加强区的填写方法见[用户手册](docs/用户手册.md)，独立算例见[扩展模型与验证记录](docs/扩展模型与验证记录.md)。
 
 命令行可直接计算 `examples/练习_四托架_两段纵梁加强.stab_model`。模型用 `beam_reinforcements` 记录各段起点 `start_m`、终点 `end_m` 和新增等效刚度 `added_ei_kNm2`，区间可相邻。已有单段输入文件可继续打开计算。使用本版保存的模型采用第 4 版文件格式。

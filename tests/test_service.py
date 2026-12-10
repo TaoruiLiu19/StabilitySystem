@@ -1,3 +1,4 @@
+import csv
 import json
 import threading
 import unittest
@@ -119,6 +120,27 @@ class HttpTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.server.shutdown(); cls.thread.join(); cls.server.server_close()
+
+    def test_beam_section_csv_has_exact_stations_and_both_shear_limits(self):
+        from app.rendering.beam_csv import SECTION_COLUMNS
+
+        example = ROOT/'examples'/'例4-1_四托架与纵梁加强.stab_model'
+        request = Request(self.url+'/api/export/beam_csv',data=example.read_bytes(),
+                          headers={'Content-Type':'application/json'})
+        with urlopen(request) as response:
+            self.assertEqual(response.headers.get_content_type(),'text/csv')
+            payload = response.read()
+        self.assertTrue(payload.startswith(b'\xef\xbb\xbf'))
+        reader = csv.reader(io.StringIO(payload.decode('utf-8-sig'),newline=''))
+        self.assertEqual(tuple(next(reader)),SECTION_COLUMNS)
+        rows = {float(row[0]):list(map(float,row[1:])) for row in reader}
+        self.assertAlmostEqual(rows[6][0],3000.)
+        self.assertAlmostEqual(rows[7][0],4125.)
+        self.assertAlmostEqual(rows[10][0],8375.)
+        self.assertAlmostEqual(rows[10][1],1625.)
+        self.assertAlmostEqual(rows[10][2],-875.)
+        self.assertAlmostEqual(rows[15][3],-278.604389,places=6)
+        self.assertEqual(rows[15][3],rows[15][4])
     def test_end_to_end(self):
         with urlopen(self.url + '/') as r: self.assertIn('运输稳定性校核', r.read().decode())
         with urlopen(self.url + '/api/examples') as r:
@@ -153,7 +175,9 @@ class HttpTests(unittest.TestCase):
         with urlopen(self.url + '/docs.js') as response:
             payload = response.read().decode('utf-8')
         docs = json.loads(payload.removeprefix('window.STABILITY_DOCS=').strip().removesuffix(';'))
-        self.assertEqual([d['id'] for d in docs], ['manual', 'intro', 'ch2', 'ch3', 'ch4', 'norms', 'drawings'])
+        self.assertEqual([d['id'] for d in docs], ['manual', 'intro', 'ch2', 'ch3', 'ch4', 'norms', 'drawings', 'verification'])
+        self.assertIn('3562.5',docs[-1]['html'])
+        self.assertIn('<mfrac>', docs[-1]['html'])
         self.assertIn('顶部搜索框', docs[0]['html'])
         self.assertEqual(docs[2]['html'].count('class="math-equation"'), 3)
         self.assertEqual(docs[3]['html'].count('class="math-equation"'), 4)

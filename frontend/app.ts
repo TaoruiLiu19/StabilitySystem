@@ -1436,7 +1436,7 @@ async function exportFile(button: HTMLButtonElement, circuit=''){
  const kind=button.dataset.export, snapshot=structuredClone(resultModel), current=revision;
  const message: HTMLElement = button.closest('[data-export-scope]')?.querySelector('[data-export-status]')??$('#export-message');
  const isCad=kind.endsWith('_dxf');
- const namedFiles:Record<string,string>={report:'计算报告.docx',route_csv:'路段工况明细.csv',review_zip:'复核资料.zip'};
+ const namedFiles:Record<string,string>={report:'计算报告.docx',route_csv:'路段工况明细.csv',beam_csv:'纵梁截面明细.csv',review_zip:'复核资料.zip'};
  const filename=namedFiles[kind]??drawingNames[kind.replace(/_dxf$/,'')]+(isCad?'.dxf':'.png');
  button.disabled=true;
  message.textContent=kind==='review_zip'?'正在汇集报告与图纸…':'正在生成文件…';
@@ -1450,7 +1450,9 @@ async function exportFile(button: HTMLButtonElement, circuit=''){
   link.download=projectFileStem(snapshot)+(circuit?`-${circuit}回路`:'')+'-'+filename;
   link.click();
   setTimeout(()=>URL.revokeObjectURL(url),600000);
-  message.textContent=kind==='review_zip'?'资料已生成，请查看下载提示。':'';
+  if(kind==='review_zip')message.textContent='资料已生成，请查看下载提示。';
+  else if(kind==='beam_csv')message.textContent='截面明细已生成，请查看下载提示。';
+  else message.textContent='';
  }catch(error){
   if(current===revision)message.textContent='导出失败：'+error.message;
  }finally{
@@ -1472,6 +1474,28 @@ function clearEngineering(){
  engineeringUrls=[];
  $('#engineering-content').innerHTML='';
 }
+function beamSectionDetails(beam: {
+ shear_steps:{x:number;left_kN:number;right_kN:number}[];
+ curve:{x:number;moment:number;deflection:number;loaded_profile_mm:number}[];
+}): string {
+ const points=new Map(beam.curve.map(point=>[point.x,point]));
+ const display=(value:number)=>(Math.abs(value)<.0005?0:value).toFixed(3);
+ const rows=beam.shear_steps.map(shear=>{
+  const point=points.get(shear.x)!;
+  const values=[point.moment,shear.left_kN,shear.right_kN,point.deflection,point.loaded_profile_mm];
+  return `<tr><th scope="row">${display(shear.x)}</th>${values.map(value=>`<td>${display(value)}</td>`).join('')}</tr>`;
+ }).join('');
+ return `<details class="beam-sections" data-export-scope>
+  <summary>纵梁截面明细 <span>${beam.shear_steps.length} 处</span></summary>
+  <div class="beam-section-tools"><p>列出横梁、货物支点和刚度变化处的计算值。位移向上为正。</p>
+    <button type="button" class="button secondary" data-export="beam_csv">导出 CSV</button></div>
+  <div class="beam-section-scroll" tabindex="0" role="region" aria-label="纵梁截面数据"><table>
+    <thead><tr><th scope="col">距前端横梁 / m</th><th scope="col">弯矩 / kN·m</th>
+      <th scope="col">前侧切向力 / kN</th><th scope="col">后侧切向力 / kN</th>
+      <th scope="col">弹性变形 / mm</th><th scope="col">加载后线形 / mm</th></tr></thead><tbody>${rows}</tbody></table>
+  </div><p class="engineering-export-status" role="status" data-export-status></p>
+ </details>`;
+}
 function renderEngineering(snapshot: Model, current: number, structural: any){
  clearEngineering();
  const content=document.querySelector<HTMLElement>('#engineering-content')!;
@@ -1483,7 +1507,9 @@ function renderEngineering(snapshot: Model, current: number, structural: any){
  <button class="text-button" type="button" aria-label="导出${title} DXF" data-export="${kind}_dxf" data-beam-dxf>DXF</button></div></div>
  <div class="engineering-picture"><img alt="${title}" hidden><span role="status" data-preview-status>正在生成…</span></div>
  <p class="engineering-export-status" role="status" data-export-status></p></article>`);
- content.innerHTML=`<div class="engineering-grid">${cards.join('')}</div><p class="engineering-note">预览由 DXF 图纸渲染。图中荷载为货物静载，装载轮廓为示意。</p>`;
+ content.innerHTML=`${beamSectionDetails(structural)}<div class="engineering-grid">${cards.join('')}</div><p class="engineering-note">预览由 DXF 图纸渲染。图中荷载为货物静载，装载轮廓为示意。</p>`;
+ const sectionsExport=content.querySelector<HTMLButtonElement>('[data-export="beam_csv"]')!;
+ sectionsExport.onclick=()=>exportFile(sectionsExport);
  engineeringKinds.forEach(async ([kind,title])=>{
   const card=content.querySelector<HTMLElement>(`[data-beam-chart="${kind}"]`)!;
   const message=card.querySelector<HTMLElement>('[data-preview-status]')!;

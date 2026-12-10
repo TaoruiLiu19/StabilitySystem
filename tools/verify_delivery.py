@@ -1,4 +1,5 @@
 """Run the included models through the CLI, review export and model reload."""
+import csv
 from hashlib import sha256
 import io
 import json
@@ -37,6 +38,23 @@ def check_png(data, name):
     require(any(lo!=hi for lo,hi in colors), f'PNG 图纸为空白：{name}')
 
 
+def check_beam_table(package, beam):
+    from app.rendering.beam_csv import SECTION_COLUMNS, SECTION_FILENAME
+
+    require(SECTION_FILENAME in package.namelist(),'缺少纵梁截面明细 CSV')
+    with io.StringIO(package.read(SECTION_FILENAME).decode('utf-8-sig'),newline='') as stream:
+        reader = csv.reader(stream)
+        require(tuple(next(reader,[]))==SECTION_COLUMNS,'纵梁截面明细的表头或单位有误')
+        rows = list(reader)
+    require(len(rows)==len(beam['shear_steps']),'纵梁截面明细的截面数量不一致')
+    points = {point['x']:point for point in beam['curve']}
+    for row,shear in zip(rows,beam['shear_steps']):
+        point = points[shear['x']]
+        expected = [shear['x'],point['moment'],shear['left_kN'],shear['right_kN'],
+                    point['deflection'],point['loaded_profile_mm']]
+        require(list(map(float,row))==expected, f"纵梁截面明细在 {point['x']:g} m 处与复算值不一致")
+
+
 def check_artifacts(package, result):
     from docx import Document
     from ezdxf import read
@@ -45,6 +63,7 @@ def check_artifacts(package, result):
     expected_cad = {'编点图'}
     if 'structural' in result:
         expected_cad.update(('装载布置图', '纵梁受力简图', '弯矩图', '切向力图', '变形图'))
+        check_beam_table(package,result['structural'])
     hydraulic = result.get('hydraulic')
     if hydraulic:
         if hydraulic.get('failure_cases'):
