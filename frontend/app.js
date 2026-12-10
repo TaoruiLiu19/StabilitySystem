@@ -196,10 +196,14 @@ function render() {
     $('#prev').disabled = page === 0;
     $('#next').textContent = page === fields.length - 1 ? '开始计算 →' : '下一步 →';
 }
-$('#nav').onclick = e => { let b = e.target.closest('[data-page]'); if (b) {
-    page = +b.dataset.page;
-    render();
-} };
+$('#nav').onclick = e => { let b = e.target.closest('[data-page]'); if (!b)
+    return; const target = +b.dataset.page; if (target > page) {
+    for (let i = page; i < target; i++) {
+        page = i;
+        if (!validatePage())
+            return;
+    }
+} invalidKeys = new Set(); $('#page-error').hidden = true; page = target; render(); };
 $('#form').oninput = e => { let key = e.target.dataset.key; if (!key)
     return; model[key] = ['manual', 'acc_on', 'beam_enabled'].includes(key) ? e.target.value === 'true' : e.target.value; invalidate(); if (invalidKeys.has(key)) {
     const field = visibleFields(fields[page]).find(f => f[0] === key);
@@ -218,15 +222,14 @@ else {
     if (invalidKeys.size)
         showPageError(visibleFields(fields[page]).filter(f => invalidKeys.has(f[0])));
 } };
-$('#prev').onclick = () => { $('#page-error').hidden = true; if (page > 0) {
+$('#prev').onclick = () => { invalidKeys = new Set(); $('#page-error').hidden = true; if (page > 0) {
     page--;
     render();
 } };
-$('#next').onclick = () => { if (page < fields.length - 1) {
-    if (validatePage()) {
-        page++;
-        render();
-    }
+$('#next').onclick = () => { if (!validatePage())
+    return; if (page < fields.length - 1) {
+    page++;
+    render();
 }
 else {
     run();
@@ -319,6 +322,7 @@ async function run() {
         showResult();
         renderProcess(data.steps);
         startDrawing(snapshot, current);
+        renderEngineering(snapshot, current, data.results.structural);
         $('#input-page').hidden = true;
         $('#results-page').hidden = false;
         document.body.classList.add('results-mode');
@@ -373,7 +377,7 @@ async function exportFile(button) { let kind = button.dataset.export, snapshot =
         return;
     let url = URL.createObjectURL(blob), a = document.createElement('a');
     a.href = url;
-    a.download = safeName(snapshot.case_name) + ({ 'support': '-编点图.png', 'support_dxf': '-编点图.dxf', 'forces': '-受力图.png', 'report': '-计算报告.docx' }[kind]);
+    a.download = safeName(snapshot.case_name) + ({ 'support': '-编点图.png', 'support_dxf': '-编点图.dxf', 'forces': '-受力图.png', 'loading': '-装载图.png', 'beam_forces': '-纵梁受力简图.png', 'moment': '-弯矩图.png', 'shear': '-切向力图.png', 'report': '-计算报告.docx' }[kind]);
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 600000);
     $('#export-message').textContent = '';
@@ -385,9 +389,43 @@ catch (e) {
 finally {
     button.disabled = false;
 } }
+const engineeringKinds = [['loading', '装载图'], ['beam_forces', '受力简图'], ['moment', '弯矩图'], ['shear', '切向力图']];
+let engineeringUrls = [];
+function clearEngineering() { engineeringUrls.forEach(url => URL.revokeObjectURL(url)); engineeringUrls = []; $('#engineering-content').innerHTML = ''; }
+function renderEngineering(snapshot, current, structural) {
+    clearEngineering();
+    const content = $('#engineering-content');
+    if (!structural) {
+        content.innerHTML = '<div class="engineering-empty"><strong>尚未计算车架受力</strong><p>返回参数页，在“挂车受力与变形”中启用计算并填写货物支点和车架刚度，即可查看装载图、受力简图、弯矩图和切向力图。</p></div>';
+        return;
+    }
+    content.innerHTML = '<div class="engineering-grid">' + engineeringKinds.map(([kind, title]) => `<article class="engineering-item"><div class="engineering-title"><strong>${title}</strong><button class="text-button" data-beam-export="${kind}">导出 PNG ↓</button></div><div class="engineering-picture"><img alt="${title}" data-beam-image="${kind}" hidden><span data-beam-message="${kind}">正在生成…</span></div></article>`).join('') + '</div><p class="engineering-note">货物静载、整车纵梁合计；装载轮廓为示意。正负号按计算模型约定。</p>';
+    content.querySelectorAll('[data-beam-export]').forEach((button) => button.onclick = () => { button.dataset.export = button.dataset.beamExport; exportFile(button); });
+    engineeringKinds.forEach(async ([kind]) => { try {
+        const response = await fetch('/api/export/' + kind, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot) });
+        if (!response.ok) {
+            const d = await response.json();
+            throw Error(d.error || '生成失败');
+        }
+        const blob = await response.blob();
+        if (current !== revision)
+            return;
+        const url = URL.createObjectURL(blob);
+        engineeringUrls.push(url);
+        const img = content.querySelector(`[data-beam-image="${kind}"]`);
+        img.src = url;
+        img.hidden = false;
+        content.querySelector(`[data-beam-message="${kind}"]`).hidden = true;
+    }
+    catch (e) {
+        if (current === revision)
+            content.querySelector(`[data-beam-message="${kind}"]`).textContent = '生成失败：' + e.message;
+    } });
+}
 let drawingKind = 'support', drawingUrls = {}, drawingToken = 0;
 let drawingScale = 1, drawingX = 0, drawingY = 0, dragging = false, dragStartX = 0, dragStartY = 0;
 function clearDrawings() {
+    clearEngineering();
     drawingToken++;
     Object.values(drawingUrls).forEach(url => URL.revokeObjectURL(url));
     drawingUrls = {};
@@ -453,6 +491,7 @@ document.querySelectorAll('[data-drawing]').forEach(b => b.onclick = () => { if 
 $('#zoom-in').onclick = () => setZoom(1.25);
 $('#zoom-out').onclick = () => setZoom(.8);
 $('#zoom-reset').onclick = resetView;
+$('#drawing-png').onclick = () => { const b = $('#drawing-png'); b.dataset.export = drawingKind; exportFile(b); };
 $('#drawing-export').dataset.export = 'support_dxf';
 $('#drawing-export').onclick = () => exportFile($('#drawing-export'));
 const viewport = $('#drawing-viewport');

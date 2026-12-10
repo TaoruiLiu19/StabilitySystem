@@ -103,6 +103,19 @@ class HttpTests(unittest.TestCase):
             with self.assertRaises(HTTPError) as e: urlopen(Request(self.url+'/api/calculate', data=payload, headers=headers))
             self.assertEqual(e.exception.code, code)
 
+    @unittest.skipUnless(importlib.util.find_spec('matplotlib'), 'matplotlib not installed')
+    def test_cargo_beam_diagrams_export_as_png(self):
+        model = json.loads((ROOT / 'docs' / '受力与变形演示.stab_model').read_text(encoding='utf-8-sig'))
+        for kind in ('loading', 'beam_forces', 'moment', 'shear'):
+            request = Request(self.url + '/api/export/' + kind, data=json.dumps(model).encode(), headers={'Content-Type':'application/json'})
+            with urlopen(request) as response:
+                self.assertEqual(response.headers.get_content_type(), 'image/png')
+                self.assertTrue(response.read().startswith(b'\x89PNG\r\n\x1a\n'))
+        model['beam_enabled'] = False
+        with self.assertRaises(HTTPError) as error:
+            urlopen(Request(self.url + '/api/export/shear', data=json.dumps(model).encode(), headers={'Content-Type':'application/json'}))
+        self.assertEqual(error.exception.code, 400)
+
     @unittest.skipUnless(importlib.util.find_spec('docx') and importlib.util.find_spec('matplotlib') and importlib.util.find_spec('ezdxf'), 'export dependencies not installed')
     def test_export_report_and_diagram(self):
         for kind in ('support', 'forces', 'report'):

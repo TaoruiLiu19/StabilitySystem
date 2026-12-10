@@ -44,7 +44,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_data(200, file.read_bytes(), (mimetypes.guess_type(file.name)[0] or 'text/plain') + '; charset=utf-8')
 
     def do_POST(self):
-        if self.path not in ('/api/calculate', '/api/export/support', '/api/export/support_dxf', '/api/export/forces', '/api/export/report'):
+        if self.path not in ('/api/calculate', '/api/export/support', '/api/export/support_dxf', '/api/export/forces', '/api/export/report', '/api/export/loading', '/api/export/beam_forces', '/api/export/moment', '/api/export/shear'):
             self.send_error(404); return
         host = self.headers.get('Host', '')
         origin = self.headers.get('Origin')
