@@ -1,0 +1,43 @@
+{
+  "training_case": "练习_四纵列_停用第二轴线",
+  "format": "wenxing-stability-model",
+  "schema_version": 2,
+  "m1_t": 80,
+  "m2_t": 20,
+  "d_m": 1.5,
+  "hg_m": 2,
+  "H2_m": 1,
+  "H0_m": 0.5,
+  "n": 4,
+  "a_m": 1.5,
+  "xg_mm": 0,
+  "yg_mm": 0,
+  "suspension_limit_kN": 130,
+  "beam_enabled": true,
+  "beam_front_m": 2,
+  "beam_rear_m": 4,
+  "beam_cargo_xg_mm": 0,
+  "beam_e_mpa": 205000,
+  "beam_i_mm4": 1500000000,
+  "case_date": "2026-12-10",
+  "case_name": "四纵列 · 停用第二轴线",
+  "column_count": "4纵列",
+  "column_gaps_m": "1.6，2.0，1.6",
+  "suspension_grid": [
+    "AAAA",
+    "----",
+    "BBCC",
+    "BBCC"
+  ],
+  "tan_gamma_pct": 4,
+  "tan_alpha_pct": 5,
+  "collapse_enabled": true,
+  "collapse_gap_mm": 180,
+  "collapse_stop_limit_kN": 500,
+  "collapse_stop_grid": [
+    [null, null, 120, null],
+    [null, null, null, null],
+    [null, null, null, null],
+    [null, null, null, null]
+  ]
+}

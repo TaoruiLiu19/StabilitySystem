@@ -68,8 +68,8 @@ class StabilitySolver:
 
         L.add("3-1", "车货组合重心距地面高度 Ha",
               "Ha = (m1·g·H1 + m2·g·H2) / (m1·g + m2·g)",
-              f"({p['m1_t']}×9.8×{H1:.3f} + {p['m2_t']}×9.8×{H2:.3f}) / "
-              f"({p['m1_t']}×9.8 + {p['m2_t']}×9.8)  [kN·m / kN]",
+              f"({p['m1_t']}×9.8×{H1:.12g} + {p['m2_t']}×9.8×{H2:.12g}) / "
+              f"({p['m1_t']}×9.8 + {p['m2_t']}×9.8) ≈ {Ha:.6f} m",
               round(Ha * 1000, 1), "mm", block="重心与几何")
         L.add("3-2", "组合重心距稳定面高 H",
               "H = Ha − H0",
@@ -179,7 +179,7 @@ class StabilitySolver:
               j_disp, "m/s²", block="环境载荷",
               note="按原书取两位小数参与后续计算")
         L.add("3-16", "制动惯性力 Fj", "Fj = m · j_max",
-              f"{self.m/1000:.0f} × {j_disp}",
+              f"{self.m/1000:.12g} t × {j_disp} m/s²",
               round(Fj / 1000.0, 2), "kN", block="环境载荷")
         self.R["Fj_kN"] = Fj / 1000.0
         self.R["Fw_kN"] = Fw
@@ -402,8 +402,16 @@ class StabilitySolver:
         # ---------- 校核 ----------
         alpha = math.atan(U.pct2tan(p["tan_alpha_pct"]))
         ok = alpha <= ak
+        given, allowed = math.degrees(alpha), math.degrees(ak)
+        if not ok and f"{given:.2f}" == f"{allowed:.2f}":
+            if given > allowed:
+                comparison = f"{given!r}° > {allowed!r}°"
+            else:
+                comparison = f"{given:.2f}° / {allowed:.2f}°（给定角 / 允许角）"
+        else:
+            comparison = f"{given:.2f}° {'≤' if ok else '>'} {allowed:.2f}°"
         L.add("3-30", "道路横坡校核", "α ≤ αk",
-              f"{math.degrees(alpha):.2f}° ≤ {math.degrees(ak):.2f}°",
+              comparison,
               None, "", block="校核与评价",
               note="合格" if ok else "不合格：道路横坡超过允许横坡，应进行横坡校正",
               level="ok" if ok else "danger")

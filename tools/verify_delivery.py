@@ -1,0 +1,156 @@
+"""Run the included models through the CLI, review export and model reload."""
+from hashlib import sha256
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def run_cli(*args):
+    process = subprocess.run([sys.executable, '-X', 'utf8', str(ROOT / 'cli.py'), *map(str, args)],
+                             cwd=ROOT, capture_output=True, encoding='utf-8', errors='replace')
+    if process.returncode:
+        raise ValueError(process.stderr.strip() or '命令行未能完成操作')
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def check_png(data, name):
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(data),formats=['PNG']) as image:
+            image.verify()
+        with Image.open(io.BytesIO(data),formats=['PNG']) as image:
+            colors = image.convert('RGB').getextrema()
+    except (OSError, SyntaxError, ValueError) as error:
+        raise ValueError(f'PNG 图纸无法完整解码：{name}') from error
+    require(any(lo!=hi for lo,hi in colors), f'PNG 图纸为空白：{name}')
+
+
+def check_artifacts(package, result):
+    from docx import Document
+    from ezdxf import read
+
+    names = set(package.namelist())
+    expected_cad = {'编点图'}
+    if 'structural' in result:
+        expected_cad.update(('装载布置图', '纵梁受力简图', '弯矩图', '切向力图', '变形图'))
+    hydraulic = result.get('hydraulic')
+    if hydraulic:
+        if hydraulic.get('failure_cases'):
+            expected_cad.add('失压筛查图')
+        if hydraulic.get('collapse'):
+            expected_cad.add('塌点接触图')
+        if any('support_m' in case.get('settled', {}) for case in hydraulic.get('collapse', [])):
+            expected_cad.add('失压后静载图')
+        if hydraulic.get('route_sections'):
+            require('路段工况明细.csv' in names, '缺少路段工况明细 CSV')
+    else:
+        require('图纸/几何校核图.png' in names, '缺少几何校核图 PNG')
+    require('图纸/稳定性受力图.png' in names, '缺少受力图 PNG')
+    for name in expected_cad:
+        require(all(f'图纸/{name}.{ext}' in names for ext in ('png', 'dxf')), f'缺少图纸：{name}')
+    report_images = set()
+    for name in names:
+        if name.endswith('.png'):
+            image = package.read(name)
+            check_png(image,name)
+            if name != '图纸/几何校核图.png':
+                report_images.add(sha256(image).digest())
+        elif name.endswith('.dxf'):
+            with io.TextIOWrapper(io.BytesIO(package.read(name)), encoding='utf-8') as stream:
+                dwg = read(stream)
+            space = dwg.modelspace()
+            require(dwg.header['$INSUNITS'] == 4 and len(space) and not dwg.audit().errors,
+                    f'DXF 内容或毫米单位检查失败：{name}')
+            if name in ('图纸/编点图.dxf','图纸/装载布置图.dxf'):
+                outline = space.query('LWPOLYLINE[layer=="TRAILER_OUTLINE"]')
+                require(any(entity.closed for entity in outline) and space.query('DIMENSION'),
+                        f'DXF 缺少车体外框或可编辑尺寸：{name}')
+    report_data = package.read('计算报告.docx')
+    document = Document(io.BytesIO(report_data))
+    require(document.tables and any('计算过程' in p.text for p in document.paragraphs),
+            'Word 计算报告缺少参数表或计算过程')
+    with ZipFile(io.BytesIO(report_data)) as report:
+        require(report.testzip() is None, 'Word 计算报告有损坏的内容')
+        embedded = {sha256(report.read(name)).digest() for name in report.namelist()
+                    if name.startswith('word/media/')}
+    # Word stores identical images only once. Compare the distinct content.
+    require(embedded==report_images, 'Word 内嵌图纸与归档 PNG 不一致')
+
+
+def verify_example(path, workspace, lesson=None):
+    from app.project_file import ProjectFile
+    from app.training import verify_lesson
+    from backend.review_archive import verify_review_archive
+
+    archive = workspace / 'review.zip'
+    model_path = workspace / '输入模型.stab_model'
+    replay = workspace / 'replay.json'
+    run_cli('export', path, '--type', 'review_zip', '-o', archive)
+    verified = verify_review_archive(archive)
+    require(verified['same_engine'] and verified['replay']=='match', '接收端核验或复算失败')
+    with ZipFile(archive) as package:
+        require(package.testzip() is None, '复核资料包文件损坏')
+        manifest = json.loads(package.read('文件清单.json'))
+        require(set(package.namelist()) == set(manifest['files']) | {'文件清单.json'}, '资料与文件清单不一致')
+        for name, entry in manifest['files'].items():
+            data = package.read(name)
+            require(len(data) == entry['bytes'] and sha256(data).hexdigest() == entry['sha256'],
+                    f'文件长度或摘要与清单不一致：{name}')
+        model_path.write_bytes(package.read(model_path.name))
+        stored = ProjectFile().open(model_path)
+        example = json.loads(path.read_text(encoding='utf-8-sig'))
+        require(all(stored.get(key) == val for key, val in example.items()
+                    if key not in ('format', 'schema_version')), '资料包中的输入与算例不一致')
+        run_cli('calculate', model_path, '-o', replay)
+        calculated = json.loads(package.read('计算结果.json'))
+        require(calculated == json.loads(replay.read_bytes()), '重新打开模型后复算结果不一致')
+        if lesson:
+            verify_lesson(lesson, calculated['results'])
+        check_artifacts(package, calculated['results'])
+        return len(package.namelist())
+
+
+def main():
+    sys.path.insert(0, str(ROOT))
+    from app.training import read_lessons
+
+    example_dir = ROOT / 'examples'
+    examples = sorted(example_dir.glob('*.stab_model'))
+    if not examples:
+        print('未找到内置算例。请检查 examples 文件夹。')
+        return 1
+    try:
+        lessons = read_lessons(example_dir)
+        require(lessons and set(lessons) <= {path.stem for path in examples}, '练习目录中的模型文件不齐全')
+    except (OSError, ValueError) as error:
+        print(error)
+        return 1
+    failures = 0
+    with TemporaryDirectory(prefix='wenxing-verification-') as folder:
+        workspace = Path(folder)
+        for index, path in enumerate(examples, 1):
+            try:
+                count = verify_example(path, workspace, lessons.get(path.stem))
+            except Exception as error:
+                failures += 1
+                print(f'[{index}/{len(examples)}] {path.stem} · 验证失败：{error}', flush=True)
+            else:
+                print(f'[{index}/{len(examples)}] {path.stem} · 复算一致，已验证 {count} 项归档文件', flush=True)
+    print(f'交付验证完成。通过 {len(examples)-failures} 项，失败 {failures} 项。')
+    return int(bool(failures))
+
+
+if __name__ == '__main__':
+    sys.exit(main())

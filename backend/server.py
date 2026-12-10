@@ -3,12 +3,16 @@ import json
 import mimetypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
-from app.service import calculate
+from urllib.parse import parse_qs, urlparse
+from app.route_table import parse_route_table, route_table_template
+from app.service import calculate, preview_hydraulic_layout
+from app.training import read_lessons
 
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND = ROOT / 'frontend'
-EXAMPLES = sorted((ROOT / 'examples').glob('*.stab_model'))
+EXAMPLE_DIR = ROOT / 'examples'
+EXAMPLES = sorted(EXAMPLE_DIR.glob('*.stab_model'))
+MAX_REQUEST_BYTES = 100000
 
 class Handler(BaseHTTPRequestHandler):
     def send_data(self, code, data, content_type):
@@ -17,8 +21,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(data)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.end_headers()
+            self.wfile.write(data)
+        except ConnectionError:
+            # The desktop window can close while a preview is being written.
+            self.close_connection = True
 
     def json_response(self, code, obj):
         self.send_data(code, json.dumps(obj, ensure_ascii=False, allow_nan=False).encode(), 'application/json; charset=utf-8')
@@ -35,7 +43,17 @@ class Handler(BaseHTTPRequestHandler):
             self.send_data(200, image.read_bytes(), 'image/png')
             return
         if path == '/api/examples':
-            self.json_response(200, [{'name': p.stem, 'model': json.loads(p.read_text(encoding='utf-8-sig'))} for p in EXAMPLES])
+            try:
+                lessons = read_lessons(EXAMPLE_DIR)
+                examples = [{'name':p.stem, 'model':json.loads(p.read_text(encoding='utf-8-sig')),
+                             'lesson':lessons.get(p.stem)} for p in EXAMPLES]
+            except (OSError, ValueError):
+                self.json_response(503, {'error':'练习案例无法读取，请检查项目文件是否齐全。'})
+                return
+            self.json_response(200, examples)
+            return
+        if path == '/api/route-table-template':
+            self.send_data(200, route_table_template(), 'text/csv; charset=utf-8')
             return
         files = {'/': 'index.html', '/app.js': 'app.js', '/docs.js': 'docs.js', '/style.css': 'style.css'}
         if path not in files:
@@ -44,9 +62,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send_data(200, file.read_bytes(), (mimetypes.guess_type(file.name)[0] or 'text/plain') + '; charset=utf-8')
 
     def do_POST(self):
-        from backend.export import EXPORT_KINDS
-        allowed = {'/api/calculate'} | {f'/api/export/{kind}' for kind in EXPORT_KINDS}
-        if self.path not in allowed:
+        from app.core.beam import convert_support_coordinates
+        from backend.export import CAD_EXPORT_KINDS, EXPORT_KINDS
+        target = urlparse(self.path)
+        calculations = {'/api/calculate': calculate, '/api/layout-preview': preview_hydraulic_layout,
+                        '/api/beam-support-conversion': convert_support_coordinates}
+        allowed = calculations.keys() | {'/api/route-table'} | {f'/api/export/{kind}' for kind in EXPORT_KINDS}
+        if target.path not in allowed:
             self.send_error(404); return
         host = self.headers.get('Host', '')
         origin = self.headers.get('Origin')
@@ -54,16 +76,33 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(403); return
         try:
             length = int(self.headers.get('Content-Length', '0'))
-            if not 0 < length <= 100000: raise ValueError('请求大小无效')
+            if target.path == '/api/route-table':
+                if target.query:
+                    raise ValueError('勘测表导入地址无效')
+                if not 0 < length <= MAX_REQUEST_BYTES:
+                    raise ValueError(f'请选择有内容且不超过 {MAX_REQUEST_BYTES//1000} KB 的 CSV')
+                table = parse_route_table(self.rfile.read(length))
+                self.json_response(200, {**table,'max_model_bytes':MAX_REQUEST_BYTES})
+                return
+            if not 0 < length <= MAX_REQUEST_BYTES: raise ValueError('请求大小无效')
             model = json.loads(self.rfile.read(length))
             if not isinstance(model, dict): raise ValueError('模型必须是 JSON 对象')
-            if self.path == '/api/calculate':
-                self.json_response(200, calculate(model))
+            query = parse_qs(target.query, keep_blank_values=True, strict_parsing=True) if target.query else {}
+            if set(query) - {'circuit'} or len(query.get('circuit',()))>1:
+                raise ValueError('图纸筛选参数无效')
+            circuit = query['circuit'][0] if 'circuit' in query else None
+            if target.path in calculations:
+                if circuit is not None:
+                    raise ValueError('回路筛选仅用于图纸导出')
+                self.json_response(200, calculations[target.path](model))
             else:
                 from backend.export import render
-                kind = self.path.rsplit('/', 1)[-1]
-                data = render(model, kind)
-                content_type = ('application/vnd.openxmlformats-officedocument.wordprocessingml.document' if kind == 'report' else 'application/dxf' if kind == 'support_dxf' else 'image/png')
+                kind = target.path.rsplit('/', 1)[-1]
+                data = render(model, kind, circuit=circuit)
+                content_type = {'report':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                                'route_csv':'text/csv; charset=utf-8', 'review_zip':'application/zip'}.get(kind)
+                if content_type is None:
+                    content_type = 'application/dxf' if kind in CAD_EXPORT_KINDS else 'image/png'
                 self.send_data(200, data, content_type)
         except (ValueError, KeyError, TypeError, ArithmeticError) as e:
             self.json_response(400, {'error': str(e)})

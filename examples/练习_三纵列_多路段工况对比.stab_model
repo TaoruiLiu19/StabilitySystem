@@ -1,0 +1,66 @@
+{
+  "training_case": "练习_三纵列_多路段工况对比",
+  "format": "wenxing-stability-model",
+  "schema_version": 2,
+  "case_name": "三纵列 · 多路段工况对比",
+  "case_date": "2026-12-10",
+  "column_count": "3纵列",
+  "m1_t": 80,
+  "m2_t": 20,
+  "d_m": 1.5,
+  "hg_m": 2,
+  "H2_m": 1,
+  "H0_m": 0.5,
+  "n": 4,
+  "a_m": 1.5,
+  "xg_mm": 0,
+  "yg_mm": 0,
+  "suspension_limit_kN": 130,
+  "column_gaps_m": "1.8，1.8",
+  "suspension_grid": [
+    "AAA",
+    "AAA",
+    "B-C",
+    "B-C"
+  ],
+  "tan_gamma_pct": 0,
+  "tan_alpha_pct": 0,
+  "route_loads_enabled": true,
+  "route_brake_mps2": 0.8,
+  "route_wind_mode": "输入侧向合力",
+  "route_wind_kN": 45,
+  "route_wind_height_m": 3.4,
+  "route_adhesion": 0.24,
+  "beam_enabled": false,
+  "case_section": "厂区出口至临河路段",
+  "route_sections": [
+    {
+      "name": "厂区出口",
+      "longitudinal_pct": 0,
+      "cross_pct": 0,
+      "brake_mps2": 0,
+      "wind_kN": 0
+    },
+    {
+      "name": "桥头坡段",
+      "longitudinal_pct": 4,
+      "cross_pct": 5
+    },
+    {
+      "name": "湿滑下坡",
+      "longitudinal_pct": 8,
+      "cross_pct": -2,
+      "brake_mps2": 0.6,
+      "wind_kN": 0,
+      "adhesion": 0.1
+    },
+    {
+      "name": "临河横坡",
+      "longitudinal_pct": -3,
+      "cross_pct": -8.5,
+      "brake_mps2": 0,
+      "wind_kN": 0,
+      "adhesion": "-"
+    }
+  ]
+}
