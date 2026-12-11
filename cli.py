@@ -16,6 +16,7 @@ def main():
     from backend.export import EXPORT_KINDS
     export.add_argument('--type', choices=EXPORT_KINDS, required=True)
     export.add_argument('--circuit', choices=tuple('ABCD'), help='失压图纸仅输出指定回路')
+    export.add_argument('--section', type=int, help='力学工况图的路段序号，从 1 开始')
     export.add_argument('-o', '--output', required=True, help='输出文件路径')
     supports = sub.add_parser('convert-supports', help='换算旧资料的托架坐标并另存模型')
     supports.add_argument('model', help='已填写轴线数、轴距和货物重心的稳行模型')
@@ -99,7 +100,7 @@ def main():
         with open(args.model, encoding='utf-8-sig') as f: model = json.load(f)
         if args.command == 'export':
             from backend.export import render
-            data = render(model, args.type, circuit=args.circuit)
+            data = render(model, args.type, circuit=args.circuit, section=args.section)
             with open(args.output, 'wb') as f: f.write(data)
             return 0
         result = calculate(model)

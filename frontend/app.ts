@@ -1269,7 +1269,7 @@ document.addEventListener('keydown',event=>{
 type ResultPanel = 'overview' | 'drawings' | 'engineering' | 'process';
 const resultTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('#result-tabs [data-result-tab]'));
 const openedResultPanels = new Set<ResultPanel>();
-function openResultPanel(panel: ResultPanel, drawing?: {kind: DrawingKind; circuit?: string}){
+function openResultPanel(panel: ResultPanel, drawing?: DrawingSelection & {kind: DrawingKind}){
  if(!resultModel)return;
  const activeTab=resultTabs.find(tab=>tab.dataset.resultTab===panel && !tab.hidden);
  if(!activeTab)return;
@@ -1281,7 +1281,7 @@ function openResultPanel(panel: ResultPanel, drawing?: {kind: DrawingKind; circu
  }
  const firstVisit=!openedResultPanels.has(panel);
  openedResultPanels.add(panel);
- if(panel==='drawings'&&(firstVisit||drawing))void showDrawing(drawing?.kind??'support',resultModel,drawingToken,drawing?.circuit??'');
+ if(panel==='drawings'&&(firstVisit||drawing))void showDrawing(drawing?.kind??'support',resultModel,drawingToken,drawing);
  if(panel==='engineering'&&firstVisit)renderEngineering(resultModel,revision,result.results.structural);
  if(panel==='process'&&firstVisit)renderProcess(result.steps);
  window.scrollTo(0,0);
@@ -1424,13 +1424,14 @@ function routeSectionsSummary(route:any, groups:string[]): string {
  const {geometry,load,adhesion,alert_count,unchecked_count}=route.summary;
  const ratio=(value:number)=>`${(100*value).toFixed(1)}%`;
  const context=(m:any)=>m?`${m.section} · ${m.case}${m.group?` · ${m.group} 回路`:''}`:'';
+ const figureFor=(name:string)=>route.sections.findIndex((section:any)=>section.name===name)+1;
  const controls=[
-  ['最小边线余量',`${(geometry.margin_m*1000).toFixed(1)} mm`,context(geometry),geometry.margin_m<=0],
-  ['最高单悬架载荷',load?`${load.load_kN.toFixed(2)} kN`:'—',load?`${ratio(load.ratio)} 额定值 · ${context(load)}`:'未取得有效支承载荷',load?.ratio>1],
-  ['最高附着利用率',adhesion?ratio(adhesion.ratio):'未校核',adhesion?context(adhesion):'各路段均未填附着系数',adhesion?.ratio>1],
+  ['最小边线余量',`${(geometry.margin_m*1000).toFixed(1)} mm`,context(geometry),geometry.margin_m<=0,figureFor(geometry.section)],
+  ['最高单悬架载荷',load?`${load.load_kN.toFixed(2)} kN`:'—',load?`${ratio(load.ratio)} 额定值 · ${context(load)}`:'未取得有效支承载荷',load?.ratio>1,figureFor(load?.section)],
+  ['最高附着利用率',adhesion?ratio(adhesion.ratio):'未校核',adhesion?context(adhesion):'各路段均未填附着系数',adhesion?.ratio>1,figureFor(adhesion?.section)],
  ];
  const active=route.sections.find((s:any)=>s.summary.alerts.length)??route.sections[0];
- const details=route.sections.map((section:any)=>{
+ const details=route.sections.map((section:any,index:number)=>{
   const findings=[...section.summary.alerts];
   if(section.adhesion===null)findings.push('附着待核');
   const load=section.summary.load;
@@ -1438,12 +1439,15 @@ function routeSectionsSummary(route:any, groups:string[]): string {
   <summary><span><strong>${esc(section.name)}</strong><small>纵坡 ${section.longitudinal_pct.toFixed(2)}% · 横坡 ${section.cross_pct.toFixed(2)}%</small></span>
     <span class="route-detail-load">${load?`${load.load_kN.toFixed(2)} kN · ${ratio(load.ratio)}`:'—'}</span>
     <span class="route-detail-state ${section.summary.alerts.length?'route-alert':''}">${esc(findings.join('、')||'静力筛查满足')}</span></summary>
-  ${roadLoadSummary(section,groups,true)}</details>`;
+  <div class="route-figure-action">${routeDrawingButton(index+1,section.name)}</div>${roadLoadSummary(section,groups,true)}</details>`;
  });
  return `<section class="route-overview" data-export-scope><div class="route-overview-head"><div><h3>多路段工况对比</h3><p>共 ${route.sections.length} 个路段，${alert_count} 个需复核，${unchecked_count} 个附着待核。</p></div>
  <button type="button" class="button secondary" data-export="route_csv">导出 CSV</button></div>
- <div class="route-metrics">${controls.map(([label,value,detail,risk])=>`<div class="metric ${risk?'route-alert':''}">${label}<strong>${value}</strong><span>${esc(detail)}</span></div>`).join('')}</div>
+ <div class="route-metrics">${controls.map(([label,value,detail,risk,section])=>`<div class="metric ${risk?'route-alert':''}">${label}<strong>${value}</strong><span>${esc(detail)}</span>${section?routeDrawingButton(Number(section),route.sections[Number(section)-1].name):''}</div>`).join('')}</div>
  <div class="route-list">${details.join('')}</div><p class="route-export-status" role="status" data-export-status></p></section>`;
+}
+function routeDrawingButton(index:number,name:string):string{
+ return `<button type="button" class="text-button route-figure-link" data-route-drawing="${index}" aria-label="查看 ${esc(name)} 的力学工况图">查看工况图</button>`;
 }
 function collapseSummary(scenarios: any[]): string {
  if(!scenarios.length)return '';
@@ -1498,7 +1502,10 @@ function beamOverview(beam: any): string {
   <button class="button secondary" type="button" data-open-engineering>查看车架分析</button></section>`;
 }
 $('#result').addEventListener('click',(event:MouseEvent)=>{
- if((event.target as HTMLElement).closest('[data-open-engineering]'))openResultPanel('engineering');
+ const target=event.target as HTMLElement;
+ if(target.closest('[data-open-engineering]'))openResultPanel('engineering');
+ const route=target.closest<HTMLButtonElement>('[data-route-drawing]');
+ if(route)openResultPanel('drawings',{kind:'forces',section:Number(route.dataset.routeDrawing)});
 });
 function beamSummary(b: any): string {
  const check = (v: any) => v===null?'<span class="check na">未校核</span>':v?'<span class="check ok">✓ 满足</span>':'<span class="check bad">✗ 不满足</span>';
@@ -1510,8 +1517,11 @@ function beamSummary(b: any): string {
 const engineeringKinds = [['loading','装载布置图'],['beam_forces','纵梁受力简图'],['moment','弯矩图'],['shear','切向力图'],['deflection','变形图']];
 const drawingNames: Record<string,string>={support:'编点图',geometry:'几何校核图',forces:'受力图',
  collapse:'塌点接触图',failure:'失压筛查图',settled:'失压后静载图',...Object.fromEntries(engineeringKinds)};
-function exportPath(kind: string, circuit=''): string {
- return '/api/export/'+kind+(circuit?'?circuit='+encodeURIComponent(circuit):'');
+function exportPath(kind: string, circuit='', section=0): string {
+ const query=new URLSearchParams();
+ if(circuit)query.set('circuit',circuit);
+ if(section)query.set('section',String(section));
+ return '/api/export/'+kind+(query.size?`?${query}`:'');
 }
 async function exportFile(button: HTMLButtonElement, circuit=''){
  if(!resultModel||!button.dataset.export)return;
@@ -1687,8 +1697,11 @@ function renderEngineering(snapshot: Model, current: number, structural: any){
  });
 }
 type DrawingKind = 'support' | 'geometry' | 'forces' | 'collapse' | 'failure' | 'settled';
-let drawingKind: DrawingKind = 'support', drawingCircuit='', drawingUrls: Record<string,string> = {}, drawingToken=0;
+type DrawingSelection = {circuit?:string; section?:number};
+let drawingKind: DrawingKind = 'support', drawingCircuit='', drawingSection=0;
+let drawingUrls: Record<string,string> = {}, drawingToken=0;
 const drawingCircuitSelect=document.querySelector<HTMLSelectElement>('#drawing-circuit')!;
+const drawingRouteSelect=document.querySelector<HTMLSelectElement>('#drawing-route')!;
 const displayedDrawings=new Map<string,Promise<Blob>>();
 const drawingImage=document.querySelector<HTMLImageElement>('#drawing-image')!;
 const drawingPng=document.querySelector<HTMLButtonElement>('#drawing-png')!;
@@ -1700,7 +1713,8 @@ function drawingGroups(kind: DrawingKind): string[] {
  if(kind==='collapse'||kind==='settled')return hydraulic.collapse.map((c:any)=>c.group);
  return [];
 }
-function drawingKey(kind: DrawingKind, circuit: string): string {return `${kind}:${circuit}`}
+function drawingKey(kind: DrawingKind, circuit: string, section: number): string {return `${kind}:${circuit}:${section}`}
+function routeFigureName(index:number): string {return `路段${String(index).padStart(2,'0')}-力学工况图`}
 const cadDrawings = new Set<DrawingKind>(['support','collapse','failure','settled']);
 const DRAWING_CAPTION: Record<DrawingKind,string> = {
   support: '预览由本次 DXF 图纸渲染；车体外框为示意，不代表实际外形尺寸。',
@@ -1716,6 +1730,8 @@ function clearDrawings(){
   clearEngineering();
   drawingToken++; Object.values(drawingUrls).forEach(url=>URL.revokeObjectURL(url)); drawingUrls={};
   displayedDrawings.clear();
+  drawingCircuit='';
+  drawingSection=0;
   drawingImage.removeAttribute('src');
   drawingPng.disabled=true;
   $('#drawing-card').hidden=true;
@@ -1731,8 +1747,8 @@ function renderProcess(steps: any[]){
 function resetView(){drawingScale=1;drawingX=0;drawingY=0;applyView()}
 function applyView(){ $('#drawing-image').style.transform=`translate(${drawingX}px,${drawingY}px) scale(${drawingScale})` }
 function setZoom(factor: number){drawingScale=Math.max(.5,Math.min(5,drawingScale*factor));applyView()}
-async function requestDrawing(kind: DrawingKind, circuit: string, snapshot: Model):Promise<Blob>{
- const response=await fetch(exportPath(kind,circuit),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(snapshot)});
+async function requestDrawing(kind: DrawingKind, circuit: string, section:number, snapshot: Model):Promise<Blob>{
+ const response=await fetch(exportPath(kind,circuit,section),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(snapshot)});
  if(!response.ok){
   const {error}=await response.json();
   throw Error(String(error||'生成失败').includes('导出需要安装')?'缺少绘图组件，请参阅使用手册。':friendlyError(error||'生成失败'));
@@ -1744,14 +1760,23 @@ function displayDrawing(url:string){
  drawingPng.disabled=false;
  $('#drawing-message').textContent='';
 }
-async function showDrawing(kind: DrawingKind, snapshot: Model, token: number, circuit=drawingCircuit){
+async function showDrawing(kind: DrawingKind, snapshot: Model, token: number,
+ selection:DrawingSelection={circuit:drawingCircuit, section:drawingSection}){
   const groups=drawingGroups(kind);
+  const h=result?.results.hydraulic;
+  const routeSections=kind==='forces'?h?.route_sections?.sections??[]:[];
   drawingKind=kind;
-  drawingCircuit=groups.includes(circuit)?circuit:'';
-  const selectedCircuit=drawingCircuit, key=drawingKey(kind,selectedCircuit);
+  drawingCircuit=groups.includes(selection.circuit??'')?selection.circuit!:'';
+  drawingSection=routeSections[(selection.section??0)-1]?selection.section!:0;
+  const selectedCircuit=drawingCircuit, selectedSection=drawingSection;
+  const key=drawingKey(kind,selectedCircuit,selectedSection);
   drawingCircuitSelect.parentElement!.hidden=!groups.length;
   drawingCircuitSelect.replaceChildren(new Option('全部回路',''),...groups.map(group=>new Option(`${group} 回路`,group)));
   drawingCircuitSelect.value=selectedCircuit;
+  drawingRouteSelect.parentElement!.hidden=!routeSections.length;
+  drawingRouteSelect.replaceChildren(new Option('给定坡面','0'),
+   ...routeSections.map((row:any,index:number)=>new Option(row.name,String(index+1))));
+  drawingRouteSelect.value=String(selectedSection);
   resetView();
   document.querySelectorAll<HTMLButtonElement>('[data-drawing]').forEach(button=>{
     const active=button.dataset.drawing===kind;
@@ -1761,25 +1786,28 @@ async function showDrawing(kind: DrawingKind, snapshot: Model, token: number, ci
   $('#drawing-export').hidden=!cadDrawings.has(kind);
   $('#drawing-card').classList.toggle('cad-sheet',cadDrawings.has(kind));
   $('#drawing-description').textContent=cadDrawings.has(kind)?'预览由 DXF 图纸渲染，可导出 DXF 或 PNG。':'可缩放查看并导出 PNG。';
-  const h=result?.results.hydraulic;
+  const route=routeSections[selectedSection-1];
   $('#drawing-caption').textContent=h && kind==='forces'
-    ? (result.results.hydraulic.road_loads?'对照各工况的单悬架载荷及合力落点。':'列出各回路单悬架静载，虚线标示额定载荷。')
+    ? (h.road_loads?'对照各工况的单悬架载荷及合力落点。支承范围外的工况只显示落点。':'列出各回路单悬架静载，虚线标示额定载荷。')
     : DRAWING_CAPTION[kind];
+  $('#drawing-title').textContent=route?`第 ${selectedSection} 路段 · ${route.name}`:
+   kind==='forces'?(h?.road_loads?'给定坡面 · 力学工况图':h?'回路静载图':'三维受力图'):drawingNames[kind];
+  $('#drawing-export-status').textContent='';
   drawingImage.removeAttribute('src');
-  drawingImage.alt=(selectedCircuit?`${selectedCircuit} 回路 · `:'')+drawingNames[kind];
+  drawingImage.alt=(selectedCircuit?`${selectedCircuit} 回路 · `:'')+$('#drawing-title').textContent;
   drawingPng.disabled=true;
   retryDrawing.hidden=true;
   if(drawingUrls[key]){displayDrawing(drawingUrls[key]);return}
   $('#drawing-message').textContent='正在生成图纸…';
-  const pending=displayedDrawings.get(key)??requestDrawing(kind,selectedCircuit,snapshot);
+  const pending=displayedDrawings.get(key)??requestDrawing(kind,selectedCircuit,selectedSection,snapshot);
   displayedDrawings.set(key,pending);
   try{
     const blob=await pending;
     if(token!==drawingToken)return;
     const url=drawingUrls[key]??=URL.createObjectURL(blob);
-    if(drawingKey(drawingKind,drawingCircuit)===key)displayDrawing(url);
+    if(drawingKey(drawingKind,drawingCircuit,drawingSection)===key)displayDrawing(url);
   }catch(error){
-    if(token===drawingToken&&drawingKey(drawingKind,drawingCircuit)===key){
+    if(token===drawingToken&&drawingKey(drawingKind,drawingCircuit,drawingSection)===key){
       $('#drawing-message').textContent='图纸生成失败：'+error.message;
       retryDrawing.hidden=false;
     }
@@ -1798,13 +1826,15 @@ function prepareDrawings(){
 }
 document.querySelectorAll<HTMLButtonElement>('[data-drawing]').forEach(b=>b.onclick=()=>{if(resultModel)showDrawing(b.dataset.drawing as DrawingKind,resultModel,drawingToken)});
 $('#zoom-in').onclick=()=>setZoom(1.25);$('#zoom-out').onclick=()=>setZoom(.8);$('#zoom-reset').onclick=resetView;
-drawingCircuitSelect.onchange=()=>{if(resultModel)showDrawing(drawingKind,resultModel,drawingToken,drawingCircuitSelect.value)};
+drawingCircuitSelect.onchange=()=>{if(resultModel)showDrawing(drawingKind,resultModel,drawingToken,{circuit:drawingCircuitSelect.value})};
+drawingRouteSelect.onchange=()=>{if(resultModel)showDrawing('forces',resultModel,drawingToken,{section:Number(drawingRouteSelect.value)})};
 retryDrawing.onclick=()=>{if(resultModel)void showDrawing(drawingKind,resultModel,drawingToken)};
 drawingPng.onclick=()=>{
- const url=drawingUrls[drawingKey(drawingKind,drawingCircuit)];
+ const url=drawingUrls[drawingKey(drawingKind,drawingCircuit,drawingSection)];
  if(!resultModel||!url)return;
  const circuit=drawingCircuit?`-${drawingCircuit}回路`:'';
- void savePreview(drawingPng,url,`${projectFileStem(resultModel)}${circuit}-${drawingNames[drawingKind]}.png`);
+ const title=drawingSection?routeFigureName(drawingSection):drawingNames[drawingKind];
+ void savePreview(drawingPng,url,`${projectFileStem(resultModel)}${circuit}-${title}.png`);
 };
 $('#drawing-export').onclick=()=>{
   const button=$('#drawing-export');

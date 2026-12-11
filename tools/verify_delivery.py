@@ -58,6 +58,7 @@ def check_beam_table(package, beam):
 def check_artifacts(package, result):
     from docx import Document
     from ezdxf import read
+    from PIL import Image
 
     names = set(package.namelist())
     expected_cad = {'编点图'}
@@ -74,6 +75,16 @@ def check_artifacts(package, result):
             expected_cad.add('失压后静载图')
         if hydraulic.get('route_sections'):
             require('路段工况明细.csv' in names, '缺少路段工况明细 CSV')
+            route = hydraulic['route_sections']
+            controllers = {item['section'] for field in ('geometry', 'load', 'adhesion')
+                           if (item := route['summary'][field]) is not None}
+            expected = {f'图纸/路段{number:02d}-力学工况图.png': f"第 {number} 路段 · {section['name']}"
+                        for number, section in enumerate(route['sections'], 1) if section['name'] in controllers}
+            actual = {name for name in names if name.startswith('图纸/路段') and name.endswith('-力学工况图.png')}
+            require(actual == expected.keys(), '控制路段图纸与计算结果不一致')
+            for name, title in expected.items():
+                with Image.open(io.BytesIO(package.read(name))) as image:
+                    require(image.info.get('Title') == title, f'路段图纸标题不一致：{name}')
     else:
         require('图纸/几何校核图.png' in names, '缺少几何校核图 PNG')
     require('图纸/稳定性受力图.png' in names, '缺少受力图 PNG')

@@ -88,17 +88,21 @@ class Handler(BaseHTTPRequestHandler):
             model = json.loads(self.rfile.read(length))
             if not isinstance(model, dict): raise ValueError('模型必须是 JSON 对象')
             query = parse_qs(target.query, keep_blank_values=True, strict_parsing=True) if target.query else {}
-            if set(query) - {'circuit'} or len(query.get('circuit',()))>1:
+            if set(query) - {'circuit', 'section'} or any(len(values)!=1 for values in query.values()):
                 raise ValueError('图纸筛选参数无效')
             circuit = query['circuit'][0] if 'circuit' in query else None
+            section_text = query.get('section', [None])[0]
+            if section_text is not None and not section_text.isdecimal():
+                raise ValueError('请选择从 1 开始的路段序号')
+            section = int(section_text) if section_text is not None else None
             if target.path in calculations:
-                if circuit is not None:
-                    raise ValueError('回路筛选仅用于图纸导出')
+                if query:
+                    raise ValueError('筛选参数仅用于图纸导出')
                 self.json_response(200, calculations[target.path](model))
             else:
                 from backend.export import render
                 kind = target.path.rsplit('/', 1)[-1]
-                data = render(model, kind, circuit=circuit)
+                data = render(model, kind, circuit=circuit, section=section)
                 content_type = {'report':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
                                 'route_csv':'text/csv; charset=utf-8','beam_csv':'text/csv; charset=utf-8',
                                 'review_zip':'application/zip'}.get(kind)

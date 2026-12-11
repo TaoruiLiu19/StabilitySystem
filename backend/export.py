@@ -17,19 +17,31 @@ EXPORT_KINDS = (
 # Matplotlib's global state is not thread-safe.
 _RENDER_LOCK = Lock()
 
-def render(model, kind, *, circuit=None):
+def render(model, kind, *, circuit=None, section=None):
     if circuit is not None:
         if kind.removesuffix('_dxf') not in FAULT_EXPORT_KINDS:
             raise ValueError('仅失压筛查、首触和失压后静载图可指定回路')
         if circuit not in tuple('ABCD'):
             raise ValueError('请选择 A、B、C 或 D 回路')
+    if section is not None and (kind != 'forces' or type(section) is not int or section < 1):
+        raise ValueError('仅力学工况图可指定从 1 开始的路段序号')
     params, out = calculate_raw(model)
+    if section is not None:
+        route = out['results'].get('hydraulic', {}).get('route_sections')
+        if not route or section > len(route['sections']):
+            raise ValueError('所选路段不在本次计算结果中')
     if kind == 'review_zip':
         from backend.review_archive import export_review_archive
         return export_review_archive(model, params, out, _render_calculated)
-    return _render_calculated(params, out, kind, circuit=circuit)
+    return _render_calculated(params, out, kind, circuit=circuit, section=section)
 
-def _render_calculated(params, out, kind, companion_images=None, *, circuit=None):
+def _governing_sections(route):
+    names = {record['section'] for key in ('geometry', 'load', 'adhesion')
+             if (record := route['summary'][key]) is not None}
+    return [(index, row['name']) for index, row in enumerate(route['sections'], 1) if row['name'] in names]
+
+
+def _render_calculated(params, out, kind, companion_images=None, *, circuit=None, section=None):
     if kind == 'route_csv':
         from app.rendering.route_csv import export_route_csv
         return export_route_csv(out['results'].get('hydraulic'))
@@ -37,7 +49,7 @@ def _render_calculated(params, out, kind, companion_images=None, *, circuit=None
         from app.rendering.beam_csv import export_beam_csv
         return export_beam_csv(out['results'].get('structural'))
     try:
-        from app.rendering.charts import draw_hydraulic_loads, draw_stability_3d, draw_support_plan
+        from app.rendering.charts import draw_hydraulic_loads, draw_route_loads, draw_stability_3d, draw_support_plan
         from app.rendering.cad import build_support_dxf, save_dxf, preview_dxf
         from app.rendering.fault_cad import build_fault_dxf
         from app.rendering.beam_cad import build_beam_dxf
@@ -101,7 +113,9 @@ def _render_calculated(params, out, kind, companion_images=None, *, circuit=None
                 return dxf_path.read_bytes()
             preview_dxf(cad, first)
         if kind in ('forces', 'report'):
-            if hydraulic:
+            if section is not None:
+                draw_route_loads(out['results'], second, section=section)
+            elif hydraulic:
                 draw_hydraulic_loads(out['results'], second)
             else:
                 draw_stability_3d(params, out['results'], second)
@@ -117,11 +131,20 @@ def _render_calculated(params, out, kind, companion_images=None, *, circuit=None
                     path = Path(tmp)/f'{key}.png'
                     preview_dxf(build_fault_dxf(params,out['results']['hydraulic'],key),path)
                     fault_images[key] = path
+            route = out['results'].get('hydraulic', {}).get('route_sections')
+            route_figures = []
+            if route:
+                for index, name in _governing_sections(route):
+                    path = Path(tmp)/f'route-{index}.png'
+                    draw_route_loads(out['results'], path, section=index)
+                    route_figures.append((index, name, path))
             if companion_images is not None:
                 companion_images.update(support=Path(first).read_bytes(), forces=Path(second).read_bytes())
                 companion_images.update({key:path.read_bytes() for key,path in fault_images.items()})
                 companion_images.update({key:chart.getvalue() for key,chart in zip(BEAM_EXPORT_KINDS,charts)})
+                if route_figures:
+                    companion_images['route_figures'] = {index:path.read_bytes() for index, _, path in route_figures}
             build_report(params,out,first,second,charts,fault_images.get('collapse'),
-                         fault_images.get('failure'),fault_images.get('settled')).save(data)
+                         fault_images.get('failure'),fault_images.get('settled'),route_figures=route_figures).save(data)
             return data.getvalue()
         raise ValueError('未知导出类型')

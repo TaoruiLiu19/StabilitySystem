@@ -270,18 +270,25 @@ def draw_stability_3d(p, R, save_path="stability_3d.png", dpi=CHART_DPI):
 
 @matplotlib.rc_context({'font.sans-serif': ['Microsoft YaHei','SimHei','SimSun'],
                         'axes.unicode_minus': False, 'font.size': 10})
-def draw_route_loads(result, path, dpi=CHART_DPI):
+def draw_route_loads(result, path, dpi=CHART_DPI, *, section=None):
     hydraulic = result['hydraulic']
-    cases = hydraulic['road_loads']['cases']
+    road = hydraulic['road_loads'] if section is None else hydraulic['route_sections']['sections'][section-1]
+    cases = road['cases']
+    title = '给定坡面 · 力学工况' if section is None else f"第 {section} 路段 · {road['name']}"
+    subtitle = '' if section is None else (
+        f"纵坡 {road['longitudinal_pct']:+.2f}%   横坡 {road['cross_pct']:+.2f}%   "
+        f"制动 {road['brake_mps2']:+.2f} m/s²   侧风 {road['wind_kN']:.2f} kN"
+    )
     circuits = hydraulic['circuits']
     limit = hydraulic['limit_kN']
-    fig,(ax,plan) = plt.subplots(1,2,figsize=(13,4.7),dpi=dpi,gridspec_kw={'width_ratios':[1.55,1]})
+    fig,(ax,plan) = plt.subplots(1,2,figsize=(12,4.7),dpi=dpi,gridspec_kw={'width_ratios':[2.15,1]})
     colors = ('#153f77','#4c83bd','#a1bedf','#725bab')
     width = .72/len(circuits)
     series = [(circuit['group'],(i-(len(circuits)-1)/2)*width,colors[i]) for i,circuit in enumerate(circuits)]
+    supported = [(i, case) for i, case in enumerate(cases) if case['support_state'] != '支承范围外']
     for group, offset, color in series:
-        bars = ax.bar([i+offset for i in range(len(cases))],
-                      [case['per_suspension_kN'][group] for case in cases],
+        bars = ax.bar([i+offset for i, _ in supported],
+                      [case['per_suspension_kN'][group] for _, case in supported],
                       width=width*.9,color=color,label=f'{group} 回路',zorder=3)
         for bar in bars:
             if bar.get_height() > limit + 1e-7 or bar.get_height() < -1e-7:
@@ -289,6 +296,7 @@ def draw_route_loads(result, path, dpi=CHART_DPI):
                 bar.set_linewidth(1.4)
     ax.set_title('各工况单悬架载荷',loc='left',color='#173b68',fontweight='bold')
     ax.set_ylabel('单悬架法向载荷 / kN')
+    ax.set_xlim(-.6, len(cases)-.4)
     ax.set_xticks(range(len(cases)), [f"{i}  {case['name']}" for i,case in enumerate(cases,1)],
                   rotation=22,ha='right')
     rating = ax.axhline(limit,color='#ad4435',linestyle='--',label='单悬架额定载荷')
@@ -296,6 +304,10 @@ def draw_route_loads(result, path, dpi=CHART_DPI):
     ax.grid(axis='y',color='#e2eaf3',zorder=0)
     legend = [Patch(facecolor=color,label=f'{group} 回路') for group,_,color in series]
     ax.legend(handles=[*legend,rating],loc='upper center',ncol=4,frameon=False,fontsize=9)
+    for i, case in enumerate(cases):
+        if case['support_state'] == '支承范围外':
+            ax.text(i, .34, '支承范围外', transform=ax.get_xaxis_transform(), rotation=90,
+                    color='#ad4435', ha='center', va='center', fontsize=9)
     ax.margins(y=.25)
     points = [(-c['x_m'],c['y_m']) for c in circuits]
     plan.add_patch(MplPolygon([(-x,y) for x,y in hydraulic['footprint_m']],facecolor='#edf4fd',
@@ -306,7 +318,7 @@ def draw_route_loads(result, path, dpi=CHART_DPI):
     projections = {}
     for index,case in enumerate(cases,1):
         projections.setdefault(tuple(case['projection_m']),[]).append((index,case))
-    brake_side = -1 if hydraulic['road_loads']['brake_kN'] > 0 else 1
+    brake_side = -1 if road['brake_kN'] > 0 else 1
     for (x,y),grouped in projections.items():
         indices, group = zip(*grouped)
         first = group[0]
@@ -327,8 +339,12 @@ def draw_route_loads(result, path, dpi=CHART_DPI):
         for side in ('top','right'):
             panel.spines[side].set_visible(False)
         panel.tick_params(colors='#506782')
-    fig.tight_layout()
-    fig.savefig(path,dpi=dpi,facecolor='white')
+    visible_title = title if len(title)<=48 else title[:47]+'…'
+    fig.suptitle(visible_title, x=.024, ha='left', color='#173b68', fontweight='bold', parse_math=False)
+    if subtitle:
+        fig.text(.024,.918,subtitle,color='#506782',ha='left')
+    fig.tight_layout(rect=(0,0,1,.92 if subtitle else .98))
+    fig.savefig(path,dpi=dpi,facecolor='white',metadata={'Title':title})
     plt.close(fig)
 
 

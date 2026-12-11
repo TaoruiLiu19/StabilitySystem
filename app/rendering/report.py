@@ -161,7 +161,8 @@ def _overview(doc, results):
         _p(doc, f'车架限值校核 {states.count(True)} 项满足，{states.count(False)} 项不满足，{states.count(None)} 项未校核。')
 
 
-def build_report(params, out, img1, img2, structural_charts=(), contact_path=None, failure_path=None, settled_path=None):
+def build_report(params, out, img1, img2, structural_charts=(), contact_path=None, failure_path=None,
+                 settled_path=None, *, route_figures=()):
     """构造稳定性计算报告并返回 Document 对象。"""
     R = out["results"]
     case = params.get("case", {})
@@ -185,7 +186,7 @@ def build_report(params, out, img1, img2, structural_charts=(), contact_path=Non
     _overview(doc, R)
 
     if 'hydraulic' in R:
-        _hydraulic_report(doc, params, out, img1, img2, contact_path, failure_path, settled_path)
+        _hydraulic_report(doc, params, out, img1, img2, contact_path, failure_path, settled_path, route_figures)
         _structural_section(doc, R.get('structural'), structural_charts, '五、挂车纵梁分析')
         return doc
 
@@ -286,7 +287,7 @@ def build_report(params, out, img1, img2, structural_charts=(), contact_path=Non
     return doc
 
 
-def _hydraulic_report(doc, params, out, img1, img2, contact_path, failure_path, settled_path):
+def _hydraulic_report(doc, params, out, img1, img2, contact_path, failure_path, settled_path, route_figures):
     h = out['results']['hydraulic']
     layout = params['hydraulic_layout']
     _h(doc, '一、工况与参数')
@@ -321,9 +322,11 @@ def _hydraulic_report(doc, params, out, img1, img2, contact_path, failure_path, 
                  for c in h['circuits']], header=['回路','悬架数','水平反力 / kN','坡面反力 / kN','单悬架 / kN'])
     if h['road_loads']:
         _report_route_loads(doc,h['road_loads'],[c['group'] for c in h['circuits']])
-    _figure(doc, img2, '道路工况回路载荷' if h['road_loads'] else '液压回路静载')
+    _figure(doc, img2, '给定坡面 · 道路工况回路载荷' if h['road_loads'] else '液压回路静载')
     if h['route_sections']:
         _report_route_sections(doc,h['route_sections'])
+        for index, name, source in route_figures:
+            _figure(doc, str(source), f'第 {index} 路段 · {name} · 力学工况图')
     _table(doc, [[entry['direction'],f"{entry['angle_deg']:.2f}°" if entry['angle_deg'] is not None else '—',
                   entry['unloads'] or '—'] for entry in h['geometry']], header=['方向','几何临界角','首先卸载回路'])
     if h['failure_cases']:

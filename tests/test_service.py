@@ -248,6 +248,27 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(data['fields'],{'beam_front_m':4.,'beam_rear_m':7.,'beam_extra_supports':''})
 
     @unittest.skipUnless(importlib.util.find_spec('matplotlib'), 'matplotlib not installed')
+    def test_section_drawing_query_uses_the_selected_route(self):
+        from PIL import Image
+
+        model = (ROOT/'examples'/'练习_三纵列_多路段工况对比.stab_model').read_text(encoding='utf-8-sig').encode()
+        url = self.url+'/api/export/'
+        for suffix, title in (('forces', '给定坡面 · 力学工况'),
+                              ('forces?section=4', '第 4 路段 · 临河横坡')):
+            with self.subTest(path=suffix), urlopen(Request(url+suffix, data=model)) as response:
+                self.assertEqual(response.headers.get_content_type(), 'image/png')
+                with Image.open(io.BytesIO(response.read())) as image:
+                    self.assertEqual(image.info['Title'], title)
+                    image.verify()
+        for suffix in ('forces?section=0', 'forces?section=5', 'forces?section=A',
+                       'forces?section=2&section=3', 'support?section=2'):
+            with self.subTest(path=suffix):
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(Request(url+suffix, data=model))
+                self.assertEqual(error.exception.code, 400)
+                error.exception.close()
+
+    @unittest.skipUnless(importlib.util.find_spec('matplotlib'), 'matplotlib not installed')
     def test_geometry_diagram_exports_as_png(self):
         """稳定性几何校核图（对应老系统「几何学校核」）须可单独导出。"""
         model = sample()

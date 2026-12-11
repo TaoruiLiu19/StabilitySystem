@@ -4,6 +4,7 @@ import io
 import json
 import math
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from app.route_table import parse_route_table, route_table_template
@@ -193,7 +194,30 @@ class RouteLoadTests(unittest.TestCase):
 
     @unittest.skipUnless(all(importlib.util.find_spec(n) for n in ('ezdxf','docx','matplotlib')), 'export dependencies not installed')
     def test_route_section_control_points_are_exported_to_the_report(self):
-        with ZipFile(io.BytesIO(render(section_model(),'report'))) as report:
+        model = section_model()
+        names = ('桥头坡段', '湿滑下坡', '临河横坡')
+        with ZipFile(io.BytesIO(render(model,'review_zip'))) as archive:
+            images = [archive.read(f'图纸/路段{number:02d}-力学工况图.png') for number in range(2,5)]
+            payload = archive.read('计算报告.docx')
+        with ZipFile(io.BytesIO(payload)) as report:
+            media = [report.read(path) for path in report.namelist() if path.startswith('word/media/')]
             body = report.read('word/document.xml').decode()
             for text in ('多路段工况对比','桥头坡段','临河横坡','156.91','湿滑下坡','142.8%','附着待核'):
                 self.assertIn(text,body)
+            for index, png in enumerate(images, 2):
+                self.assertIn(f'第 {index} 路段 · {names[index-2]} · 力学工况图', body)
+                self.assertIn(png, media)
+                self.assertEqual(png, render(model,'forces',section=index))
+
+    @unittest.skipUnless(importlib.util.find_spec('matplotlib'), 'matplotlib not installed')
+    def test_nonphysical_reactions_are_omitted_from_route_bars(self):
+        from matplotlib.axes import Axes
+
+        model = section_model()
+        model['route_sections'][0]['cross_pct'] = 150.
+        section = calculate(model)['results']['hydraulic']['route_sections']['sections'][0]
+        self.assertEqual(section['cases'][0]['support_state'], '支承范围外')
+        with patch.object(Axes, 'bar', autospec=True, side_effect=Axes.bar) as plot:
+            render(model, 'forces', section=1)
+        self.assertEqual(plot.call_count, 3)
+        self.assertTrue(all(call.args[2] == [] for call in plot.call_args_list))
