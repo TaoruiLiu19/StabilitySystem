@@ -2,6 +2,7 @@
 import math
 
 from .plane import convex_hull, polygon_margin
+from .suspension_rating import suspension_rating
 
 
 def _dot(a, b):
@@ -133,7 +134,7 @@ def settled_contacts(config, eq, failed, initial, projection, normal, limit, *,
                 if f>max(normal,1.)*1e-9]
     reengaged = [key for key,gap,load in zip(remaining,clearance[:count],loads[:count])
                  if gap>=-1e-6 and load>max(normal,1.)*1e-9]
-    overloaded_circuits = [k for k,f in circuits.items() if f>limit+1e-8*normal]
+    overloaded_circuits = [k for k,f in circuits.items() if f>suspension_rating(limit,k)+1e-8*normal]
     overloaded_stops = [p for p in contacts if stop_limit is not None and p['force_kN']>stop_limit+1e-8*normal]
     if overloaded_circuits or overloaded_stops:
         state = '完全失压后有支承超载'

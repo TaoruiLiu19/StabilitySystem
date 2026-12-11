@@ -4,6 +4,7 @@ from itertools import combinations
 import math
 
 from .plane import cross, difference, triangle_shares
+from .suspension_rating import suspension_rating
 
 
 @dataclass(frozen=True)
@@ -111,6 +112,7 @@ def failure_static_checks(eq, point, force, limit):
         case['circuits_kN'] = {key:max(0.,v)*force for key,v in zip(remaining,shares)}
         case['per_suspension_kN'] = {key:value/eq.counts[key] for key,value in case['circuits_kN'].items()}
         case['state'] = ('剩余支承边界' if min(shares)<=1e-9 else
-                         '剩余回路超载' if max(case['per_suspension_kN'].values())>limit+1e-9*force else
+                         '剩余回路超载' if any(load>suspension_rating(limit,key)+1e-9*force
+                                             for key,load in case['per_suspension_kN'].items()) else
                          '剩余三点静载满足')
     return result

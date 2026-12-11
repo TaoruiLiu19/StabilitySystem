@@ -173,6 +173,30 @@ class DesktopAcceptance:
                 '对比表存在计算偏差，或改变了基准文件')
         print('通过 · 选择基准、比较教材算例、保存对比表', flush=True)
 
+        self.load_lesson('三纵列 · 分回路额定载荷')
+        self.click('[data-page="3"]')
+        self.wait_js("Boolean(document.querySelector('[data-circuit-rating=C]'))",'编点页缺少分回路额定载荷')
+        self.fill('[data-circuit-rating=C]','0')
+        self.click('#next')
+        self.wait_js("document.querySelector('#page-error').textContent.includes('C 回路') && "
+                     "!document.querySelector('#page-error').hidden",'无效回路额定值未在当前页拦截')
+        self.fill('[data-circuit-rating=C]','125')
+        self.click('#next')
+        self.wait_js("Boolean(document.querySelector('#field-beam_enabled'))",'有效额定载荷无法进入下一页')
+        self.click('#calculate')
+        self.wait_js("document.querySelector('[data-circuit-rated=C]')?.textContent==='125.00' && "
+                     "document.querySelector('.route-metrics')?.textContent.includes('121.9%')",'结果缺少 C 回路额定值及控制利用率')
+        self.click('[data-export=route_csv]')
+        with self.saved('路段工况明细.csv').open(encoding='utf-8-sig',newline='') as handle:
+            rows = list(csv.DictReader(handle))
+        controlling = next(row for row in rows if row['路段']=='桥头坡段' and row['工况']=='向右侧风')
+        require(float(controlling['C 回路额定单悬架 / kN'])==125. and controlling['支承判定']=='超过额定载荷',
+                '桌面路段 CSV 的额定值或判定错误')
+        self.click('.route-metrics [data-route-drawing="1"]')
+        self.wait_js("!document.querySelector('#drawing-card').hidden && "
+                     "document.querySelector('#drawing-image').naturalWidth>0",'分回路额定载荷的力学工况图未生成')
+        print('通过 · 回路额定载荷逐页校验、路段控制工况与 CSV',flush=True)
+
     def run(self):
         try:
             self.check()

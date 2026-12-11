@@ -4,6 +4,7 @@ import math
 from config import TABLE_3_2_MU_S, TABLE_3_4_WIND, TERRAIN_DESC
 from . import tables
 from .plane import polygon_margin
+from .suspension_rating import suspension_rating
 
 NO_WIND = '无侧风'
 DIRECT_WIND = '输入侧向合力'
@@ -78,7 +79,7 @@ def suspension_state(eq, point, shares, normal, limit):
         return '支承范围外'
     if (not four and min(shares.values()) <= 1e-9) or (four and margin <= 1e-9):
         return '支承边界'
-    if any(share * normal / eq.counts[key] > limit + 1e-9 * normal for key,share in shares.items()):
+    if any(share * normal / eq.counts[key] > suspension_rating(limit,key) + 1e-9 * normal for key,share in shares.items()):
         if min(shares.values()) <= 1e-9:
             return '回路卸载并超载'
         return '超过额定载荷'
@@ -129,7 +130,7 @@ def _wind_threshold(eq, forces, brake, direction, limit, adhesion):
         if gradient < 0.:
             candidates.append((share/-gradient,f'{key} 回路卸载'))
         elif gradient > 0.:
-            max_share = eq.counts[key]*limit/normal
+            max_share = eq.counts[key]*suspension_rating(limit,key)/normal
             candidates.append((max(0.,max_share-share)/gradient,f'{key} 回路达额定载荷'))
     if adhesion is not None:
         tangential_limit = adhesion*normal

@@ -29,7 +29,7 @@ let model: Model = {}, examples: PracticeExample[] = [], page=0, result: any = n
 let editVersion=0;
 let axleCountPending=false;
 let navigationId=0;
-const explicitOnly = new Set(['column_gaps_m','suspension_limit_kN','suspension_grid','circuit_count']);
+const explicitOnly = new Set(['column_gaps_m','suspension_limit_kN','suspension_grid','circuit_count','circuit_suspension_limits_kN']);
 const mechanicalStopFields = new Set(['collapse_gap_mm','collapse_stop_limit_kN','collapse_stop_grid']);
 const caseDocumentFields: Field[] = [
  ['case_revision','方案编号与版次','text','如 WY-024 Rev.2'],
@@ -55,6 +55,7 @@ fields[3].fields.splice(suspensionField,0,['circuit_count','独立液压回路�
  '按油路是否独立确定回路数。悬架纵列数在挂车参数中填写。']);
 fields[3].fields.push(
  ['circuit_springs','四回路刚度与支承高度','springs'],
+ ['circuit_suspension_limits_kN','分回路填写额定载荷','circuit-ratings'],
  ['collapse_enabled','塌点机械限位','bool','取得失压后机械限位下沉量时启用。'],
  ['collapse_gap_mm','统一限位下沉量','mm','仅当各启用悬架的下沉量相同，或已在下表逐一标出例外时填写。'],
  ['collapse_stop_limit_kN','单处机械限位允许载荷','kN','填写厂家给出的限位承载值。此项留空时只给出反力。'],
@@ -124,7 +125,7 @@ function firstUnassignedSuspension(): {axle:number;column:number}|undefined {
  }
 }
 
-const MODEL_FORMAT = 'wenxing-stability-model', MODEL_VERSION = 4;
+const MODEL_FORMAT = 'wenxing-stability-model', MODEL_VERSION = 5;
 const legacyProjectKeys=['case_name','case_section','case_date','case_author','m1_t','m2_t','n','column_count'];
 function todayISO(): string { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
 // 新建模型只预置"结构性"选项，工程数值一律留空，避免误用示例数值直接计算。
@@ -153,7 +154,7 @@ function normalizeModel(input: Model): Model {
 
 // ---- 逐页必填校验：没填不给翻页 ----
 let invalidKeys = new Set<string>();
-const OPTIONAL_KEYS = new Set(['case_section','case_author',...caseDocumentKeys,'beam_extra_supports','beam_camber_mm','beam_reinforcements','beam_positive_limit','beam_negative_limit','beam_shear_limit','beam_deflection_limit','collapse_gap_mm','collapse_stop_limit_kN','collapse_stop_stiffness_kN_mm','route_adhesion','route_sections']);
+const OPTIONAL_KEYS = new Set(['case_section','case_author',...caseDocumentKeys,'beam_extra_supports','beam_camber_mm','beam_reinforcements','beam_positive_limit','beam_negative_limit','beam_shear_limit','beam_deflection_limit','collapse_gap_mm','collapse_stop_limit_kN','collapse_stop_stiffness_kN_mm','route_adhesion','route_sections','circuit_suspension_limits_kN']);
 function visibleFields(group: Group): Field[] {
   const explicit=explicitLayout();
   return group.fields.filter(([key])=>{
@@ -184,6 +185,17 @@ function columnGaps(value: unknown): number[] {
 }
 function fieldProblem(field: Field): string {
  const [key,,type]=field, value=model[key];
+ if(type==='circuit-ratings'){
+   if(value!==undefined&&value!==null&&(typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(group=>!['A','B','C','D'].includes(group))))
+    return '回路须对应 A 至 D，可恢复默认额定值';
+   for(const group of usableCircuits()){
+    const input=value?.[group];
+    if(input===undefined||input===null||String(input).trim()==='')continue;
+    if(!['string','number'].includes(typeof input)||!Number.isFinite(Number(input))||Number(input)<=0)
+     return `${group} 回路须填写大于零的有效数值`;
+   }
+   return '';
+ }
  if(caseDocumentKeys.has(key)&&value!==undefined&&value!==null){
    if(typeof value!=='string'||/[\x00-\x1f\ud800-\udfff\ufffe\uffff]/u.test(value))return '请填写一行文字';
    if([...value.trim()].length>caseDocumentLength)return `最多 ${caseDocumentLength} 个字`;
@@ -275,6 +287,7 @@ function unitOf(field: Field): string {
   if(type==='select'||type==='bool'||type==='grid') return '选择';
   if(type==='stop-grid')return 'mm';
   if(type==='springs')return '刚度';
+  if(type==='circuit-ratings')return 'kN';
   if(type==='beam-zones')return '分段';
   if(type==='route-section-list')return '表格';
   return type || '—';
@@ -402,7 +415,7 @@ function pageHint(group: Group, count: number): string {
   if(group.title==='挂车受力与变形' && explicitLayout() && !model.beam_enabled)return '<div class="page-hint"><strong>纵梁计算</strong><p>适用于货物横向居中且各轴线货载不产生净扭矩的布置。</p></div>';
   if(group.title==='挂车受力与变形' && model.beam_enabled===true) return '<div class="page-hint"><strong>支点和重心的坐标基准</strong><p id="beam-reference"></p><p>上一步的重心偏移用于稳定性模型；本页填写货物本身的重心偏移。</p></div>';
   if(group.title==='挂车受力与变形' && count<=2) return '<div class="page-hint"><strong>车架受力计算</strong><p>关闭时仅计算稳定性和塌点。启用后，请填写支点位置、货物重心和车架刚度。</p><ul><li>未填允许值时，该项显示「未校核」。</li><li>惯性矩须采用整车口径。</li></ul></div>';
-  if(explicitLayout()&&group===fields[6])return '<div class="page-hint"><strong>适用工况</strong><p>按下一页填写的纵横坡组合计算。各回路的额定载荷来自挂车参数，附着系数用于整体抗滑筛查。</p></div>';
+  if(explicitLayout()&&group===fields[6])return '<div class="page-hint"><strong>适用工况</strong><p>按下一页填写的纵横坡组合计算。单悬架额定值采用挂车参数或编点页填写的回路额定值。附着系数用于整体抗滑筛查。</p></div>';
   if(explicitLayout()&&group===fields[7])return '<div class="page-hint"><strong>坡度方向</strong><p>下坡朝前或朝右时填正数，朝后或朝左时填负数。水平填 0。</p></div>';
   return '';
 }
@@ -411,6 +424,7 @@ function fieldHTML([key,label,type,extra,help]: Field): string {
   if(type==='grid')return suspensionGridHTML(label);
   if(type==='stop-grid')return mechanicalStopGridHTML(label);
   if(type==='springs')return circuitSpringsHTML(label);
+  if(type==='circuit-ratings')return circuitRatingsHTML(label);
   if(type==='route-section-list')return routeSectionsHTML(label);
   if(type==='beam-zones')return beamZonesHTML(label);
   if(key==='yg_mm' && explicitLayout())extra='以两侧最外纵列中心的中线为零，向右为正。';
@@ -538,6 +552,19 @@ function circuitSpringsHTML(label: string): string {
  return `<fieldset class="field wide suspension-field ${invalidKeys.has('circuit_springs')?'invalid':''}" data-field="circuit_springs"><legend>${label}</legend>
   <p>填写整组的有效竖向刚度。支承点高于共同基准时填正值，留空按零。数据应来自车辆资料或试验。</p>
   <div class="suspension-table"><table><thead><tr><th scope="col">回路</th><th scope="col">整组刚度 / kN/mm</th><th scope="col">支承高度差 / mm</th></tr></thead><tbody>${rows.join('')}</tbody></table></div></fieldset>`;
+}
+function circuitRatingsHTML(label:string):string {
+ const key='circuit_suspension_limits_kN';
+ const values=model[key];
+ const open=invalidKeys.has(key)||[...usableCircuits()].some(group=>String(values?.[group]??'').trim());
+ const fallback=esc(model.suspension_limit_kN??'');
+ const fields=[...usableCircuits()].map(group=>`<label class="field">${group} 回路单悬架 / kN
+  <input type="number" min="0" step="any" data-circuit-rating="${group}" value="${esc(values?.[group]??'')}" placeholder="${fallback}"></label>`);
+ return `<details class="circuit-ratings field wide${invalidKeys.has(key)?' invalid':''}" data-field="${key}" ${open?'open':''}>
+  <summary id="field-${key}">${esc(label)} <small>选填</small></summary>
+  <p>空白回路采用挂车参数中的额定值。填写单个悬架的允许载荷。</p>
+  <div class="circuit-rating-fields">${fields.join('')}</div>
+  <button type="button" class="text-button" data-reset-circuit-ratings>恢复默认额定值</button></details>`;
 }
 function mechanicalStopGridHTML(label: string): string {
  const rows=Array.isArray(model.collapse_stop_grid)?model.collapse_stop_grid:[];
@@ -713,6 +740,11 @@ $('#form').oninput=e=>{
   const rows=[...routeRows()], i=Number(e.target.dataset.routeRow);
   rows[i]={...rows[i],[e.target.dataset.routeKey]:e.target.value};
   model[key]=rows;
+ }else if(e.target.dataset.circuitRating!==undefined){
+  key='circuit_suspension_limits_kN';
+  const value=model[key];
+  const ratings=value&&typeof value==='object'&&!Array.isArray(value)?value:{};
+  model[key]={...ratings,[e.target.dataset.circuitRating]:e.target.value};
  }else if(e.target.dataset.spring!==undefined){
   key='circuit_springs';
   const group=e.target.dataset.spring,property=e.target.dataset.property;
@@ -775,6 +807,13 @@ $('#form').oninput=e=>{
  else {if(!overviewMode)updateGuide();updateBeamReference()}
 };
 $('#form').onclick=e=>{
+ if(e.target.closest('[data-reset-circuit-ratings]')){
+  delete model.circuit_suspension_limits_kN;
+  invalidKeys.delete('circuit_suspension_limits_kN');
+  invalidate();render();
+  $('#field-circuit_suspension_limits_kN')?.focus();
+  return;
+ }
  if(e.target.closest('[data-route-import]')){
   openRouteImport();
   return;
@@ -1575,6 +1614,9 @@ function supportTable(supports: any[]): string {
  if(!supports?.length)return '';
  return `<div class="support-table"><table><caption>货物托架反力</caption><thead><tr><th scope="col">托架</th><th scope="col">距前端 / m</th><th scope="col">反力 / kN</th><th scope="col">间隙 / mm</th><th scope="col">状态</th></tr></thead><tbody>${supports.map((s,i)=>`<tr><th scope="row">${i+1}</th><td>${s.x_m.toFixed(3)}</td><td>${s.force_kN.toFixed(2)}</td><td>${s.gap_mm.toFixed(3)}</td><td>${s.force_kN>1e-6?'承载':s.gap_mm>1e-6?'脱空':'零载'}</td></tr>`).join('')}</tbody></table></div>`;
 }
+function circuitRating(hydraulic:any,group:string):number {
+ return hydraulic.circuit_limits_kN?.[group]??hydraulic.limit_kN;
+}
 function showHydraulicResult(r: any){
  const h=r.hydraulic;
  const safe=h.states.level==='静载满足'&&h.states.route==='静载满足';
@@ -1586,14 +1628,15 @@ function showHydraulicResult(r: any){
  $('#status').className='status done';
  const angleRows=h.geometry.map((entry:any)=>`<tr><th scope="row">${esc(entry.direction)}</th><td>${entry.angle_deg===null?'—':entry.angle_deg.toFixed(2)+'°'}</td><td>${esc(entry.unloads??'—')}</td></tr>`).join('');
  const force=(value:number,phase:'level'|'route')=>h.states[phase]==='支承范围外'?'—':Math.max(0,value).toFixed(2);
- const circuits=h.circuits.map((c:any)=>`<tr><th scope="row">${esc(c.group)}</th><td>${c.count}</td><td>${c.x_m.toFixed(3)} / ${c.y_m.toFixed(3)}</td><td>${force(c.level_kN,'level')}</td><td>${force(c.route_kN,'route')}</td><td>${force(c.route_per_suspension_kN,'route')}</td></tr>`).join('');
- $('#result').innerHTML=`<div class="result-level ${safe?'ok':'warn'}"><small>${groups.length} 回路支承静载</small><br><strong>${esc(h.states.route)}</strong><p>水平工况 ${esc(h.states.level)} · ${h.columns} 纵列 · 单悬架额定 ${h.limit_kN.toFixed(2)} kN</p></div>
+ const circuits=h.circuits.map((c:any)=>`<tr><th scope="row">${esc(c.group)}</th><td>${c.count}</td><td>${c.x_m.toFixed(3)} / ${c.y_m.toFixed(3)}</td><td>${force(c.level_kN,'level')}</td><td>${force(c.route_kN,'route')}</td><td>${force(c.route_per_suspension_kN,'route')}</td><td data-circuit-rated="${esc(c.group)}">${circuitRating(h,c.group).toFixed(2)}</td></tr>`).join('');
+ const ratingNote=h.circuit_limits_kN?'按回路核对额定值':`单悬架额定 ${h.limit_kN.toFixed(2)} kN`;
+ $('#result').innerHTML=`<div class="result-level ${safe?'ok':'warn'}"><small>${groups.length} 回路支承静载</small><br><strong>${esc(h.states.route)}</strong><p>水平工况 ${esc(h.states.level)} · ${h.columns} 纵列 · ${ratingNote}</p></div>
   ${h.route_sections?routeSectionsSummary(h.route_sections,groups):''}
   ${screeningIssues.length?`<div class="settled-alert screening-alert"><div><strong>剩余三点筛查 · 未计机械限位</strong><ul>${screeningIssues.map((c:any)=>`<li>${esc(c.group)} 回路失压 · ${esc(c.state)}</li>`).join('')}</ul></div><a href="#fault-results">查看筛查明细</a></div>`:''}
   ${noContactOverload.length?`<div class="settled-alert"><strong>${noContactOverload.map((c:any)=>esc(c.group)).join('、')} 回路失压后未触限位，剩余回路超载</strong><a href="#first-contact-cases">查看首触分析</a></div>`:''}
   ${afterContactOverload.length?`<div class="settled-alert"><strong>${afterContactOverload.map((c:any)=>esc(c.group)).join('、')} 回路完全失压后有支承超载</strong><a href="#settled-cases">查看静载明细</a></div>`:''}
   <div class="metrics"><div class="metric">组合重心高出稳定面<strong>${h.height_m.toFixed(3)} m</strong></div><div class="metric">给定坡面法向荷载<strong>${h.normal_kN.toFixed(2)} kN</strong></div><div class="metric">坡面投影 · 纵向 / 横向<strong>${h.projected_x_m.toFixed(3)} / ${h.projected_y_m.toFixed(3)} m</strong></div></div>
-  <div class="support-table"><table><caption>回路合力与悬架载荷</caption><thead><tr><th scope="col">回路</th><th scope="col">启用悬架</th><th scope="col">合力坐标 / m</th><th scope="col">水平反力 / kN</th><th scope="col">坡面反力 / kN</th><th scope="col">坡面单悬架 / kN</th></tr></thead><tbody>${circuits}</tbody></table></div>
+  <div class="support-table"><table><caption>回路合力与悬架载荷</caption><thead><tr><th scope="col">回路</th><th scope="col">启用悬架</th><th scope="col">合力坐标 / m</th><th scope="col">水平反力 / kN</th><th scope="col">坡面反力 / kN</th><th scope="col">坡面单悬架 / kN</th><th scope="col">单悬架额定 / kN</th></tr></thead><tbody>${circuits}</tbody></table></div>
   ${axleLoadPanel(h)}
   ${h.road_loads?roadLoadSummary(h.road_loads,groups):''}
   <div class="hydraulic-detail"><div class="support-table"><table><caption>单方向几何临界角</caption><thead><tr><th scope="col">朝向</th><th scope="col">临界角</th><th scope="col">边界时卸载回路</th></tr></thead><tbody>${angleRows}</tbody></table></div>
@@ -1689,7 +1732,7 @@ function routeSectionsSummary(route:any, groups:string[]): string {
  const figureFor=(name:string)=>route.sections.findIndex((section:any)=>section.name===name)+1;
  const controls=[
   ['最小边线余量',`${(geometry.margin_m*1000).toFixed(1)} mm`,context(geometry),geometry.margin_m<=0,figureFor(geometry.section)],
-  ['最高单悬架载荷',load?`${load.load_kN.toFixed(2)} kN`:'—',load?`${ratio(load.ratio)} 额定值 · ${context(load)}`:'未取得有效支承载荷',load?.ratio>1,figureFor(load?.section)],
+  ['最高单悬架利用率',load?ratio(load.ratio):'—',load?`${load.load_kN.toFixed(2)} kN${load.limit_kN!==undefined?` / 额定 ${load.limit_kN} kN`:''} · ${context(load)}`:'未取得有效支承载荷',load?.ratio>1,figureFor(load?.section)],
   ['最高附着利用率',adhesion?ratio(adhesion.ratio):'未校核',adhesion?context(adhesion):'各路段均未填附着系数',adhesion?.ratio>1,figureFor(adhesion?.section)],
  ];
  const active=route.sections.find((s:any)=>s.summary.alerts.length)??route.sections[0];
@@ -1746,7 +1789,7 @@ function collapseSummary(hydraulic:any): string {
   return [{...s,settled:{state:'未触限位 · '+screen.state,per_suspension_kN:screen.per_suspension_kN,
    contacts:[],overloaded_stops:[],reengaged_circuits:[],
    overloaded_circuits:Object.entries<number>(screen.per_suspension_kN)
-    .filter(([,load])=>load>hydraulic.limit_kN+1e-9*hydraulic.normal_kN).map(([group])=>group)}}];
+    .filter(([group,load])=>load>circuitRating(hydraulic,group)+1e-9*hydraulic.normal_kN).map(([group])=>group)}}];
  });
  const expanded=settledCases.find(s=>s.settled.overloaded_circuits?.length||s.settled.overloaded_stops?.length)??settledCases[0];
  const counts=Object.fromEntries(hydraulic.circuits.map(c=>[c.group,c.count]));

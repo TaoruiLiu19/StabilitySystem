@@ -7,6 +7,7 @@ points after the deck rotates about the two surviving circuit resultants.
 import math
 
 from .plane import convex_hull, cross, difference, dot, triangle_shares
+from .suspension_rating import suspension_rating
 
 
 def _optional_number(value, label, *, zero_allowed=False):
@@ -103,7 +104,7 @@ def contact_reactions(record,eq,pivot,normal,limit,stop_limit):
     stop_load = normal*shares[2]
     record['per_suspension_kN'] = loads
     record['stop_kN'] = stop_load
-    if max(loads.values()) > limit:
+    if any(load>suspension_rating(limit,key) for key,load in loads.items()):
         record['state'] = '剩余回路超载'
     elif stop_limit is None:
         record['state'] = '限位承载待核'

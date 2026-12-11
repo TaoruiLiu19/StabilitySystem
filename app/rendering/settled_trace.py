@@ -3,6 +3,8 @@ import csv
 from io import StringIO
 from math import fsum, hypot
 
+from app.core.suspension_rating import hydraulic_ratings, suspension_rating
+
 
 SETTLED_FILENAME = '失压静载明细.csv'
 SETTLED_COLUMNS = (
@@ -19,6 +21,7 @@ def settled_cases(hydraulic):
         return
     positions = {c['group']:(c['x_m'],c['y_m']) for c in hydraulic['circuits']}
     failures = {case['group']:case for case in hydraulic['failure_cases']}
+    limits = hydraulic_ratings(hydraulic)
     for case in hydraulic['collapse']:
         if 'settled' in case:
             yield case['group'],case['settled']
@@ -32,7 +35,7 @@ def settled_cases(hydraulic):
                 'circuit_points_m':positions, 'projection_m':screen['projection_m'],
                 'contacts':[], 'overloaded_stops':[], 'reengaged_circuits':[],
                 'overloaded_circuits':[key for key, load in screen['per_suspension_kN'].items()
-                                       if load>hydraulic['limit_kN']+1e-9*hydraulic['normal_kN']],
+                                       if load>suspension_rating(limits,key)+1e-9*hydraulic['normal_kN']],
             }
 
 
@@ -44,7 +47,7 @@ def settled_supports(hydraulic, static):
                   '恢复承压' if group in static['reengaged_circuits'] else
                   '卸载' if unit_load <= 1e-8 else '承压')
         count = counts[group]
-        yield {'name': f'{group} 回路', 'status': status, 'count': count,
+        yield {'name': f'{group} 回路', 'status': status, 'count': count,'group':group,
                'unit_load_kN': unit_load, 'force_kN': unit_load*count, 'compression_mm': None,
                'position_m': static['circuit_points_m'][group]}
     for stop in static['contacts']:
@@ -62,10 +65,13 @@ def export_settled_csv(hydraulic, circuit=None):
         raise ValueError('本次未计算所选回路完全失压后的静载')
     output = StringIO(newline='')
     writer = csv.writer(output)
-    writer.writerow(SETTLED_COLUMNS)
+    limits = hydraulic.get('circuit_limits_kN')
+    columns = (*SETTLED_COLUMNS,'采用单悬架额定载荷 / kN') if limits else SETTLED_COLUMNS
+    blank_rating = [None] if limits else []
+    writer.writerow(columns)
     for group, static in cases:
         if 'per_suspension_kN' not in static:
-            writer.writerow([group, None, static['state']] + [None]*(len(SETTLED_COLUMNS)-3))
+            writer.writerow([group, None, static['state']] + [None]*(len(columns)-3))
             continue
         reference = '首触姿态' if static['reference']=='first_contact' else '运输姿态'
         px, py = static['projection_m']
@@ -77,9 +83,9 @@ def export_settled_csv(hydraulic, circuit=None):
         prefix = [group,reference,static['state']]
         target = hydraulic['normal_kN']
         writer.writerow([*prefix,'合计',None,None,None,force,None,None,None,px,py,
-                         moment_x,moment_y,target,force-target,hypot(moment_x,moment_y)])
+                         moment_x,moment_y,target,force-target,hypot(moment_x,moment_y),*blank_rating])
         for row, (mx,my) in zip(supports,moments):
             writer.writerow([*prefix,row['name'],row['status'],row['count'],row['unit_load_kN'],
                              row['force_kN'],row['compression_mm'],*row['position_m'],px,py,
-                             mx,my,None,None,None])
+                             mx,my,None,None,None,*([limits.get(row.get('group'))] if limits else [])])
     return output.getvalue().encode('utf-8-sig')

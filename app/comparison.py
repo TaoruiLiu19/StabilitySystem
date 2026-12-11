@@ -60,8 +60,10 @@ def _scenario(model, label):
         values.update(method=f'{len(circuits)} 回路逐悬架', arrangement=f"{hydraulic['columns']} 纵列",
                       height=hydraulic['height_m']*1000, slope_state=hydraulic['states']['route'],
                       directional_geometry=min((row['angle_deg'] for row in hydraulic['geometry']
-                                                if row['angle_deg'] is not None), default=None),
-                      suspension_limit=hydraulic['limit_kN'])
+                                                if row['angle_deg'] is not None), default=None))
+        limits = hydraulic.get('circuit_limits_kN')
+        values['suspension_limit'] = ('，'.join(f'{group} 回路 {limit:g}' for group,limit in limits.items())
+                                      if limits else hydraulic['limit_kN'])
         if hydraulic['axle_loads']['total_kN']['route'] is not None:
             governing = max(circuits, key=lambda item: item['route_per_suspension_kN'])
             values['peak_suspension'] = max(0., governing['route_per_suspension_kN'])

@@ -92,6 +92,23 @@
       {"label": "湿滑下坡最高附着利用率", "path": ["hydraulic", "route_sections", "summary", "adhesion", "ratio"], "value": 142.8, "factor": 100, "unit": "%", "digits": 1}
     ]
   },
+  "练习_三纵列_分回路额定载荷": {
+    "title": "三纵列 · 分回路额定载荷",
+    "category": "道路工况",
+    "intro": "看载荷较大的回路和利用率最高的回路如何分别控制不同路段。",
+    "steps": [
+      "在「挂车参数」确认单悬架额定值为 130 kN。在「支承与编点」展开「分回路填写额定载荷」，核对 B 回路 180 kN、C 回路 125 kN。",
+      "计算后查看「多路段工况对比」。桥头坡段 C 回路载荷约 152.33 kN，额定利用率 121.9%。临河横坡 B 回路载荷约 156.91 kN，额定利用率约 87.2%。",
+      "打开桥头坡段的力学工况图，对照 100% 额定线检查 C 回路，再导出路段 CSV 核对各回路的额定值。"
+    ],
+    "basis": "给定坡面的法向力与横向力矩手算。额定载荷为练习输入。",
+    "checks": [
+      {"label": "最高利用率所在路段", "path": ["hydraulic", "route_sections", "summary", "load", "section"], "value": "桥头坡段"},
+      {"label": "最高利用率回路", "path": ["hydraulic", "route_sections", "summary", "load", "group"], "value": "C"},
+      {"label": "桥头 C 回路额定利用率", "path": ["hydraulic", "route_sections", "summary", "load", "ratio"], "value": 121.9, "unit": "%", "factor": 100, "digits": 1},
+      {"label": "给定制动下向右侧风边界", "path": ["hydraulic", "road_loads", "wind_thresholds", 1, "wind_kN"], "value": 40.59, "unit": "kN", "digits": 2}
+    ]
+  },
   "练习_四纵列_四回路与支承高差": {
     "title": "四纵列 · 四回路与支承高差",
     "category": "四回路与失压",

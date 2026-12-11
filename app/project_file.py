@@ -8,7 +8,7 @@ from tempfile import NamedTemporaryFile
 
 
 MODEL_FORMAT = 'wenxing-stability-model'
-MODEL_VERSION = 4
+MODEL_VERSION = 5
 MODEL_EXTENSIONS = ('.stab_model','.json')
 _LEGACY_MODEL_KEYS = {'case_name','case_section','case_date','case_author','m1_t','m2_t','n','column_count'}
 

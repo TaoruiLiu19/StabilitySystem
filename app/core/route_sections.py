@@ -2,6 +2,7 @@
 import math
 
 from .plane import polygon_margin
+from .suspension_rating import suspension_rating
 from .route_loads import (BOOK_WIND, DIRECT_WIND, NO_WIND, calculate_route_loads,
                           parse_route_loads, route_number)
 
@@ -100,9 +101,11 @@ def _section_summary(road, footprint, limit):
         c['margin_m'] = polygon_margin(footprint,c['projection_m'])
     boundary = min(cases,key=lambda c:c['margin_m'])
     physical = [c for c in cases if c['support_state']!='支承范围外']
-    loads = [{'case':c['name'],'group':k,'load_kN':v,'ratio':v/limit}
+    loads = [{'case':c['name'],'group':k,'load_kN':v,'ratio':v/suspension_rating(limit,k)}
              for c in physical for k,v in c['per_suspension_kN'].items()]
     peak_load = max(loads,key=lambda row:row['ratio'],default=None)
+    if peak_load is not None and isinstance(limit,dict):
+        peak_load['limit_kN'] = limit[peak_load['group']]
     friction = max(cases,key=lambda c:c['adhesion_required'])
     mu = road['adhesion']
     states = {c['support_state'] for c in cases}

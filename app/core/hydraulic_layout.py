@@ -11,6 +11,7 @@ from .four_circuit_contact import analyse_four_circuit_contact
 from .plane import convex_hull, cross, difference, triangle_shares
 from .route_loads import SUPPORT_OK, calculate_route_loads, suspension_state
 from .route_sections import calculate_route_sections
+from .suspension_rating import suspension_rating
 
 OFF = '-'
 
@@ -114,7 +115,7 @@ def _axle_loads(layout, circuits, states, weight, normal, limit):
         if states[phase]=='支承范围外':
             return {'force_kN':None,'state':'支承范围外'}
         load = max(0.,by_group[group][f'{phase}_per_suspension_kN'])
-        state = ('超过额定载荷' if load>limit+1e-9*phases[phase] else
+        state = ('超过额定载荷' if load>suspension_rating(limit,group)+1e-9*phases[phase] else
                  '卸载' if load<=1e-8 else '承压')
         return {'force_kN':load,'state':state}
 
@@ -159,7 +160,8 @@ def calculate_hydraulic_layout(p):
     normal = weight / math.sqrt(1 + plan_x**2 + plan_y**2)
     level = eq.shares(x,y,weight)
     route = eq.shares(projected_x,projected_y,normal)
-    limit = p['suspension_limit_kN']
+    default_limit = p['suspension_limit_kN']
+    limit = p.get('circuit_limits_kN',default_limit)
     block = f'{len(eq.points)} 回路静力'
     footprint = convex_hull(eq.points.values())
     circuits = []
@@ -204,9 +206,11 @@ def calculate_hydraulic_layout(p):
                 '\n'.join(f"{key} 回路：刚度 {spring.stiffness_kN_mm:g} kN/mm，高差 {spring.rest_offset_mm:+g} mm"
                           for key,spring in layout.springs.items()),
                 note='回路只受压。卸载后将反力置零，并在剩余支承间重新分配。',block=block)
+    ratings_note = ('单悬架额定载荷 '+ '，'.join(f'{key} 回路 {value:.2f} kN' for key,value in limit.items())
+                    if isinstance(limit,dict) else f'单悬架额定载荷 {limit:.2f} kN')
     log.add('—', '回路反力与单悬架负载', '总反力等于总法向荷载，各回路力矩等于重心投影力矩',
             '\n'.join(_circuit_statement(c,states) for c in circuits),
-            note=f'单悬架额定载荷 {limit:.2f} kN。支承范围外的工况无有效静载可供校核。', block=block)
+            note=ratings_note+'。支承范围外的工况无有效静载可供校核。', block=block)
     log.add('—', '各轴线法向力', '按编点将回路单悬架载荷分配到启用位置。同一轴线的悬架载荷相加，停用位置载荷为零。',
             '\n'.join(f"第 {row['axle']} 轴线 · 水平 {_force_label(row['level']['force_kN'])} · "
                       f"给定坡面 {_force_label(row['route']['force_kN'])}" for row in axle_loads['rows']),
@@ -302,7 +306,8 @@ def calculate_hydraulic_layout(p):
             'columns': len(layout.column_y), 'circuits': circuits, 'axle_loads': axle_loads,
             'height_m': height, 'footprint_m': footprint,
             'projected_x_m': projected_x, 'projected_y_m': projected_y, 'normal_kN': normal,
-            'limit_kN': limit, 'states': states, 'geometry': geometry, 'loss_distance_m': failure,
+            'limit_kN': default_limit, 'states': states, 'geometry': geometry, 'loss_distance_m': failure,
+            **({'circuit_limits_kN':limit} if isinstance(limit,dict) else {}),
             'failure_cases': failure_cases,
             'collapse': collapse,
             'stop_limit_kN': stop_config['limit_kN'] if stop_config else None,

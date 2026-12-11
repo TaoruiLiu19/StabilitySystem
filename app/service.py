@@ -7,6 +7,8 @@ from app.core.collapse_contact import parse_mechanical_stops
 from app.core.plane import convex_hull
 from app.core.route_loads import parse_route_loads
 from app.core.route_sections import parse_route_sections
+from app.core.suspension_rating import parse_suspension_ratings
+from app.project_file import check_project
 from config import TABLE_3_2_MU_S, TABLE_3_4_WIND, TERRAIN_DESC
 
 NUMBERS = 'm1_t cargo_L cargo_W cargo_H hg_m m2_t d_m H2_m H0_m a_m b_m Nmax_kN D_mm hyd_c hyd_lambda dmin_m s_tyre_m q_tyre Kp_mm_per_kN tyre_rated_kN p0_MPa V0_L i_acc Mj_kNm mu_road r_m tan_gamma_pct tan_alpha_pct eps_pct k1 k2 kc xg_mm yg_mm'.split()
@@ -207,6 +209,9 @@ def preview_hydraulic_layout(model):
     layout = HydraulicLayout.from_model(model, columns, n, pitch)
     equilibrium = layout.equilibrium()
     parse_mechanical_stops(model, layout)
+    if model.get('circuit_suspension_limits_kN') is not None:
+        default = _hydraulic_number(model,'suspension_limit_kN','单悬架额定载荷')
+        parse_suspension_ratings(model['circuit_suspension_limits_kN'],equilibrium.points,default)
     outline = _trailer_outline(model, n, pitch, layout.column_y[-1] - layout.column_y[0])
     return {
         'station_x_m': layout.station_x,
@@ -227,6 +232,10 @@ def parse_hydraulic_model(model, columns):
         raise ValueError('稳定面离地高度不能为负数')
     p['n'], p['a_m'] = _layout_dimensions(model)
     p['hydraulic_layout'] = HydraulicLayout.from_model(model, columns, p['n'], p['a_m'])
+    ratings = parse_suspension_ratings(model.get('circuit_suspension_limits_kN'),
+                                       circuit_groups(model),p['suspension_limit_kN'])
+    if isinstance(ratings,dict):
+        p['circuit_limits_kN'] = ratings
     y = p['hydraulic_layout'].column_y
     p['trailer_outline_mm'] = _trailer_outline(model, p['n'], p['a_m'], y[-1] - y[0])
     p['mechanical_stops'] = parse_mechanical_stops(model,p['hydraulic_layout'])
@@ -236,6 +245,7 @@ def parse_hydraulic_model(model, columns):
     return p
 
 def calculate_raw(model):
+    check_project(model)
     p = parse_model(model)
     out = calculate_hydraulic_layout(p) if 'hydraulic_layout' in p else StabilitySolver(p).run()
     enabled = model.get('beam_enabled', False)

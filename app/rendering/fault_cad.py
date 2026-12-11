@@ -7,6 +7,7 @@ from ezdxf.enums import TextEntityAlignment as Align
 from .cad import CadSheet, dimension_mm, dimension_trailer_outline
 from .settled_trace import settled_supports
 from ..core.plane import convex_hull
+from ..core.suspension_rating import hydraulic_ratings, suspension_rating
 
 
 FAULT_DRAWINGS = {
@@ -42,11 +43,12 @@ def _position(stop):
 
 def _panels(hydraulic, kind):
     points = {c['group']:(c['x_m'],c['y_m']) for c in hydraulic['circuits']}
+    ratings = hydraulic_ratings(hydraulic)
     if kind=='failure':
         for case in hydraulic['failure_cases']:
             outline = convex_hull(points[k] for k in case['remaining'])
             yield FaultPanel(case['group'],case['state'],points,outline,case['projection_m'],
-                             rows=[(f'{k} 回路单悬架',_force(v), '超载' if v>hydraulic['limit_kN'] else '')
+                             rows=[(f'{k} 回路单悬架',_force(v), '超载' if v>suspension_rating(ratings,k)+1e-9*hydraulic['normal_kN'] else '')
                                    for k,v in case['per_suspension_kN'].items()],
                              notes=['候选支承范围按移除失压回路绘制。'],alert=case['state']!='剩余三点静载满足')
         return
@@ -90,7 +92,7 @@ def _panels(hydraulic, kind):
         loads = case.get('per_suspension_kN',case.get('transfer_per_suspension_kN',{}))
         if not loads and case.get('remaining_state'):
             loads = next(entry['per_suspension_kN'] for entry in hydraulic['failure_cases'] if entry['group']==case['group'])
-        rows = [(f'{k} 回路单悬架',_force(v),'超载' if v>hydraulic['limit_kN'] else '') for k,v in loads.items()]
+        rows = [(f'{k} 回路单悬架',_force(v),'超载' if v>suspension_rating(ratings,k) else '') for k,v in loads.items()]
         yield FaultPanel(case['group'],case['state'],points,case.get('support_m',case.get('load_paths_m',[])),
                          case.get('projection_m'),pivot=case['pivot_m'],stops=case['contacts'],released=residual<=0,
                          rows=rows+limits,notes=notes,
@@ -102,9 +104,11 @@ def _settled_without_contact(hydraulic, case, points):
     if case['state']=='载荷转移完成，未触限位':
         static = next(entry for entry in hydraulic['failure_cases'] if entry['group']==case['group'])
         loads = static['per_suspension_kN']
+        ratings = hydraulic_ratings(hydraulic)
         return FaultPanel(case['group'],f"未触限位 · {static['state']}",points,
                           convex_hull(points[k] for k in static['remaining']),static['projection_m'],
-                          rows=[(f'{k} 回路单悬架',_force(v),'超载' if v>hydraulic['limit_kN'] else '') for k,v in loads.items()],
+                          rows=[(f'{k} 回路单悬架',_force(v),'超载' if v>suspension_rating(ratings,k)+1e-9*hydraulic['normal_kN'] else '')
+                                for k,v in loads.items()],
                           notes=[f"法向力合计 {math.fsum(static['circuits_kN'].values()):.2f} kN",
                                  '限位未承压，按剩余回路计算。'],alert=static['state']!='剩余三点静载满足')
     return FaultPanel(case['group'],'静载待核',points,projection=case.get('projection_m'),notes=[status],alert=True)

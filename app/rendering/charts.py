@@ -15,6 +15,7 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch, Polygon as MplPolygon
 
 from config import CHART_DPI, EXPORT_DPI, g
+from ..core.suspension_rating import hydraulic_ratings, suspension_rating
 from ..core.support import suspension_markers, GROUP_COLOR, GROUP_LABEL, GROUP_MARKER, \
     MODE_3P_FRONT, MODE_3P_REAR, MODE_4P, MODE_LONG
 
@@ -280,29 +281,33 @@ def draw_route_loads(result, path, dpi=CHART_DPI, *, section=None):
         f"制动 {road['brake_mps2']:+.2f} m/s²   侧风 {road['wind_kN']:.2f} kN"
     )
     circuits = hydraulic['circuits']
-    limit = hydraulic['limit_kN']
+    limits = hydraulic_ratings(hydraulic)
+    mixed = isinstance(limits,dict)
     fig,(ax,plan) = plt.subplots(1,2,figsize=(12,4.7),dpi=dpi,gridspec_kw={'width_ratios':[2.15,1]})
     colors = ('#153f77','#4c83bd','#a1bedf','#725bab')
     width = .72/len(circuits)
     series = [(circuit['group'],(i-(len(circuits)-1)/2)*width,colors[i]) for i,circuit in enumerate(circuits)]
     supported = [(i, case) for i, case in enumerate(cases) if case['support_state'] != '支承范围外']
     for group, offset, color in series:
+        rating = suspension_rating(limits,group)
+        loads = [case['per_suspension_kN'][group] for _,case in supported]
         bars = ax.bar([i+offset for i, _ in supported],
-                      [case['per_suspension_kN'][group] for _, case in supported],
+                      [100*load/rating for load in loads] if mixed else loads,
                       width=width*.9,color=color,label=f'{group} 回路',zorder=3)
-        for bar in bars:
-            if bar.get_height() > limit + 1e-7 or bar.get_height() < -1e-7:
+        for bar,load in zip(bars,loads):
+            if load > rating + 1e-7 or load < -1e-7:
                 bar.set_edgecolor('#ad4435')
                 bar.set_linewidth(1.4)
-    ax.set_title('各工况单悬架载荷',loc='left',color='#173b68',fontweight='bold')
-    ax.set_ylabel('单悬架法向载荷 / kN')
+    ax.set_title('各工况单悬架载荷利用率' if mixed else '各工况单悬架载荷',loc='left',color='#173b68',fontweight='bold')
+    ax.set_ylabel('额定载荷利用率 / %' if mixed else '单悬架法向载荷 / kN')
     ax.set_xlim(-.6, len(cases)-.4)
     ax.set_xticks(range(len(cases)), [f"{i}  {case['name']}" for i,case in enumerate(cases,1)],
                   rotation=22,ha='right')
-    rating = ax.axhline(limit,color='#ad4435',linestyle='--',label='单悬架额定载荷')
+    rating = ax.axhline(100 if mixed else limits,color='#ad4435',linestyle='--',label='额定值 100%' if mixed else '单悬架额定载荷')
     ax.axhline(0,color='#70839a',linewidth=.8)
     ax.grid(axis='y',color='#e2eaf3',zorder=0)
-    legend = [Patch(facecolor=color,label=f'{group} 回路') for group,_,color in series]
+    legend = [Patch(facecolor=color,label=f'{group} · {limits[group]:g} kN' if mixed else f'{group} 回路')
+              for group,_,color in series]
     ax.legend(handles=[*legend,rating],loc='upper center',ncol=4,frameon=False,fontsize=9)
     for i, case in enumerate(cases):
         if case['support_state'] == '支承范围外':
@@ -369,7 +374,14 @@ def draw_hydraulic_loads(result, path, dpi=CHART_DPI):
                       width=.32, color=color, label=label, zorder=3)
         ax.bar_label(bars, fmt='%.1f', padding=3, color='#263f60')
     ax.set_xticks(range(len(circuits)), [f"{c['group']} 回路 · {c['count']} 个悬架" for c in circuits])
-    ax.axhline(hydraulic['limit_kN'], color='#a34639', linestyle='--', label='单悬架额定载荷')
+    limits = hydraulic_ratings(hydraulic)
+    if isinstance(limits,dict):
+        positions = list(range(len(circuits)))
+        ratings = [limits[c['group']] for c in circuits]
+        ax.hlines(ratings, [i-.38 for i in positions], [i+.38 for i in positions],
+                  color='#a34639',linestyle='--',label='该回路单悬架额定载荷')
+    else:
+        ax.axhline(limits, color='#a34639', linestyle='--', label='单悬架额定载荷')
     ax.axhline(0, color='#687c99', linewidth=.8)
     ax.set_ylabel('单悬架法向荷载 / kN')
     ax.set_title('液压回路静载', loc='left', fontweight='bold', color='#173b68')

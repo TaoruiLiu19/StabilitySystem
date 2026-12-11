@@ -168,13 +168,20 @@ def _road_overview(hydraulic):
             '，'.join(notes) or '所列工况通过静力筛查']
 
 
+def _rating_text(hydraulic):
+    limits = hydraulic.get('circuit_limits_kN')
+    if limits:
+        return '，'.join(f'{group} 回路 {value:g} kN' for group,value in limits.items())
+    return f"{hydraulic['limit_kN']:.2f} kN"
+
+
 def _overview(doc, params, results):
     _h(doc, '校核摘要', 12)
     rows = []
     hydraulic = results.get('hydraulic')
     if hydraulic:
         rows.extend([
-            ['水平静载', f"额定单悬架 {hydraulic['limit_kN']:.2f} kN", hydraulic['states']['level']],
+            ['水平静载', f"额定单悬架 {_rating_text(hydraulic)}", hydraulic['states']['level']],
             ['给定坡面静载', f"纵坡 {params['tan_gamma_pct']:+.2f}%，横坡 {params['tan_alpha_pct']:+.2f}%", hydraulic['states']['route']],
         ])
         if row := _road_overview(hydraulic):
@@ -369,7 +376,7 @@ def _hydraulic_report(doc, params, out, img1, img2, contact_path, failure_path, 
         ['货物 / 挂车质量', f"{params['m1_t']:g} / {params['m2_t']:g} t"],
         ['纵坡 / 横坡', f"{params['tan_gamma_pct']:+.2f}% / {params['tan_alpha_pct']:+.2f}%"],
         ['组合重心高出稳定面', f"{h['height_m']:.3f} m"],
-        ['单悬架额定载荷', f"{h['limit_kN']:.2f} kN"],
+        ['单悬架额定载荷', _rating_text(h)],
     ], header=['项目','输入或换算结果'])
     _h(doc, '二、悬架编点')
     _table(doc, [[str(i), *('停用' if c=='-' else c for c in row)] for i,row in enumerate(layout.grid,1)],
@@ -510,12 +517,13 @@ def _report_route_sections(doc, route):
                            f"{section['brake_mps2']:+.2f}",f"{section['wind_kN']:.2f} / {section['wind_height_m']:.2f}",
                            f"{section['adhesion']:.3f}" if section['adhesion'] is not None else '未测'])
     _table(doc,conditions,header=['路段','纵坡 / 横坡（%）','制动 / m/s²','侧风 kN / 作用高 m','附着系数'])
-    _table(doc,rows,header=['路段','最小边线余量 / mm','单悬架峰值 / kN','附着利用率','判定'])
+    _table(doc,rows,header=['路段','最小边线余量 / mm','控制悬架载荷 / kN','附着利用率','判定'])
 
     geometry, load, adhesion = (summary[key] for key in ('geometry','load','adhesion'))
     _p(doc,f"最小边线余量 {geometry['margin_m']*1000:+.1f} mm，{geometry['section']} · {geometry['case']}。",11)
     if load:
-        _p(doc,f"最高单悬架载荷 {load['load_kN']:.2f} kN，额定值的 {load['ratio']:.1%}，"
+        rating = f" / 额定 {load['limit_kN']:g} kN" if 'limit_kN' in load else ''
+        _p(doc,f"最高单悬架载荷利用率 {load['ratio']:.1%}，载荷 {load['load_kN']:.2f} kN{rating}。"
                f"{load['section']} · {load['case']} · {load['group']} 回路。",11)
     if adhesion:
         _p(doc,f"已填写附着系数的路段中，最高附着利用率 {adhesion['ratio']:.1%}，{adhesion['section']} · {adhesion['case']}。",11)
