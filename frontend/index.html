@@ -104,6 +104,7 @@
   <button type="button" role="tab" id="result-tab-overview" aria-controls="result-overview" aria-selected="true" data-result-tab="overview">结果与建议</button>
   <button type="button" role="tab" id="result-tab-drawings" aria-controls="drawing-card" aria-selected="false" tabindex="-1" data-result-tab="drawings">工程图纸</button>
   <button type="button" role="tab" id="result-tab-engineering" aria-controls="engineering-card" aria-selected="false" tabindex="-1" data-result-tab="engineering" hidden>车架分析</button>
+  <button type="button" role="tab" id="result-tab-compare" aria-controls="comparison-card" aria-selected="false" tabindex="-1" data-result-tab="compare">方案对比</button>
   <button type="button" role="tab" id="result-tab-process" aria-controls="process-card" aria-selected="false" tabindex="-1" data-result-tab="process">计算过程</button>
 </div>
 <section id="result-overview" role="tabpanel" aria-labelledby="result-tab-overview" tabindex="0">
@@ -111,6 +112,19 @@
 <section class="result-card"><div class="result-head"><h2>结果与建议</h2><span class="status" id="status">待计算</span></div><div id="result" aria-live="polite"></div><p class="result-foot">计算结果应结合运输方案及现场条件进行专业复核。</p></section>
 </section>
 <section class="engineering-card" id="engineering-card" role="tabpanel" aria-labelledby="result-tab-engineering" tabindex="0" hidden><div class="engineering-head"><h2>车架分析</h2></div><div id="engineering-content"></div></section>
+<section class="result-card comparison-card" id="comparison-card" role="tabpanel" aria-labelledby="result-tab-compare" tabindex="0" hidden>
+  <header class="comparison-head">
+    <div><h2>方案对比</h2><p>选一份基准方案，复算后核对关键结果的变化。</p></div>
+    <div class="comparison-actions">
+      <button class="button secondary" id="comparison-choose" type="button">选择基准模型</button>
+      <input id="comparison-file" type="file" accept=".stab_model,.json" hidden>
+      <select id="comparison-example" aria-label="选择练习基准" hidden><option value="">选择练习基准</option></select>
+      <button class="button primary" id="comparison-export" type="button" hidden>导出对比表</button>
+    </div>
+  </header>
+  <p id="comparison-status" class="comparison-status" role="status"></p>
+  <div id="comparison-content"></div>
+</section>
 <dialog id="engineering-preview" aria-labelledby="engineering-preview-title" data-export-scope><div class="engineering-preview-head"><h2 id="engineering-preview-title"></h2><div class="engineering-actions"><a class="button secondary" id="engineering-preview-png">导出 PNG</a><button class="button secondary" type="button" id="engineering-preview-dxf">导出 DXF</button><form method="dialog"><button class="button secondary" autofocus>关闭</button></form></div></div><img alt=""><p class="engineering-export-status" role="status" data-export-status></p></dialog>
 <section class="drawing-card" id="drawing-card" role="tabpanel" aria-labelledby="result-tab-drawings" tabindex="0" data-export-scope hidden><div class="drawing-head"><div><h2 id="drawing-title" tabindex="-1">图纸预览</h2><p id="drawing-description">预览由 DXF 图纸渲染，可导出 DXF 或 PNG。</p></div><div class="drawing-actions"><label class="drawing-circuit-control" hidden><span>失压回路</span><select id="drawing-circuit"></select></label><label class="drawing-circuit-control drawing-route-control" hidden><span>路段</span><select id="drawing-route"></select></label><button class="button secondary" id="zoom-out" title="缩小">−</button><button class="button secondary" id="zoom-reset">全图</button><button class="button secondary" id="zoom-in" title="放大">＋</button><button class="button secondary" id="drawing-png" disabled>导出 PNG</button><button class="button primary" id="drawing-export">导出 DXF</button></div></div><div class="drawing-tabs"><button class="active" data-drawing="support">编点图 / CAD 预览</button><button data-drawing="geometry">几何校核图</button><button data-drawing="forces">三维受力图</button><button data-drawing="failure" hidden>失压筛查图</button><button data-drawing="collapse" hidden>塌点接触图</button><button data-drawing="settled" hidden>失压后静载图</button><span>拖动平移 · 滚轮缩放</span></div><div class="drawing-viewport" id="drawing-viewport"><img id="drawing-image" alt="当前计算的图纸预览" draggable="false"><div class="drawing-state"><p id="drawing-message" role="status"></p><button class="button secondary" type="button" id="retry-drawing" hidden>重试预览</button></div></div><p class="drawing-caption" id="drawing-caption">车体外框为示意。</p><div id="drawing-export-status" role="status" data-export-status></div></section>
 <section class="process-card" id="process-card" role="tabpanel" aria-labelledby="result-tab-process" tabindex="0" hidden><div class="process-head"><div><div class="section-kicker">计算书</div><h2>计算过程</h2><p>按计算内容展开，查看采用的公式、数值代入和说明。</p></div></div><div id="process-content"></div></section>

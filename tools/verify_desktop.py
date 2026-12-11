@@ -1,4 +1,5 @@
 """Exercise the real Windows workbench with isolated model and export files."""
+import csv
 import json
 from pathlib import Path
 import sys
@@ -142,6 +143,29 @@ class DesktopAcceptance:
                      "[...document.querySelectorAll('[data-beam-chart] img')].every(img=>img.naturalWidth>0)",
                      '装载、受力、弯矩、切向力或变形图未生成', timeout=30)
         print('通过 · 四纵列停用轴与五张车架工程图', flush=True)
+
+        self.load_lesson('例 3-3 措施后 · 两点在前')
+        self.click('#calculate')
+        self.wait_js("!document.querySelector('#results-page').hidden && "
+                     "document.querySelector('#practice-result-values').textContent.includes('2.57')",
+                     '未打开措施后方案的结果')
+        self.click('#result-tab-compare')
+        self.model_path = ROOT/'examples'/'例3-3初算_一点在前_储能器开启.stab_model'
+        original = self.model_path.read_bytes()
+        project_status = js("document.querySelector('#project-file-status').textContent")
+        self.click('#comparison-choose')
+        self.wait_js("document.querySelector('[data-comparison-metric=allowable_cross] td:last-child')?.textContent==='+3.26'",
+                     '方案对比未显示允许横坡的变化量')
+        require(js("[...document.querySelectorAll('[data-comparison-metric=cross_check] td')].slice(0,2)"
+                   ".every(cell=>cell.textContent==='不满足')"), '方案对比没有分别保留横坡判定')
+        require(js("document.querySelector('#project-file-status').textContent")==project_status,
+                '选取基准文件时变更了当前工程状态')
+        self.click('#comparison-export')
+        with self.saved('-方案对比.csv').open(encoding='utf-8-sig',newline='') as handle:
+            comparison = next(row for row in csv.reader(handle) if len(row)>7 and row[1]=='允许横坡角')
+        require(abs(float(comparison[7])-3.26)<.02 and self.model_path.read_bytes()==original,
+                '对比表存在计算偏差，或改变了基准文件')
+        print('通过 · 选择基准、比较教材算例、保存对比表', flush=True)
 
     def run(self):
         try:

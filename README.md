@@ -31,6 +31,7 @@
 ```powershell
 python cli.py calculate "examples/例3-3初算_一点在前_储能器开启.stab_model" -o result.json
 python cli.py calculate "examples/例3-1_平板挂车_两点在前.stab_model"
+python cli.py compare "examples/例3-3初算_一点在前_储能器开启.stab_model" "examples/例3-3措施后_两点在前_关闭储能器.stab_model" -o comparison.json
 python cli.py export "examples/例3-3初算_一点在前_储能器开启.stab_model" --type review_zip -o review.zip
 python cli.py verify-review review.zip
 python cli.py export "examples/例3-3初算_一点在前_储能器开启.stab_model" --type report -o report.docx
@@ -41,6 +42,8 @@ python cli.py export "examples/例3-3初算_一点在前_储能器开启.stab_mo
 输入为原版 `.stab_model` JSON；输出包含 `results`、`warnings` 和 `steps`，不可用的非有限数值以 `null` 表示。错误输出到 stderr，退出码为 1。界面与 CLI 使用相同的 `app.service.calculate` 和原求解器。
 
 接收复核资料后，可从桌面「设置 → 核验复核资料」打开 ZIP，核对包内清单、求解代码和复算结果。命令行可加 `--json` 输出摘要。核验命令退出码为 `0` 时文件与清单相符且复算一致，`1` 表示文件核验失败，`2` 表示文件核验通过，但存在复算差异或无法复算。
+
+结果页的「方案对比」可选一份已保存模型或内置练习作为基准，复算后并排列出主要条件、稳定性控制值和已计算的车架结果。`compare` 的参数顺序为基准、当前，变化量为当前值减基准值。
 
 ### 挂车受力与变形
 

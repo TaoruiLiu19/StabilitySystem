@@ -94,6 +94,22 @@ class DesktopProjects:
             self._folder = str(Path(location).resolve().parent)
             return verification
 
+    def choose_reference_model(self):
+        self._check_origin()
+        with self._files:
+            location = self._choose(self._open_dialog)
+            if location is None:
+                return None
+            self._check_origin()
+            reference = ProjectFile()
+            try:
+                model = reference.open(location)
+            except OSError:
+                return {'error':'无法读取基准模型，请检查文件是否存在及读取权限。'}
+            except ValueError as error:
+                return {'error':str(error)}
+            return {'name':reference.path.name,'model':model}
+
     def save_project(self, model, save_as):
         self._check_origin()
         with self._files:

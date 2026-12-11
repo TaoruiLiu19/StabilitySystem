@@ -416,6 +416,29 @@ body:not(.results-mode) .input-workspace{flex:1;min-height:0}
 .result-tabs button[aria-selected="true"]{background:#fff;border-color:#d2e1f4;color:#205c9f;font-weight:700}
 .result-tabs button:focus-visible,.results-mode [role="tabpanel"]:focus-visible{outline:2px solid #2b6cb9;outline-offset:-2px}
 .result-tabs button[hidden],.drawing-state button[hidden]{display:none}
+.comparison-head{display:flex;align-items:flex-start;flex-wrap:wrap;justify-content:space-between;gap:14px;margin-bottom:14px}
+.comparison-head h2{margin:0 0 5px;font-size:20px;color:#153858}
+.comparison-head p,.comparison-status{margin:0;color:#526c8e;font-size:13px;line-height:1.55}
+.comparison-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.comparison-actions select{width:auto;max-width:min(240px,100%);min-height:36px;padding:5px 8px;color:#20496f;background:#fff;border:1px solid #cddbed;border-radius:7px;font:inherit}
+.comparison-status:not(:empty){margin:0 0 12px}
+.comparison-status.error,.comparison-notice{border:1px solid #efd9c2;background:#fff8f0;color:#79451f;border-radius:7px;padding:8px 11px}
+.comparison-plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:10px;margin:0 0 10px}
+.comparison-plans div{display:grid;gap:4px;padding:9px 12px;border:1px solid #dce7f5;border-radius:8px;background:#f7faff;color:#173858;overflow-wrap:anywhere}
+.comparison-plans div:last-child{border-color:#bbd2ed;background:#eff6ff}
+.comparison-plans small,.comparison-cell-note{display:block;color:#526c8e;font-size:12px}
+.comparison-explanation{margin:8px 0 12px;color:#526c8e;font-size:12px}
+.comparison-notice{margin:8px 0 12px;font-size:13px}
+.comparison-table-wrap{overflow-x:auto;margin:0 0 11px;border:1px solid #dce7f5;border-radius:8px}
+.comparison-table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums;color:#253e59}
+.comparison-table caption{text-align:left;padding:9px 12px;background:#edf5ff;color:#183b61;font-size:14px;font-weight:700}
+.comparison-table :is(th,td){text-align:left;vertical-align:top;padding:7px 11px;border-top:1px solid #e5edf7;line-height:1.45}
+.comparison-table thead th{font-size:12px;color:#536c89;background:#f7faff;white-space:nowrap}
+.comparison-table tbody th{font-weight:500;width:31%}
+.comparison-table tbody td{width:26%}
+.comparison-table tbody td:last-child{width:17%;color:#1f5489;white-space:nowrap}
+.comparison-table tbody tr:nth-child(even){background:#fbfdff}
+.comparison-table td.comparison-failure{color:#8c392b;font-weight:700}
 .results-mode :is(.drawing-card,.engineering-card,.process-card){margin-top:0}
 .results-mode .cad-sheet .drawing-viewport{height:clamp(300px,calc(100vh - 310px),790px)}
 .drawing-state{position:absolute;max-width:calc(100% - 32px);padding:10px 13px;display:grid;justify-items:center;

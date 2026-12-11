@@ -11,6 +11,10 @@ def main():
     calc = sub.add_parser('calculate', help='读取模型并计算')
     calc.add_argument('model', help='.stab_model 或 JSON 文件')
     calc.add_argument('-o', '--output', help='结果 JSON 文件')
+    compare = sub.add_parser('compare', help='复算两个方案并输出并排比较结果')
+    compare.add_argument('baseline', help='基准 .stab_model 或 JSON 文件')
+    compare.add_argument('model', help='当前 .stab_model 或 JSON 文件')
+    compare.add_argument('-o', '--output', help='对比结果 JSON 文件')
     export = sub.add_parser('export', help='导出工程图、计算报告或复核资料包')
     export.add_argument('model', help='.stab_model 或 JSON 文件')
     from backend.export import EXPORT_KINDS
@@ -97,13 +101,22 @@ def main():
                     raise ValueError('请在逐悬架编点模型中启用坡面力学校核')
             project.save({**model,'format':MODEL_FORMAT,'schema_version':MODEL_VERSION},output)
             return 0
-        with open(args.model, encoding='utf-8-sig') as f: model = json.load(f)
-        if args.command == 'export':
-            from backend.export import render
-            data = render(model, args.type, circuit=args.circuit, section=args.section)
-            with open(args.output, 'wb') as f: f.write(data)
-            return 0
-        result = calculate(model)
+        if args.command == 'compare':
+            from app.comparison import compare_models
+            from app.project_file import ProjectFile
+
+            if args.output and Path(args.output).resolve() in {Path(args.baseline).resolve(),Path(args.model).resolve()}:
+                raise ValueError('对比结果须另存为新文件')
+            project = ProjectFile()
+            result = compare_models({'baseline':project.open(args.baseline),'current':project.open(args.model)})
+        else:
+            with open(args.model, encoding='utf-8-sig') as f: model = json.load(f)
+            if args.command == 'export':
+                from backend.export import render
+                data = render(model, args.type, circuit=args.circuit, section=args.section)
+                with open(args.output, 'wb') as f: f.write(data)
+                return 0
+            result = calculate(model)
         data = json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False)
         if args.output:
             with open(args.output, 'w', encoding='utf-8') as f: f.write(data + '\n')

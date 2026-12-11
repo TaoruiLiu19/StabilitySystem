@@ -1638,6 +1638,160 @@ $('#result-tabs').addEventListener('keydown', (event) => {
     const index = offset ? (current + offset + tabs.length) % tabs.length : event.key === 'Home' ? 0 : tabs.length - 1;
     openResultPanel(tabs[index].dataset.resultTab);
 });
+const comparisonChoose = document.querySelector('#comparison-choose');
+const comparisonExample = document.querySelector('#comparison-example');
+const comparisonFile = document.querySelector('#comparison-file');
+const comparisonExport = document.querySelector('#comparison-export');
+const comparisonContent = document.querySelector('#comparison-content');
+const comparisonStatus = document.querySelector('#comparison-status');
+let comparisonRequest = 0;
+let comparisonResult = null;
+let comparisonLabels = { baseline: '', current: '' };
+function setComparisonStatus(message = '', error = false) {
+    comparisonStatus.textContent = message;
+    comparisonStatus.classList.toggle('error', error);
+}
+function setComparisonBusy(busy) {
+    comparisonChoose.disabled = comparisonExample.disabled = comparisonExport.disabled = busy;
+}
+function clearComparison() {
+    comparisonRequest++;
+    comparisonResult = null;
+    comparisonContent.replaceChildren();
+    comparisonExample.value = '';
+    comparisonExport.hidden = true;
+    setComparisonBusy(false);
+    setComparisonStatus();
+}
+function formatComparison(value, digits, signed = false) {
+    if (value === null)
+        return '—';
+    if (typeof value === 'string')
+        return esc(value);
+    const rounded = Number(value.toFixed(digits));
+    return (signed && rounded > 0 ? '+' : '') + rounded.toFixed(digits);
+}
+function comparisonPracticeTitle(input) {
+    return examples.find(example => example.name === input.training_case)?.lesson?.title || '';
+}
+function renderComparison(data, labels) {
+    const plan = (side, heading) => {
+        const name = side === 'baseline' ? data.baseline_name : data.current_name;
+        const label = labels[side];
+        return `<div><small>${heading}</small><strong>${esc(name)}</strong>${label && label !== name ? `<small>${esc(label)}</small>` : ''}</div>`;
+    };
+    const groups = data.groups.map(group => {
+        const rows = group.rows.map(row => {
+            const cell = (side) => {
+                const value = row[side];
+                const fail = value === '不满足' || value === '支承范围外' || value === '超过额定载荷' || value === '回路卸载并超载';
+                return `<td${fail ? ' class="comparison-failure"' : ''}>${formatComparison(value, row.digits)}${row[`${side}_note`] ? `<small class="comparison-cell-note">${esc(row[`${side}_note`])}</small>` : ''}</td>`;
+            };
+            return `<tr data-comparison-metric="${esc(row.key)}"><th scope="row">${esc(row.label)}${row.unit ? ` / ${esc(row.unit)}` : ''}</th>${cell('baseline')}${cell('current')}<td>${formatComparison(row.delta, row.digits, true)}</td></tr>`;
+        });
+        return `<div class="comparison-table-wrap"><table class="comparison-table"><caption>${esc(group.title)}</caption><thead><tr><th scope="col">项目</th><th scope="col">基准</th><th scope="col">当前</th><th scope="col">变化</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
+    });
+    comparisonContent.innerHTML = `<div class="comparison-plans">${plan('baseline', '基准方案')}${plan('current', '当前方案')}</div>
+  <p class="comparison-explanation">变化量为当前值减基准值，百分数之差按百分点读取。横线表示该项无有效结果或无可比差值。</p>
+  ${data.notices.map(message => `<p class="comparison-notice">${esc(message)}</p>`).join('')}${groups.join('')}`;
+}
+async function chooseComparison(load) {
+    if (!resultModel || comparisonChoose.disabled)
+        return;
+    const snapshot = resultModel, calculation = revision, request = ++comparisonRequest;
+    const active = () => request === comparisonRequest && revision === calculation;
+    const source = comparisonPracticeTitle(snapshot) || projectLocation?.name || '';
+    const label = [source, changed ? '含未保存修改' : ''].filter(Boolean).join(' · ');
+    setComparisonBusy(true);
+    setComparisonStatus();
+    try {
+        const reference = await load();
+        if (!reference || !active())
+            return;
+        setComparisonStatus('正在复算基准方案…');
+        const response = await fetch('/api/compare', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ baseline: reference.model, current: snapshot }) });
+        const data = await response.json();
+        if (!active())
+            return;
+        if (!response.ok)
+            throw Error(friendlyError(data.error || '无法比较这两份方案。'));
+        const displayName = (name, input) => name === '示例' ? comparisonPracticeTitle(input) || name : name;
+        comparisonResult = { ...data, baseline_name: displayName(data.baseline_name, reference.model),
+            current_name: displayName(data.current_name, snapshot) };
+        comparisonLabels = { baseline: reference.name, current: label };
+        renderComparison(comparisonResult, comparisonLabels);
+        comparisonExport.hidden = false;
+        setComparisonStatus();
+    }
+    catch (error) {
+        if (active())
+            setComparisonStatus(error instanceof TypeError ? '无法连接计算服务，请重试。' : String(error.message || error), true);
+    }
+    finally {
+        if (active())
+            setComparisonBusy(false);
+    }
+}
+comparisonChoose.onclick = () => {
+    const api = desktopProjects();
+    if (!api?.choose_reference_model) {
+        comparisonFile.click();
+        return;
+    }
+    void chooseComparison(async () => {
+        const selected = await api.choose_reference_model();
+        if (selected && 'error' in selected)
+            throw Error(selected.error);
+        return selected;
+    });
+};
+comparisonFile.onchange = () => {
+    const file = comparisonFile.files?.[0];
+    comparisonFile.value = '';
+    if (file)
+        void chooseComparison(async () => ({ name: file.name, model: JSON.parse((await file.text()).replace(/^\ufeff/, '')) }));
+};
+comparisonExample.onchange = () => {
+    const example = examples.find(item => item.name === comparisonExample.value);
+    comparisonExample.value = '';
+    if (example)
+        void chooseComparison(async () => ({ name: example.lesson?.title || example.name, model: example.model }));
+};
+comparisonExport.onclick = async () => {
+    if (!comparisonResult || comparisonExport.disabled)
+        return;
+    const compared = comparisonResult, request = comparisonRequest;
+    const csvValue = (value) => {
+        if (value === null)
+            return '';
+        if (typeof value === 'number')
+            return String(value);
+        const literal = /^[\s\u0000-\u001f]*[=+\-@＝＋－＠]/.test(value) || /^[\t\r\n]/.test(value) ? "'" + value : value;
+        return '"' + literal.replace(/"/g, '""') + '"';
+    };
+    const rows = [['基准方案', compared.baseline_name, comparisonLabels.baseline],
+        ['当前方案', compared.current_name, comparisonLabels.current], ['变化量为当前值减基准值，百分数之差按百分点读取。'],
+        ...compared.notices.map(message => [message]), ['分组', '项目', '单位', '基准', '基准工况', '当前', '当前工况', '变化']];
+    for (const group of compared.groups)
+        for (const row of group.rows)
+            rows.push([group.title, row.label, row.unit, row.baseline, row.baseline_note, row.current, row.current_note, row.delta]);
+    setComparisonBusy(true);
+    try {
+        const blob = new Blob(['\ufeff', rows.map(row => row.map(csvValue).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
+        const status = await saveExport(blob, projectFileStem(resultModel) + '-方案对比.csv');
+        if (request === comparisonRequest)
+            setComparisonStatus(status);
+    }
+    catch (error) {
+        if (request === comparisonRequest)
+            setComparisonStatus('导出失败，' + String(error.message || error), true);
+    }
+    finally {
+        if (request === comparisonRequest)
+            setComparisonBusy(false);
+    }
+};
 async function run() {
     const button = $('#calculate');
     if (button.disabled)
@@ -2253,6 +2407,7 @@ const DRAWING_CAPTION = {
 let drawingScale = 1, drawingX = 0, drawingY = 0, dragging = false, dragStartX = 0, dragStartY = 0;
 function clearDrawings() {
     openedResultPanels.clear();
+    clearComparison();
     clearEngineering();
     drawingToken++;
     Object.values(drawingUrls).forEach(url => URL.revokeObjectURL(url));
@@ -2641,6 +2796,8 @@ fetch('/api/examples').then(async (response) => {
     if (!response.ok || !Array.isArray(data) || !data.length)
         throw Error(data.error || '未找到练习案例，请检查项目文件是否齐全。');
     examples = data;
+    comparisonExample.append(...examples.map(example => new Option(example.lesson?.title || example.name, example.name)));
+    comparisonExample.hidden = false;
     renderPracticeNotice();
     if (practiceDialog.open)
         renderPractice();
