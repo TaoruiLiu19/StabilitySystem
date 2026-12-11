@@ -8,22 +8,28 @@ if /i "%~1"=="build" goto :build
 if not "%~1"=="" if /i not "%~1"=="check" if /i not "%~1"=="prepare" if /i not "%~1"=="verify" goto :usage
 
 set "WENXING_PY="
+set "WENXING_PY_ARGS="
 if exist ".venv\Scripts\python.exe" (
     ".venv\Scripts\python.exe" -c "import sys; sys.exit(sys.version_info < (3, 10))" >nul 2>&1
     if not errorlevel 1 set "WENXING_PY=%CD%\.venv\Scripts\python.exe"
 )
 if not defined WENXING_PY (
-    for /f "delims=" %%I in ('py -3 -X utf8 -c "import sys; assert sys.version_info >= (3, 10); print(sys.executable)" 2^>nul') do set "WENXING_PY=%%I"
+    py -3 -c "import sys; sys.exit(sys.version_info < (3, 10))" >nul 2>&1
+    if not errorlevel 1 (
+        set "WENXING_PY=py.exe"
+        set "WENXING_PY_ARGS=-3"
+    )
 )
 if not defined WENXING_PY (
-    for /f "delims=" %%I in ('python -X utf8 -c "import sys; assert sys.version_info >= (3, 10); print(sys.executable)" 2^>nul') do set "WENXING_PY=%%I"
+    python -c "import sys; sys.exit(sys.version_info < (3, 10))" >nul 2>&1
+    if not errorlevel 1 set "WENXING_PY=python.exe"
 )
 if not defined WENXING_PY (
     echo [错误] 未找到可用的 Python 3.10 或更新版本。请安装 Python 并在安装时启用 PATH。
     goto :fail
 )
 
-"%WENXING_PY%" -B -X utf8 tools\desktop_start.py "%~1"
+"%WENXING_PY%" %WENXING_PY_ARGS% -B -X utf8 tools\desktop_start.py "%~1"
 if errorlevel 1 goto :fail
 goto :done
 
