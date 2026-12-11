@@ -31,6 +31,15 @@ let axleCountPending=false;
 let navigationId=0;
 const explicitOnly = new Set(['column_gaps_m','suspension_limit_kN','suspension_grid','circuit_count']);
 const mechanicalStopFields = new Set(['collapse_gap_mm','collapse_stop_limit_kN','collapse_stop_grid']);
+const caseDocumentFields: Field[] = [
+ ['case_revision','方案编号与版次','text','如 WY-024 Rev.2'],
+ ['case_cargo_source','货物资料','text','填写图号、版次或称重单编号。'],
+ ['case_vehicle_source','车辆与限值资料','text','填写车型、厂家限载表或实测记录编号。'],
+ ['case_road_source','道路勘测资料','text','填写勘测记录名称、编号或日期。'],
+];
+const caseDocumentKeys = new Set(caseDocumentFields.map(([key])=>key));
+const caseDocumentLength = 160;
+fields[0].fields.push(...caseDocumentFields);
 const trailerOutlineFields: Field[] = [
  ['trailer_front_overhang_m','首轴至车头外缘','m'],
  ['trailer_rear_overhang_m','末轴至车尾外缘','m'],
@@ -144,7 +153,7 @@ function normalizeModel(input: Model): Model {
 
 // ---- 逐页必填校验：没填不给翻页 ----
 let invalidKeys = new Set<string>();
-const OPTIONAL_KEYS = new Set(['case_section','case_author','beam_extra_supports','beam_camber_mm','beam_reinforcements','beam_positive_limit','beam_negative_limit','beam_shear_limit','beam_deflection_limit','collapse_gap_mm','collapse_stop_limit_kN','collapse_stop_stiffness_kN_mm','route_adhesion','route_sections']);
+const OPTIONAL_KEYS = new Set(['case_section','case_author',...caseDocumentKeys,'beam_extra_supports','beam_camber_mm','beam_reinforcements','beam_positive_limit','beam_negative_limit','beam_shear_limit','beam_deflection_limit','collapse_gap_mm','collapse_stop_limit_kN','collapse_stop_stiffness_kN_mm','route_adhesion','route_sections']);
 function visibleFields(group: Group): Field[] {
   const explicit=explicitLayout();
   return group.fields.filter(([key])=>{
@@ -175,6 +184,10 @@ function columnGaps(value: unknown): number[] {
 }
 function fieldProblem(field: Field): string {
  const [key,,type]=field, value=model[key];
+ if(caseDocumentKeys.has(key)&&value!==undefined&&value!==null){
+   if(typeof value!=='string'||/[\x00-\x1f\ud800-\udfff\ufffe\uffff]/u.test(value))return '请填写一行文字';
+   if([...value.trim()].length>caseDocumentLength)return `最多 ${caseDocumentLength} 个字`;
+ }
  if(type==='route-section-list')return routeSectionProblem()?.message??'';
  if(type==='beam-zones')return beamZoneProblem()?.message??'';
  if(key==='column_gaps_m'){
@@ -653,12 +666,19 @@ function beamCoordinateTool(group: Group): string {
  if(group!==fields[4]||model.beam_enabled!==true)return '';
  return '<div class="beam-coordinate-tool field wide"><span>原资料以货物重心或车组中点为起点时，可先换算托架位置。</span><button class="button secondary" type="button" data-open-support-conversion>换算托架坐标</button></div>';
 }
+function groupInputHTML(group:Group,visible:Field[]):string {
+ if(group!==fields[0])return beamCoordinateTool(group)+visible.map(fieldHTML).join('');
+ const open=caseDocumentFields.some(([key])=>invalidKeys.has(key));
+ return visible.filter(([key])=>!caseDocumentKeys.has(key)).map(fieldHTML).join('')+
+  `<details class="case-documents field wide" ${open?'open':''}><summary>方案与资料出处 <small>选填</small></summary>
+   <div class="case-document-fields">${caseDocumentFields.map(fieldHTML).join('')}</div></details>`;
+}
 function renderOverview(){
   $('#form').classList.add('overview');
   $('#form').innerHTML=fields.map((group,i)=>{
     const visible=visibleFields(group);
     if(!visible.length)return '';
-    return `<section class="overview-group"><div class="overview-group-head"><span class="overview-group-no">${String(i+1).padStart(2,'0')}</span><div><h3>${esc(group.title)}</h3><p>${esc(groupDescription(i))}</p></div></div><div class="overview-fields">${beamCoordinateTool(group)}${visible.map(fieldHTML).join('')}</div></section>`;
+    return `<section class="overview-group"><div class="overview-group-head"><span class="overview-group-no">${String(i+1).padStart(2,'0')}</span><div><h3>${esc(group.title)}</h3><p>${esc(groupDescription(i))}</p></div></div><div class="overview-fields">${groupInputHTML(group,visible)}</div></section>`;
   }).join('');
   $('#step-label').textContent='分组总览';$('#step-title').textContent='全部参数';$('#step-desc').textContent='按分组一屏查看与填写，适合熟悉老界面的用户逐组核对。';
   $('#guide-title').textContent='总览填写';$('#guide-text').textContent='所有参数集中在一屏。点击「开始计算」时会逐组校验，如有遗漏将自动定位到对应分组。';
@@ -675,7 +695,7 @@ function render(){
   const pages=availablePages(), step=pages.indexOf(page)+1, next=pages[step];
   const group=fields[page]; $('#form').classList.remove('overview'); $('.form-footer').hidden=false;
   $('#current-project').textContent=model.case_name || '未命名项目'; $('#progress').style.width=(step/pages.length*100)+'%';$('#nav').innerHTML=navigation(page);$('#step-label').textContent='步骤 '+String(step).padStart(2,'0');$('#step-title').textContent=explicitLayout()&&page===7?'道路坡度':group.title;$('#step-desc').textContent=groupDescription(page);$('#guide-title').textContent=guidance[page][0];$('#guide-text').textContent=explicitLayout()&&page===3?'向车辆操作人员确认回路；停用悬架不分配荷载。':guidance[page][1];const visible=visibleFields(group),required=visible.filter(isRequired);$('#guide-req-title').textContent='本页必填 '+required.length+' 项（含单位）';updateGuide();$('#guide-next').textContent=next===undefined?'确认参数后开始计算。':'下一步：'+fields[next].title+'。';$('#counter').textContent=`${step} / ${pages.length}`;
-$('#form').innerHTML=beamCoordinateTool(group)+visible.map(fieldHTML).join('');$('#form').insertAdjacentHTML('beforeend',pageHint(group,visible.length));updateBeamReference();$('#prev').disabled=step===1;$('#next').textContent=next===undefined?'开始计算 →':'下一步 →';}
+$('#form').innerHTML=groupInputHTML(group,visible);$('#form').insertAdjacentHTML('beforeend',pageHint(group,visible.length));updateBeamReference();$('#prev').disabled=step===1;$('#next').textContent=next===undefined?'开始计算 →':'下一步 →';}
 $('#toggle-view').onclick=()=>{navigationId++;overviewMode=!overviewMode;invalidKeys=new Set();$('#page-error').hidden=true;$('#toggle-view').textContent=overviewMode?'分步视图':'分组总览';render()};
 $('#nav').onclick=e=>{
  const button=e.target.closest('[data-page]');

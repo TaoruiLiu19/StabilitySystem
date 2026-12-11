@@ -439,6 +439,10 @@ body:not(.results-mode) .input-workspace{flex:1;min-height:0}
 .comparison-table tbody td:last-child{width:17%;color:#1f5489;white-space:nowrap}
 .comparison-table tbody tr:nth-child(even){background:#fbfdff}
 .comparison-table td.comparison-failure{color:#8c392b;font-weight:700}
+.case-documents{padding:10px 12px;border:1px solid #dae6f4;border-radius:8px;background:#f8fbff}
+.case-documents summary{cursor:pointer;color:#234a75;font-size:13px;font-weight:700}
+.case-documents summary small{display:inline;margin-left:6px;color:#586f8d;font-weight:400}
+.case-document-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px 14px;margin-top:12px}
 .results-mode :is(.drawing-card,.engineering-card,.process-card){margin-top:0}
 .results-mode .cad-sheet .drawing-viewport{height:clamp(300px,calc(100vh - 310px),790px)}
 .drawing-state{position:absolute;max-width:calc(100% - 32px);padding:10px 13px;display:grid;justify-items:center;

@@ -13,9 +13,28 @@ NUMBERS = 'm1_t cargo_L cargo_W cargo_H hg_m m2_t d_m H2_m H0_m a_m b_m Nmax_kN 
 INTEGERS = 'n n1 n2'.split()
 NONPOSITIVE_ALLOWED = set('H0_m hyd_c s_tyre_m tan_gamma_pct tan_alpha_pct eps_pct xg_mm yg_mm'.split())
 STANDARD_MODES = ('三点·一点在前两点在后', '三点·两点在前一点在后')
+CASE_DOCUMENT_FIELDS = (
+    ('case_revision', '方案编号与版次'),
+    ('case_cargo_source', '货物资料'),
+    ('case_vehicle_source', '车辆与限值资料'),
+    ('case_road_source', '道路勘测资料'),
+)
+MAX_CASE_DOCUMENT_LENGTH = 160
 
 def _case_metadata(model):
     case = {key: str(model.get(key, '—')) for key in ('case_name', 'case_section', 'case_date', 'case_author')}
+    for key, label in CASE_DOCUMENT_FIELDS:
+        value = model.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, str) or any(ord(character)<32 or 0xD800<=ord(character)<=0xDFFF
+                                             or ord(character) in (0xFFFE,0xFFFF) for character in value):
+            raise ValueError(f'{label}请填写一行文字')
+        value = value.strip()
+        if len(value)>MAX_CASE_DOCUMENT_LENGTH:
+            raise ValueError(f'{label}最多 {MAX_CASE_DOCUMENT_LENGTH} 个字')
+        if value:
+            case[key] = value
     if isinstance(model.get('training_case'), str) and model['training_case'].strip():
         case['case_name'] = f"练习 · {case['case_name']}"
         case['training'] = True

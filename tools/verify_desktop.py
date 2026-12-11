@@ -79,6 +79,10 @@ class DesktopAcceptance:
         self.load_lesson('平板挂车 · 两点在前')
         print('通过 · 免登录启动、空白录入拦截与算例载入', flush=True)
 
+        self.click('.case-documents summary')
+        self.fill('#field-case_revision', 'QA-031 R1')
+        self.fill('#field-case_vehicle_source', '练习车辆限值表 QA-01')
+
         self.click('[data-page="2"]')
         self.wait_js("Boolean(document.querySelector('#field-trailer_outline_enabled'))", '挂车参数页未打开')
         self.fill('#field-trailer_outline_enabled', 'true')
@@ -99,6 +103,8 @@ class DesktopAcceptance:
         path = self.saved('.stab_model')
         data = json.loads(path.read_text(encoding='utf-8-sig'))
         require(data['training_case']=='例3-1_平板挂车_两点在前','验收模型缺少正确的案例标识')
+        require(data['case_revision']=='QA-031 R1' and data['case_vehicle_source']=='练习车辆限值表 QA-01',
+                '保存的模型缺少方案版本或车辆资料出处')
         require(data['trailer_outline_enabled'] is True and float(data['trailer_outline_width_m'])==3.2,
                 '保存的模型缺少实测外廓尺寸')
         self.click('#calculate')

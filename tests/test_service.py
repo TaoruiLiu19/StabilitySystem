@@ -21,6 +21,58 @@ def sample():
     return json.loads(EXAMPLES[0].read_text(encoding='utf-8-sig'))
 
 class ServiceTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec('docx') and importlib.util.find_spec('ezdxf')
+                         and importlib.util.find_spec('matplotlib'),
+                         'Word export dependencies not installed')
+    def test_word_report_exposes_given_slope_verdict_and_retains_source_records(self):
+        from docx import Document
+        from app.service import calculate_raw
+        from backend.export import render
+
+        initial = ROOT/'examples'/'例3-3措施后_两点在前_关闭储能器.stab_model'
+        model = json.loads(initial.read_text(encoding='utf-8-sig'))
+        evidence = {'case_revision':'QA-03 Rev.2','case_cargo_source':'教材练习货物清单 A-07',
+                    'case_vehicle_source':'练习挂车载荷表 01','case_road_source':'教材例 3-3 给定道路条件'}
+        changed = {**model,**evidence}
+        self.assertEqual(calculate(changed),calculate(model))
+        params, _ = calculate_raw(changed)
+        self.assertTrue(evidence.items()<=params['case'].items())
+        doc = Document(io.BytesIO(render(changed,'report')))
+        summary = [[cell.text for cell in row.cells] for row in doc.tables[0].rows]
+        self.assertEqual(summary[1],['给定横坡','给定 +5.00%（+2.86°），允许 2.57°','不满足'])
+        self.assertIn('方案 QA-03 Rev.2',[paragraph.text for paragraph in doc.paragraphs])
+        sources = {row.cells[0].text:row.cells[1].text for row in doc.tables[1].rows}
+        self.assertEqual(sources['车辆与限值资料'],evidence['case_vehicle_source'])
+        self.assertEqual(sources['道路勘测资料'],evidence['case_road_source'])
+        with self.assertRaisesRegex(ValueError,'货物资料最多 160 个字'):
+            calculate({**model,'case_cargo_source':'样'*161})
+
+    @unittest.skipUnless(importlib.util.find_spec('docx') and importlib.util.find_spec('ezdxf')
+                         and importlib.util.find_spec('matplotlib'),
+                         'Word export dependencies not installed')
+    def test_word_report_lists_controlling_route_and_actual_structural_limits(self):
+        from docx import Document
+        from backend.export import render
+
+        example = ROOT/'examples'/'练习_三纵列_多路段工况对比.stab_model'
+        model = json.loads(example.read_text(encoding='utf-8-sig'))
+        model.update(beam_enabled=True,beam_front_m=2,beam_rear_m=4,beam_cargo_xg_mm=0,
+                     beam_e_mpa=205000,beam_i_mm4=1500000000,beam_positive_limit=280,
+                     beam_negative_limit=150,beam_shear_limit=210)
+        model.pop('beam_deflection_limit',None)
+        hydraulic = calculate(model)['results']['hydraulic']
+        doc = Document(io.BytesIO(render(model,'report')))
+        summary = {row.cells[0].text:[cell.text for cell in row.cells[1:]] for row in doc.tables[0].rows}
+        route = hydraulic['route_sections']['summary']
+        self.assertIn(route['geometry']['section'],summary['多路段力学筛查'][0])
+        self.assertIn(f"{route['alert_count']} 段需复核",summary['多路段力学筛查'][1])
+        limits = next(table for table in doc.tables if '采用限值' in [cell.text for cell in table.rows[0].cells])
+        rows = {row.cells[0].text:[cell.text for cell in row.cells] for row in limits.rows}
+        self.assertEqual(rows['最大正弯矩'][1],'294.00 kN·m')
+        self.assertEqual(rows['最大正弯矩'][-2:],['≤ 280 kN·m','不满足'])
+        self.assertEqual(rows['最小负弯矩'][-2:],['≥ −150 kN·m','满足'])
+        self.assertEqual(rows['控制点变形'][-2:],['未填写','未校核'])
+
     @unittest.skipUnless(importlib.util.find_spec('PIL'), 'Pillow not installed')
     def test_delivery_gate_rejects_incomplete_or_blank_pngs(self):
         from PIL import Image

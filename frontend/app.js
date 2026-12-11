@@ -25,6 +25,15 @@ let axleCountPending = false;
 let navigationId = 0;
 const explicitOnly = new Set(['column_gaps_m', 'suspension_limit_kN', 'suspension_grid', 'circuit_count']);
 const mechanicalStopFields = new Set(['collapse_gap_mm', 'collapse_stop_limit_kN', 'collapse_stop_grid']);
+const caseDocumentFields = [
+    ['case_revision', '方案编号与版次', 'text', '如 WY-024 Rev.2'],
+    ['case_cargo_source', '货物资料', 'text', '填写图号、版次或称重单编号。'],
+    ['case_vehicle_source', '车辆与限值资料', 'text', '填写车型、厂家限载表或实测记录编号。'],
+    ['case_road_source', '道路勘测资料', 'text', '填写勘测记录名称、编号或日期。'],
+];
+const caseDocumentKeys = new Set(caseDocumentFields.map(([key]) => key));
+const caseDocumentLength = 160;
+fields[0].fields.push(...caseDocumentFields);
 const trailerOutlineFields = [
     ['trailer_front_overhang_m', '首轴至车头外缘', 'm'],
     ['trailer_rear_overhang_m', '末轴至车尾外缘', 'm'],
@@ -146,7 +155,7 @@ function normalizeModel(input) {
 }
 // ---- 逐页必填校验：没填不给翻页 ----
 let invalidKeys = new Set();
-const OPTIONAL_KEYS = new Set(['case_section', 'case_author', 'beam_extra_supports', 'beam_camber_mm', 'beam_reinforcements', 'beam_positive_limit', 'beam_negative_limit', 'beam_shear_limit', 'beam_deflection_limit', 'collapse_gap_mm', 'collapse_stop_limit_kN', 'collapse_stop_stiffness_kN_mm', 'route_adhesion', 'route_sections']);
+const OPTIONAL_KEYS = new Set(['case_section', 'case_author', ...caseDocumentKeys, 'beam_extra_supports', 'beam_camber_mm', 'beam_reinforcements', 'beam_positive_limit', 'beam_negative_limit', 'beam_shear_limit', 'beam_deflection_limit', 'collapse_gap_mm', 'collapse_stop_limit_kN', 'collapse_stop_stiffness_kN_mm', 'route_adhesion', 'route_sections']);
 function visibleFields(group) {
     const explicit = explicitLayout();
     return group.fields.filter(([key]) => {
@@ -187,6 +196,12 @@ function columnGaps(value) {
 }
 function fieldProblem(field) {
     const [key, , type] = field, value = model[key];
+    if (caseDocumentKeys.has(key) && value !== undefined && value !== null) {
+        if (typeof value !== 'string' || /[\x00-\x1f\ud800-\udfff\ufffe\uffff]/u.test(value))
+            return '请填写一行文字';
+        if ([...value.trim()].length > caseDocumentLength)
+            return `最多 ${caseDocumentLength} 个字`;
+    }
     if (type === 'route-section-list')
         return routeSectionProblem()?.message ?? '';
     if (type === 'beam-zones')
@@ -791,13 +806,21 @@ function beamCoordinateTool(group) {
         return '';
     return '<div class="beam-coordinate-tool field wide"><span>原资料以货物重心或车组中点为起点时，可先换算托架位置。</span><button class="button secondary" type="button" data-open-support-conversion>换算托架坐标</button></div>';
 }
+function groupInputHTML(group, visible) {
+    if (group !== fields[0])
+        return beamCoordinateTool(group) + visible.map(fieldHTML).join('');
+    const open = caseDocumentFields.some(([key]) => invalidKeys.has(key));
+    return visible.filter(([key]) => !caseDocumentKeys.has(key)).map(fieldHTML).join('') +
+        `<details class="case-documents field wide" ${open ? 'open' : ''}><summary>方案与资料出处 <small>选填</small></summary>
+   <div class="case-document-fields">${caseDocumentFields.map(fieldHTML).join('')}</div></details>`;
+}
 function renderOverview() {
     $('#form').classList.add('overview');
     $('#form').innerHTML = fields.map((group, i) => {
         const visible = visibleFields(group);
         if (!visible.length)
             return '';
-        return `<section class="overview-group"><div class="overview-group-head"><span class="overview-group-no">${String(i + 1).padStart(2, '0')}</span><div><h3>${esc(group.title)}</h3><p>${esc(groupDescription(i))}</p></div></div><div class="overview-fields">${beamCoordinateTool(group)}${visible.map(fieldHTML).join('')}</div></section>`;
+        return `<section class="overview-group"><div class="overview-group-head"><span class="overview-group-no">${String(i + 1).padStart(2, '0')}</span><div><h3>${esc(group.title)}</h3><p>${esc(groupDescription(i))}</p></div></div><div class="overview-fields">${groupInputHTML(group, visible)}</div></section>`;
     }).join('');
     $('#step-label').textContent = '分组总览';
     $('#step-title').textContent = '全部参数';
@@ -838,7 +861,7 @@ function render() {
     updateGuide();
     $('#guide-next').textContent = next === undefined ? '确认参数后开始计算。' : '下一步：' + fields[next].title + '。';
     $('#counter').textContent = `${step} / ${pages.length}`;
-    $('#form').innerHTML = beamCoordinateTool(group) + visible.map(fieldHTML).join('');
+    $('#form').innerHTML = groupInputHTML(group, visible);
     $('#form').insertAdjacentHTML('beforeend', pageHint(group, visible.length));
     updateBeamReference();
     $('#prev').disabled = step === 1;

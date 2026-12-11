@@ -1,7 +1,4 @@
-"""Word 验算报告生成。
-
-纯文档构造逻辑，不依赖任何 Qt 控件；密码校验、文件选择与保存由界面层负责。
-"""
+"""Build the Word calculation report shared by desktop and CLI exports."""
 import datetime
 import math
 import os
@@ -15,6 +12,8 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Mm, Pt, RGBColor
 
+from app.core.route_loads import SUPPORT_OK
+from app.service import CASE_DOCUMENT_FIELDS
 from .settled_trace import settled_cases, settled_supports
 
 
@@ -141,25 +140,85 @@ def _figure(doc, source, description, max_height=Mm(153)):
     caption.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
 
-def _overview(doc, results):
+def _report_number(value, digits, unit, signed=False):
+    if value is None or not math.isfinite(value):
+        return '—'
+    return f"{value:{'+' if signed else ''}.{digits}f}{unit}"
+
+
+def _road_overview(hydraulic):
+    route = hydraulic['route_sections']
+    if route:
+        summary = route['summary']
+        geometry = summary['geometry']
+        pending = f"{summary['alert_count']} 段需复核，{summary['unchecked_count']} 段附着待核"
+        governing = f"{len(route['sections'])} 个路段，最小边线余量 {geometry['margin_m']*1000:+.1f} mm\n{geometry['section']} · {geometry['case']}"
+        return ['多路段力学筛查', governing, pending if summary['alert_count'] or summary['unchecked_count'] else '所列工况通过静力筛查']
+    road = hydraulic['road_loads']
+    if not road:
+        return None
+    cases = road['cases']
+    flagged = sum(case['support_state']!=SUPPORT_OK or case['adhesion_state']=='整体附着不足' for case in cases)
+    notes = []
+    if flagged:
+        notes.append(f'{flagged} 个工况需复核')
+    if road['adhesion'] is None:
+        notes.append('附着待核')
+    return ['给定坡面力学筛查', f"{len(cases)} 个工况，制动 {road['brake_mps2']:+.2f} m/s²，侧风 {road['wind_kN']:.2f} kN",
+            '，'.join(notes) or '所列工况通过静力筛查']
+
+
+def _overview(doc, params, results):
     _h(doc, '校核摘要', 12)
+    rows = []
     hydraulic = results.get('hydraulic')
     if hydraulic:
-        _p(doc, '水平工况 ' + hydraulic['states']['level'] + '　给定坡面 ' + hydraulic['states']['route'], 11, True)
+        rows.extend([
+            ['水平静载', f"额定单悬架 {hydraulic['limit_kN']:.2f} kN", hydraulic['states']['level']],
+            ['给定坡面静载', f"纵坡 {params['tan_gamma_pct']:+.2f}%，横坡 {params['tan_alpha_pct']:+.2f}%", hydraulic['states']['route']],
+        ])
+        if row := _road_overview(hydraulic):
+            rows.append(row)
         overloads = [case['group'] for case in hydraulic['collapse']
                      if (case['state'] == '载荷转移完成，未触限位'
                          and case.get('remaining_state') == '剩余回路超载')
                      or case.get('settled', {}).get('overloaded_circuits')
                      or case.get('settled', {}).get('overloaded_stops')]
         if overloads:
-            _p(doc, f"失压后存在超载的工况 {'、'.join(overloads)} 回路失压。详见失压校核。", 10.5)
+            rows.append(['失压后静载', '、'.join(overloads)+' 回路失压', '存在超载'])
     else:
-        collapse = {True: '满足', False: '不满足', None: '待核'}[results.get('collapse_ok')]
-        _p(doc, f"稳定性级别 {results['level']}　允许横坡角 {results['ak_deg']:.2f}°　塌点校核 {collapse}", 11, True)
+        status = {True: '满足', False: '不满足', None: '待核'}
+        cross = _report_number(results.get('alpha_deg'),2,'°',signed=True)
+        allowable = _report_number(results.get('ak_deg'),2,'°')
+        rows.extend([
+            ['给定横坡', f"给定 {params['tan_alpha_pct']:+.2f}%（{cross}），允许 {allowable}", status[results.get('lateral_ok')]],
+            ['教材稳定性等级', f"评价边界采用{params['switches']['eval_boundary']}", results['level']],
+            ['侧风校核', f"计算侧风 {results['Fw_kN']:.2f} kN，允许 {_report_number(results.get('Fw_allow_kN'),2,' kN')}", status[results.get('wind_ok')]],
+            ['塌点校核', f"重心高出稳定面 {results['H_mm']:.0f} mm，临界 {_report_number(results.get('Hp_mm'),0,' mm')}", status[results.get('collapse_ok')]],
+        ])
     structural = results.get('structural')
     if structural:
         states = tuple(structural['checks'].values())
-        _p(doc, f'车架限值校核 {states.count(True)} 项满足，{states.count(False)} 项不满足，{states.count(None)} 项未校核。')
+        rows.append(['车架限值', f'{states.count(True)} 项满足，{states.count(None)} 项未校核',
+                     f'{states.count(False)} 项不满足' if False in states else '待核' if None in states else '满足'])
+    table = _table(doc, rows, header=['校核项','本次工况或控制值','判定'], widths=[1.15,3.45,1.65])
+    for row in table.rows[1:]:
+        cell = row.cells[-1]
+        if any(flag in cell.text for flag in ('不满足','超载','支承范围外','需复核','待核')):
+            _font(cell.paragraphs[0].runs[0], 10, True, color='8C392B')
+
+
+def _project_sources(doc, case):
+    sources = [(key,label) for key,label in CASE_DOCUMENT_FIELDS if key!='case_revision']
+    recorded = any(key in case for key,_ in sources)
+    if case.get('training') and not recorded:
+        return
+    _h(doc, '工程资料出处', 12)
+    if recorded:
+        rows = [[label,case.get(key,'未登记')] for key,label in sources]
+        _table(doc, rows, header=['资料','名称、编号或版次'], widths=[1,3])
+    else:
+        _p(doc, '货物、车辆与限值、道路勘测资料均未登记。')
 
 
 def build_report(params, out, img1, img2, structural_charts=(), contact_path=None, failure_path=None,
@@ -181,10 +240,13 @@ def build_report(params, out, img1, img2, structural_charts=(), contact_path=Non
     date = str(case.get('case_date') or '—')
     _p(doc, f'项目 {project}　路段 {route}', 11).alignment = WD_ALIGN_PARAGRAPH.CENTER
     _p(doc, f'编制人 {author}　编制日期 {date}', 10).alignment = WD_ALIGN_PARAGRAPH.CENTER
+    if case.get('case_revision'):
+        _p(doc, f"方案 {case['case_revision']}", 10).alignment = WD_ALIGN_PARAGRAPH.CENTER
     if case.get('training'):
         _p(doc, '练习资料 · 用于熟悉计算与出图流程', 11, True).alignment = WD_ALIGN_PARAGRAPH.CENTER
     _p(doc, f"生成时间 {datetime.datetime.now():%Y-%m-%d %H:%M:%S}", 9).alignment = WD_ALIGN_PARAGRAPH.CENTER
-    _overview(doc, R)
+    _overview(doc, params, R)
+    _project_sources(doc, case)
 
     if 'hydraulic' in R:
         _hydraulic_report(doc, params, out, img1, img2, contact_path, failure_path, settled_path, route_figures)
@@ -197,8 +259,7 @@ def build_report(params, out, img1, img2, structural_charts=(), contact_path=Non
     _p(doc, '侧风按教材式（3-15）和表 3-2 至 3-4 估算，其中风载系数沿用教材引用的历史版本。实际方案的横坡、车货参数和风荷载取值需逐项复核。', 11)
     _p(doc, '本报告用于车辆和挂车校核。路线空间、桥涵结构和许可评价按各自适用依据另行办理。', 11, True)
     sw = params.get("switches", {})
-    _p(doc, f"本次计算口径：ψk 中 β1 取值 = {sw.get('beta1_mode', '原书口径')}；"
-            f"评价边界 = {sw.get('eval_boundary', '原书口径')}", 11, True)
+    _p(doc, f"允许横倾角中的轮胎变形角采用{sw.get('beta1_mode', '原书口径')}。", 11)
 
     # 二、基础参数
     _h(doc, "二、基础参数")
@@ -520,6 +581,7 @@ def _structural_section(doc, structural, structural_charts, heading):
         _p(doc, '货物静载下的整车纵梁结果。变形以车架两端连线为基准。', 11)
         _p(doc, '依据《公路大件运输技术》第四章分配横梁和托架载荷，按纵向力矩求弯矩、剪力并分段积分求变形。多托架按单向接触求分力，限值采用本次输入的车辆资料。', 10.5)
         checks = structural['checks']
+        limits = structural['limits']
         status = {None: '未校核', True: '满足', False: '不满足'}
         extremes = structural['extremes']
 
@@ -533,17 +595,24 @@ def _structural_section(doc, structural, structural_charts, heading):
 
         governing_shear = [entry for entry in extremes['shear']
                            if abs(abs(entry['value'])-structural['shear_kN'])<=1e-8]
+        def limit_text(key, unit, negative=False):
+            value = limits[key+'_limit']
+            if value is None:
+                return '未填写'
+            return f"{'≥ −' if negative else '≤ '}{value:.8g} {unit}"
+
         peak_rows = [
-            ['最大正弯矩', f"{structural['positive_moment_kNm']:.2f} kN·m", positions(extremes['moment'][:1]),status[checks['positive']]],
-            ['最小负弯矩', f"{structural['negative_moment_kNm']:.2f} kN·m", positions(extremes['moment'][1:]),status[checks['negative']]],
-            ['最大绝对剪力', f"{structural['shear_kN']:.2f} kN", positions(governing_shear),status[checks['shear']]],
-            ['控制点变形', f"{structural['deflection_mm']:.2f} mm", positions(extremes['deflection']),status[checks['deflection']]],
+            ['最大正弯矩', f"{structural['positive_moment_kNm']:.2f} kN·m", positions(extremes['moment'][:1]),limit_text('positive','kN·m'),status[checks['positive']]],
+            ['最小负弯矩', f"{structural['negative_moment_kNm']:.2f} kN·m", positions(extremes['moment'][1:]),limit_text('negative','kN·m',True),status[checks['negative']]],
+            ['最大绝对剪力', f"{structural['shear_kN']:.2f} kN", positions(governing_shear),limit_text('shear','kN'),status[checks['shear']]],
+            ['控制点变形', f"{structural['deflection_mm']:.2f} mm", positions(extremes['deflection']),limit_text('deflection','mm'),status[checks['deflection']]],
         ]
         for label, entry in zip(('线形最高点','线形最低点'),extremes.get('loaded_profile', ())):
-            peak_rows.append([label, f"{entry['value']:+.3f} mm", positions([entry],include_zero=True), '—'])
-        _table(doc, peak_rows, header=['项目', '结果', '控制位置 / m', '限值校核'])
+            peak_rows.append([label, f"{entry['value']:+.3f} mm", positions([entry],include_zero=True), '—', '—'])
+        _table(doc, peak_rows, header=['项目','计算结果','控制位置 / m','采用限值','判定'], widths=[1.05,1.1,1.6,1.05,.75])
+        _p(doc, '剪力和弹性变形限值按绝对值比较。', 10.5)
         if 'loaded_profile' in extremes:
-            _p(doc,'线形包含初始预拱。变形限值按弹性位移的绝对值比较。',10.5)
+            _p(doc,'线形包含初始预拱。',10.5)
         _p(doc, '货物托架反力与间隙', 11, True)
         rows = []
         for index, support in enumerate(structural['supports'], 1):
