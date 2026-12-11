@@ -43,6 +43,10 @@ class DesktopAcceptance:
     def click(self, selector):
         self.window.evaluate_js(f'document.querySelector({json.dumps(selector)}).click(); true')
 
+    def fill(self, selector, value):
+        self.window.evaluate_js(f"const field=document.querySelector({json.dumps(selector)});"
+                                f"field.value={json.dumps(value)};field.dispatchEvent(new Event('input',{{bubbles:true}}));true")
+
     def saved(self, suffix, timeout=20):
         self.wait_for(lambda: any(path.name.endswith(suffix) and path.is_file() for path in self.files),
                       f'未保存验收文件 {suffix}', timeout)
@@ -74,10 +78,28 @@ class DesktopAcceptance:
         self.load_lesson('平板挂车 · 两点在前')
         print('通过 · 免登录启动、空白录入拦截与算例载入', flush=True)
 
+        self.click('[data-page="2"]')
+        self.wait_js("Boolean(document.querySelector('#field-trailer_outline_enabled'))", '挂车参数页未打开')
+        self.fill('#field-trailer_outline_enabled', 'true')
+        self.click('#next')
+        self.wait_js("!document.querySelector('#page-error').hidden && "
+                     "document.activeElement.id==='field-trailer_front_overhang_m'", '缺失外廓尺寸未在挂车页拦截')
+        self.fill('#field-trailer_front_overhang_m', '.75')
+        self.fill('#field-trailer_rear_overhang_m', '1.25')
+        self.fill('#field-trailer_outline_width_m', '1.5')
+        self.click('#next')
+        self.wait_js("!document.querySelector('#page-error').hidden && "
+                     "document.activeElement.id==='field-trailer_outline_width_m'", '过窄外廓未在挂车页拦截')
+        self.fill('#field-trailer_outline_width_m', '3.2')
+        self.click('#next')
+        self.wait_js("Boolean(document.querySelector('#field-mode'))", '外廓尺寸有效时无法进入编点页')
+
         self.click('#save')
         path = self.saved('.stab_model')
         data = json.loads(path.read_text(encoding='utf-8-sig'))
         require(data['training_case']=='例3-1_平板挂车_两点在前','验收模型缺少正确的案例标识')
+        require(data['trailer_outline_enabled'] is True and float(data['trailer_outline_width_m'])==3.2,
+                '保存的模型缺少实测外廓尺寸')
         self.click('#calculate')
         self.wait_js("!document.querySelector('#results-page').hidden && "
                      "document.querySelector('#result').textContent.includes('4.22')",
@@ -92,10 +114,12 @@ class DesktopAcceptance:
         dxf = ezdxf.readfile(self.saved('编点图.dxf'))
         require(dxf.units==4 and not dxf.audit().errors and dxf.modelspace().query('DIMENSION'),
                 '桌面 DXF 缺少有效的毫米尺寸标注')
+        dimensions = {round(item.get_measurement()) for item in dxf.modelspace().query('DIMENSION')}
+        require({18500,3200}<=dimensions, '编点 DXF 未标注 18500 × 3200 mm 的实测外廓')
         self.click('#review-export')
         review = verify_review_archive(self.saved('复核资料.zip',timeout=40))
         require(review['same_engine'] and review['replay']=='match', '桌面复核 ZIP 未通过文件或求解核验')
-        print('通过 · 计算结果、原生 PNG/DXF 保存、复核 ZIP', flush=True)
+        print('通过 · 实测外廓逐页校验、计算结果、PNG/DXF 保存、复核 ZIP', flush=True)
 
         self.click('#open-model')
         self.wait_js("!document.querySelector('#input-page').hidden", '保存的工程无法通过桌面重新打开')

@@ -32,6 +32,37 @@ def _explicit_columns(model):
         return int(columns)
     return None
 
+def _trailer_outline(model, axles, pitch, track):
+    enabled = model.get('trailer_outline_enabled', False)
+    if not isinstance(enabled, bool):
+        raise ValueError('实测挂车外廓设置无效')
+    if not enabled:
+        return None
+    fields = (
+        ('trailer_front_overhang_m', '首轴至车头外缘'),
+        ('trailer_rear_overhang_m', '末轴至车尾外缘'),
+        ('trailer_outline_width_m', '挂车外廓宽度'),
+    )
+    values = []
+    for key, label in fields:
+        try:
+            value = float(model[key])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            raise ValueError(f'{label}：请填写有效数值') from None
+        if isinstance(model[key], bool) or not math.isfinite(value * 1000) or value < 0:
+            raise ValueError(f'{label}：请填写非负的有效数值')
+        values.append(value)
+    front, rear, width = values
+    if width <= 0 or width < track - 1e-9:
+        raise ValueError('挂车外廓宽度须为正数，且不小于最外两纵列中心距')
+    half_axle_span = (axles - 1) * pitch / 2
+    outline = (-(half_axle_span + front) * 1000, -width * 500,
+               (half_axle_span + rear) * 1000, width * 500)
+    if not math.isfinite(outline[2] - outline[0]):
+        raise ValueError('挂车外廓总长超出可绘图范围')
+    return outline
+
+
 def parse_model(model):
     columns = _explicit_columns(model)
     if columns is not None:
@@ -77,6 +108,7 @@ def parse_model(model):
     p['switches'] = {'beta1_mode': model.get('beta1_mode', '原书口径'), 'eval_boundary': model.get('eval_boundary', '原书口径')}
     if any(v not in ('原书口径', '严格口径') for v in p['switches'].values()):
         raise ValueError('计算口径无效')
+    p['trailer_outline_mm'] = _trailer_outline(model, p['n'], p['a_m'], p['b_m'])
     p['case'] = _case_metadata(model)
     return p
 
@@ -156,12 +188,14 @@ def preview_hydraulic_layout(model):
     layout = HydraulicLayout.from_model(model, columns, n, pitch)
     equilibrium = layout.equilibrium()
     parse_mechanical_stops(model, layout)
+    outline = _trailer_outline(model, n, pitch, layout.column_y[-1] - layout.column_y[0])
     return {
         'station_x_m': layout.station_x,
         'column_y_m': layout.column_y,
         'circuits': [{'group': group, 'x_m': x, 'y_m': y, 'count': equilibrium.counts[group]}
                      for group, (x, y) in equilibrium.points.items()],
         'footprint_m': convex_hull(equilibrium.points.values()),
+        'trailer_outline_mm': outline,
     }
 
 def parse_hydraulic_model(model, columns):
@@ -174,6 +208,8 @@ def parse_hydraulic_model(model, columns):
         raise ValueError('稳定面离地高度不能为负数')
     p['n'], p['a_m'] = _layout_dimensions(model)
     p['hydraulic_layout'] = HydraulicLayout.from_model(model, columns, p['n'], p['a_m'])
+    y = p['hydraulic_layout'].column_y
+    p['trailer_outline_mm'] = _trailer_outline(model, p['n'], p['a_m'], y[-1] - y[0])
     p['mechanical_stops'] = parse_mechanical_stops(model,p['hydraulic_layout'])
     p['route_loads'] = parse_route_loads(model, p['H0_m'])
     p['route_sections'] = parse_route_sections(model,p['route_loads'],p['H0_m'])

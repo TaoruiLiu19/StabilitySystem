@@ -9,7 +9,7 @@ from zipfile import ZipFile
 from app.core.four_circuit import CircuitSpring, FourCircuitEquilibrium, failure_static_checks
 from app.core.four_circuit_contact import analyse_four_circuit_contact
 from app.core.contact_equilibrium import solve_contact_equilibrium
-from app.service import calculate
+from app.service import calculate, preview_hydraulic_layout
 from backend.export import render
 from tests.test_hydraulic_layout import EXAMPLES
 
@@ -183,6 +183,41 @@ class FourCircuitContactIntegrationTests(unittest.TestCase):
         self.assertEqual(selected,[row for row in records if row['失压回路']=='B'])
         self.assertIn('未触限位',selected[0]['工况判定'])
         self.assertTrue(all(row['启用悬架数'] for row in selected[1:]))
+
+    @unittest.skipUnless(importlib.util.find_spec('ezdxf'), 'ezdxf not installed')
+    def test_measured_outline_preserves_axle_geometry_and_calculations(self):
+        import ezdxf
+
+        model = self.model()
+        reference = calculate(model)
+        model.update(trailer_outline_enabled=True, trailer_front_overhang_m=0.75,
+                     trailer_rear_overhang_m=1.25, trailer_outline_width_m=6.4)
+        self.assertEqual(calculate(model), reference)
+        # Axle centres span 4500 mm. The two overhangs add 2000 mm.
+        self.assertEqual(preview_hydraulic_layout(model)['trailer_outline_mm'],
+                         (-3000., -3200., 3500., 3200.))
+        for kind in ('support','failure','collapse','settled'):
+            with self.subTest(kind=kind):
+                drawing = ezdxf.read(io.TextIOWrapper(io.BytesIO(render(model, kind+'_dxf')),encoding='utf-8'))
+                self.assertFalse(drawing.audit().errors)
+                space = drawing.modelspace()
+                outlines = list(space.query('LWPOLYLINE[layer=="TRAILER_OUTLINE"]'))
+                self.assertEqual(len(outlines),1 if kind=='support' else 4)
+                for outline in outlines:
+                    xs, ys = zip(*outline.get_points('xy'))
+                    self.assertTrue(outline.closed)
+                    self.assertAlmostEqual(max(xs)-min(xs),6500.)
+                    self.assertAlmostEqual(max(ys)-min(ys),6400.)
+                measurements = [round(dimension.get_measurement()) for dimension in space.query('DIMENSION')]
+                for size in (4500,5200,6500,6400):
+                    self.assertEqual(measurements.count(size),len(outlines))
+
+        for changes, message in [({'trailer_outline_width_m': 4.9}, '挂车外廓宽度'),
+                                 ({'trailer_front_overhang_m': -0.2}, '首轴至车头外缘'),
+                                 ({'trailer_rear_overhang_m': ''}, '末轴至车尾外缘')]:
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError,message):
+                calculate({**model, **changes})
+        self.assertEqual(calculate({**model, 'trailer_outline_enabled': False, 'trailer_outline_width_m': ''}), reference)
 
     @unittest.skipUnless(importlib.util.find_spec('ezdxf'), 'ezdxf not installed')
     def test_fault_dxf_sheets_are_editable_in_real_millimetres(self):

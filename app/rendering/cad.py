@@ -22,6 +22,12 @@ def dimension_mm(layout, unit, p1, p2, base, angle=0):
     dimension.render()
 
 
+def dimension_trailer_outline(layout, unit, outline):
+    left, bottom, right, top = outline
+    dimension_mm(layout, unit, (left, top), (right, top), (left, top + 27*unit))
+    dimension_mm(layout, unit, (right, bottom), (right, top), (right + 27*unit, bottom), 90)
+
+
 class CadSheet:
     def __init__(self, unit, layers, dashed=()):
         self.unit = unit
@@ -67,6 +73,8 @@ def build_support_dxf(p, r):
     doc.layers.get('GROUP_C').rgb = (30, 110, 134)
     doc.layers.get('GROUP_D').rgb = (83, 66, 145)
     doc.layers.get('PROJECTION').rgb = (123, 66, 146)
+    doc.layers.get('TRAILER_OUTLINE').dxf.lineweight = 40
+    doc.header['$LWDISPLAY'] = True
     msp = doc.modelspace()
     explicit = p.get('hydraulic_layout')
     hydraulic = r.get('hydraulic')
@@ -76,17 +84,27 @@ def build_support_dxf(p, r):
     width = columns[-1]-columns[0]
     projection = (-hydraulic['projected_x_m']*1000,hydraulic['projected_y_m']*1000) if hydraulic else None
     span = (n - 1) * pitch
+    outline = p.get('trailer_outline_mm')
     xs = [(-span / 2) + i * pitch for i in range(n)]
     point_x = [-r[f'x{k}_mm'] for k in groups] + [-r['xg_mm']]
     if projection:
         point_x.append(projection[0])
     min_x, max_x = min([-(span/2)] + point_x), max([span/2] + point_x)
-    size = max(max_x-min_x, width * 3, 3000)
+    if outline:
+        min_x, max_x = min(min_x, outline[0]), max(max_x, outline[2])
+        width_for_scale = outline[3] - outline[1]
+    else:
+        width_for_scale = width
+    size = max(max_x-min_x, width_for_scale * 3, 3000)
     unit = size / 190
     text_h = 2.3 * unit
     marker = min(pitch * .12, width * .10, 1.5 * unit)
     left, right = -span/2, span/2
     top, bottom = width/2, -width/2
+    body_left, body_bottom, body_right, body_top = outline or (
+        left-4*unit, bottom-2.5*unit, right+4*unit, top+2.5*unit)
+    dimension_top = body_top if outline else top
+    dimension_right = body_right if outline else right
     margin_x, margin_top = 22*unit, 32*unit
     x0, x1 = min_x-margin_x, max_x+margin_x+16*unit
     if explicit:
@@ -94,8 +112,10 @@ def build_support_dxf(p, r):
         extra = max(0., 166*unit - (x1-x0)) / 2
         x0, x1 = x0-extra, x1+extra
         margin_top = 25*unit
+    if outline:
+        margin_top = 37*unit
     extra_y = (projection[1],r['yg_mm']) if projection else ()
-    y0, y1 = min((bottom,*extra_y))-(42 if explicit else 54)*unit, max((top,*extra_y))+margin_top
+    y0, y1 = min((body_bottom,*extra_y))-(42 if explicit else 54)*unit, max((dimension_top,*extra_y))+margin_top
     def line(a,b,layer): msp.add_line(a,b,dxfattribs={'layer':layer})
     def text(label, pos, height=text_h, layer='NOTES', align=TextEntityAlignment.LEFT, rotation=0):
         e=msp.add_text(str(label),dxfattribs={'layer':layer,'style':'CN','height':height,'rotation':rotation})
@@ -103,9 +123,8 @@ def build_support_dxf(p, r):
     def poly(points, layer, close=False): msp.add_lwpolyline(points,close=close,dxfattribs={'layer':layer})
     poly([(x0,y0),(x1,y0),(x1,y1),(x0,y1)],'FRAME',True)
     poly([(x0+2*unit,y0+2*unit),(x1-2*unit,y0+2*unit),(x1-2*unit,y1-2*unit),(x0+2*unit,y1-2*unit)],'FRAME',True)
-    # The actual trailer envelope is not an input; this outline is a visual cue only.
-    poly([(left-4*unit,bottom-2.5*unit),(right+4*unit,bottom-2.5*unit),
-          (right+4*unit,top+2.5*unit),(left-4*unit,top+2.5*unit)],'TRAILER_OUTLINE',True)
+    poly([(body_left,body_bottom),(body_right,body_bottom),
+          (body_right,body_top),(body_left,body_top)],'TRAILER_OUTLINE',True)
     # Axle and longitudinal centre lines are references, not the trailer boundary.
     line((left-5*unit,0),(right+5*unit,0),'AXLES')
     for x in xs:
@@ -147,18 +166,19 @@ def build_support_dxf(p, r):
         line((mx,my),projection,'PROJECTION')
         msp.add_circle(projection,marker*.75,dxfattribs={'layer':'PROJECTION'})
         text('坡面投影',(projection[0]+2.5*unit,projection[1]+2*unit),height=2*unit,layer='PROJECTION')
-    # True measured dimensions, never dimensions of the schematic border.
     def dim(p1,p2,base,angle=0):
         dimension_mm(msp,unit,p1,p2,base,angle)
-    dim((left,top),(right,top),(0,top+15*unit))
+    dim((left,top),(right,top),(0,dimension_top+15*unit))
     if n>2:
-        dim((xs[0],top),(xs[1],top),((xs[0]+xs[1])/2,top+7*unit))
-    dim((right,bottom),(right,top),(right+10*unit,0),angle=90)
+        dim((xs[0],top),(xs[1],top),((xs[0]+xs[1])/2,dimension_top+7*unit))
+    dim((right,bottom),(right,top),(dimension_right+10*unit,0),angle=90)
     if explicit and len(columns)>2:
         for lo,hi in zip(columns,columns[1:]):
-            dim((right,lo),(right,hi),(right+4*unit,(lo+hi)/2),angle=90)
-    text('前',(left-10*unit,0),height=2.3*unit,align=TextEntityAlignment.MIDDLE_CENTER)
-    text('后',(right+4*unit,top+3*unit),height=2.3*unit)
+            dim((right,lo),(right,hi),(dimension_right+4*unit,(lo+hi)/2),angle=90)
+    if outline:
+        dimension_trailer_outline(msp, unit, outline)
+    text('车头',(body_left,body_bottom-5*unit),height=2.3*unit)
+    text('车尾',(body_right,body_bottom-5*unit),height=2.3*unit,align=TextEntityAlignment.RIGHT)
     # Drawing notes and title block; model space is deliberately not assigned a paper scale.
     note_x=x0+4*unit
     split_x=x1-68*unit
@@ -177,7 +197,8 @@ def build_support_dxf(p, r):
     text('说明', (note_x,y0+23*unit),height=2.1*unit)
     text(legend,(note_x,y0+17*unit),height=1.6*unit)
     text('尺寸单位：mm；轴线和纵列距按输入绘制。',(note_x,y0+12*unit),height=1.6*unit)
-    text('悬架符号及车体外框为示意，外框非实际尺寸。',(note_x,y0+7*unit),height=1.6*unit)
+    note = '车体外廓按输入尺寸绘制，横向居中。' if outline else '悬架符号及车体外框为示意，外框非实际尺寸。'
+    text(note,(note_x,y0+7*unit),height=1.6*unit)
     text('使用前请复核参数，图纸比例按实际打印设置。',(note_x,y0+3*unit),height=1.45*unit)
     title = '练习 · 液压支承编点平面图' if p.get('case',{}).get('training') else '液压支承编点平面图'
     text(title,(split_x+3*unit,y0+23*unit),height=2.4*unit)

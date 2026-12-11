@@ -4,7 +4,7 @@ import math
 
 from ezdxf.enums import TextEntityAlignment as Align
 
-from .cad import CadSheet, dimension_mm
+from .cad import CadSheet, dimension_mm, dimension_trailer_outline
 from .settled_trace import settled_supports
 from ..core.plane import convex_hull
 
@@ -120,7 +120,7 @@ FAULT_LAYERS = (
 )
 
 
-def _draw_plan(sheet, panel, base, stations, columns, reference):
+def _draw_plan(sheet, panel, base, stations, columns, reference, outline):
     u = sheet.unit
     ox,oy = base
     def cad(point):
@@ -128,26 +128,33 @@ def _draw_plan(sheet, panel, base, stations, columns, reference):
 
     left,bottom = cad((stations[0],columns[0]))
     right,top = cad((stations[-1],columns[-1]))
-    sheet.box(left-3*u,bottom-3*u,right+3*u,top+3*u,'TRAILER_OUTLINE')
+    trailer = (left-3*u,bottom-3*u,right+3*u,top+3*u)
+    if outline:
+        trailer = (ox+outline[0],oy+outline[1],ox+outline[2],oy+outline[3])
+        dimension_trailer_outline(sheet.space,u,trailer)
+    sheet.box(*trailer,'TRAILER_OUTLINE')
+    dimension_top = trailer[3] if outline else top
+    dimension_right = trailer[2] if outline else right
+    caption_y = trailer[1] if outline else bottom
     for station in stations:
         x,_ = cad((station,0.))
         sheet.line((x,bottom-2*u),(x,top+2*u),'AXLES')
     for column in columns:
         _,y = cad((0.,column))
         sheet.line((left-2*u,y),(right+2*u,y),'AXLES')
-    sheet.text('车头',(left+right)/2,bottom-10*u,size=2.,align=Align.CENTER)
-    sheet.line(((left+right)/2-6*u,bottom-9*u),((left+right)/2-12*u,bottom-9*u),'TEXT')
-    sheet.path([((left+right)/2-9.7*u,bottom-8.1*u),((left+right)/2-12*u,bottom-9*u),
-                ((left+right)/2-9.7*u,bottom-9.9*u)],'TEXT')
-    dimension_mm(sheet.space,u,(left,top),(right,top),(left,top+16*u))
+    sheet.text('车头',(left+right)/2,caption_y-10*u,size=2.,align=Align.CENTER)
+    sheet.line(((left+right)/2-6*u,caption_y-9*u),((left+right)/2-12*u,caption_y-9*u),'TEXT')
+    sheet.path([((left+right)/2-9.7*u,caption_y-8.1*u),((left+right)/2-12*u,caption_y-9*u),
+                ((left+right)/2-9.7*u,caption_y-9.9*u)],'TEXT')
+    dimension_mm(sheet.space,u,(left,top),(right,top),(left,dimension_top+16*u))
     if len(stations)>2:
         second,_ = cad((stations[1],0.))
-        dimension_mm(sheet.space,u,(left,top),(second,top),(left,top+8*u))
-    dimension_mm(sheet.space,u,(right,bottom),(right,top),(right+18*u,bottom),90)
+        dimension_mm(sheet.space,u,(left,top),(second,top),(left,dimension_top+8*u))
+    dimension_mm(sheet.space,u,(right,bottom),(right,top),(dimension_right+18*u,bottom),90)
     if len(columns)>2:
         for lo,hi in zip(columns,columns[1:]):
             y0,y1 = oy+lo*1000,oy+hi*1000
-            dimension_mm(sheet.space,u,(right,y0),(right,y1),(right+9*u,y0),90)
+            dimension_mm(sheet.space,u,(right,y0),(right,y1),(dimension_right+9*u,y0),90)
 
     sheet.path([cad(p) for p in reference],'REFERENCE',close=True)
     if len(panel.outline)>1:
@@ -173,7 +180,7 @@ def _draw_plan(sheet, panel, base, stations, columns, reference):
         sheet.cross(x,y,'PROJECTION')
 
 
-def _draw_panel(sheet, panel, origin, width, height, plot_width, offset, layout, reference):
+def _draw_panel(sheet, panel, origin, width, height, plot_width, offset, layout, reference, outline):
     u = sheet.unit
     x,y = origin
     divider = x+plot_width
@@ -183,7 +190,7 @@ def _draw_panel(sheet, panel, origin, width, height, plot_width, offset, layout,
     sheet.line((divider,y),(divider,cap),'PANEL')
     sheet.text(f'{panel.group} 回路失压',x+3*u,cap+3*u,size=3.5)
     sheet.text(panel.state,x+width-3*u,cap+3*u,size=2.9,layer='CAUTION' if panel.alert else 'HYDRAULIC',align=Align.RIGHT)
-    _draw_plan(sheet,panel,(x+offset[0],y+offset[1]),layout.station_x,layout.column_y,reference)
+    _draw_plan(sheet,panel,(x+offset[0],y+offset[1]),layout.station_x,layout.column_y,reference,outline)
     row_x,row_y = divider+3*u,cap-6*u
     amount_x = divider+43*u
     sheet.text('支承位置',row_x,row_y,size=2.5)
@@ -224,12 +231,16 @@ def build_fault_dxf(params, hydraulic, kind, *, circuit=None):
             points.append(panel.projection)
     x0,x1 = min(-p[0]*1000 for p in points),max(-p[0]*1000 for p in points)
     y0,y1 = min(p[1]*1000 for p in points),max(p[1]*1000 for p in points)
+    outline = params.get('trailer_outline_mm')
+    if outline:
+        x0,x1 = min(x0,outline[0]),max(x1,outline[2])
+        y0,y1 = min(y0,outline[1]),max(y1,outline[3])
     unit = max(x1-x0,y1-y0,3000)/100
     sheet = CadSheet(unit,FAULT_LAYERS,dashed=('REFERENCE','PIVOT'))
     plot_width = max(x1-x0+48*unit,105*unit)
     panel_width = plot_width+77*unit
     rows_height = max(31+5.6*max(1,len(p.rows))+5.1*len(p.notes) for p in panels)
-    panel_height = max(y1-y0+52*unit,rows_height*unit)
+    panel_height = max(y1-y0+(70 if outline else 52)*unit,rows_height*unit)
     columns = 2 if len(panels)==4 else len(panels)
     rows = math.ceil(len(panels)/columns)
     step_x,step_y = panel_width+5*unit,panel_height+5*unit
@@ -244,13 +255,15 @@ def build_fault_dxf(params, hydraulic, kind, *, circuit=None):
                width-margin,height-11*unit,size=2.7,align=Align.RIGHT)
     for i,panel in enumerate(panels):
         origin = margin+(i%columns)*step_x,21*unit+(rows-1-i//columns)*step_y
-        _draw_panel(sheet,panel,origin,panel_width,panel_height,plot_width,offset,layout,hydraulic['footprint_m'])
+        _draw_panel(sheet,panel,origin,panel_width,panel_height,plot_width,offset,layout,hydraulic['footprint_m'],outline)
     case = params.get('case',{})
     name = ' '.join(str(case.get('case_name') or '未命名项目').split()).replace('%%','% %')
     name = name[:30]+'…' if len(name)>30 else name
-    sheet.text('黑线  车体示意外框    灰虚线  原支承    蓝线  校核范围',margin,13*unit,size=2.15)
+    trailer_legend = '车体实测外廓' if outline else '车体示意外框'
+    sheet.text(f'黑线  {trailer_legend}    灰虚线  原支承    蓝线  校核范围',margin,13*unit,size=2.15)
     sheet.text('方框  限位    紫虚线  转轴    红十字  重心投影    带斜线圆圈  卸载',margin,8*unit,size=2.15)
-    sheet.text('模型空间按毫米绘制。尺寸以轴线和最外纵列为基准。',margin,4*unit,size=1.9)
+    note = '模型空间按毫米绘制，车体外廓横向居中。' if outline else '模型空间按毫米绘制。尺寸以轴线和最外纵列为基准。'
+    sheet.text(note,margin,4*unit,size=1.9)
     title_left,title_right = width-82*unit,width-2*unit
     sheet.box(title_left,2*unit,title_right,19*unit,'FRAME')
     sheet.line((title_left,10*unit),(title_right,10*unit),'FRAME')

@@ -31,6 +31,16 @@ let axleCountPending=false;
 let navigationId=0;
 const explicitOnly = new Set(['column_gaps_m','suspension_limit_kN','suspension_grid','circuit_count']);
 const mechanicalStopFields = new Set(['collapse_gap_mm','collapse_stop_limit_kN','collapse_stop_grid']);
+const trailerOutlineFields: Field[] = [
+ ['trailer_front_overhang_m','首轴至车头外缘','m'],
+ ['trailer_rear_overhang_m','末轴至车尾外缘','m'],
+ ['trailer_outline_width_m','挂车外廓宽度','m','外框按纵列中线左右对称绘制。'],
+];
+const trailerOutlineKeys = new Set(trailerOutlineFields.map(field=>field[0]));
+fields[2].fields.push(
+ ['trailer_outline_enabled','实测挂车外廓','bool','选填。用于编点和失压图纸。'],
+ ...trailerOutlineFields,
+);
 const suspensionField=fields[3].fields.findIndex(f=>f[0]==='suspension_grid');
 fields[3].fields.splice(suspensionField,0,['circuit_count','独立液压回路数','select',['3回路','4回路'],
  '按油路是否独立确定回路数。悬架纵列数在挂车参数中填写。']);
@@ -119,7 +129,7 @@ function blankModel(): Model {
 // 读入模型后补齐结构性默认值：旧模型可能没有 manual / beam_enabled / acc_on 等键。
 function normalizeModel(input: Model): Model {
   const m: Model = {...input};
- for(const key of ['manual','beam_enabled','acc_on','collapse_enabled','route_loads_enabled']) if(typeof m[key]!=='boolean') m[key]=m[key]===true||m[key]==='true';
+ for(const key of ['manual','beam_enabled','acc_on','collapse_enabled','route_loads_enabled','trailer_outline_enabled']) if(typeof m[key]!=='boolean') m[key]=m[key]==='true';
  if(!m.route_wind_mode)m.route_wind_mode=windMethods[0];
   if(!m.column_count) m.column_count='2纵列';
   if(['2','3','4'].includes(String(m.column_count))) m.column_count=m.column_count+'纵列';
@@ -138,6 +148,7 @@ const OPTIONAL_KEYS = new Set(['case_section','case_author','beam_extra_supports
 function visibleFields(group: Group): Field[] {
   const explicit=explicitLayout();
   return group.fields.filter(([key])=>{
+   if(trailerOutlineKeys.has(key))return model.trailer_outline_enabled===true;
    if(key==='explicit_layout')return columnCount()===2;
    if(key==='route_sections')return explicit&&model.route_loads_enabled===true;
    if(routeKeys.has(key))return routeFieldVisible(key);
@@ -152,18 +163,22 @@ function visibleFields(group: Group): Field[] {
 }
 function isRequired(field: Field): boolean { return !OPTIONAL_KEYS.has(field[0]); }
 const signedKeys = new Set(['tan_gamma_pct','tan_alpha_pct','xg_mm','yg_mm','beam_cargo_xg_mm','beam_camber_mm','route_brake_mps2',...['xA','yA','xB','yB','xC','yC'].map(x=>'mp_'+x)]);
-const zeroKeys = new Set(['H0_m','hyd_c','s_tyre_m','eps_pct','beam_front_m','collapse_gap_mm','route_wind_height_m']);
+const zeroKeys = new Set(['H0_m','hyd_c','s_tyre_m','eps_pct','beam_front_m','collapse_gap_mm','route_wind_height_m',
+ 'trailer_front_overhang_m','trailer_rear_overhang_m']);
 const integerKeys = new Set(['n','n1','n2','q_tyre','i_acc']);
 function enteredNumber(key:string):number{
  const value=model[key];
  return String(value??'').trim()===''?NaN:Number(value);
+}
+function columnGaps(value: unknown): number[] {
+ return String(value??'').trim().split(/[,，\s]+/).map(Number);
 }
 function fieldProblem(field: Field): string {
  const [key,,type]=field, value=model[key];
  if(type==='route-section-list')return routeSectionProblem()?.message??'';
  if(type==='beam-zones')return beamZoneProblem()?.message??'';
  if(key==='column_gaps_m'){
-   const gaps=String(value??'').trim().split(/[,，\s]+/).map(Number);
+   const gaps=columnGaps(value);
    return gaps.length===columnCount()-1 && gaps.every(gap=>Number.isFinite(gap)&&gap>0) && gaps.reduce((sum,gap)=>sum+gap,0)<=200?'':'请填写每对相邻纵列的间距';
  }
  if(type==='grid'){
@@ -215,6 +230,11 @@ function fieldProblem(field: Field): string {
  if(!Number.isFinite(number)) return '请输入有效数字';
  if(integerKeys.has(key)&&!Number.isInteger(number)) return '请输入整数';
  if(!signedKeys.has(key) && (zeroKeys.has(key)?number<0:number<=0)) return zeroKeys.has(key)?'不能小于零':'必须大于零';
+ if(trailerOutlineKeys.has(key) && !Number.isFinite(number*1000))return '尺寸超出可绘图范围';
+ if(key==='trailer_outline_width_m'){
+   const track=explicitLayout()?columnGaps(model.column_gaps_m).reduce((sum,gap)=>sum+gap,0):enteredNumber('b_m');
+   if(number<track-1e-9)return '不得小于最外两纵列中心距';
+ }
  if(key==='H0_m'){
    const [cargo,trailer,deck,cargoHeight,trailerHeight]=['m1_t','m2_t','d_m','hg_m','H2_m'].map(enteredNumber);
    if(cargo>0&&trailer>0&&(cargo*(deck+cargoHeight)+trailer*trailerHeight)/(cargo+trailer)<=number)
@@ -403,6 +423,7 @@ type LayoutPreview = {
  station_x_m:number[];
  column_y_m:number[];
  footprint_m:PreviewPoint[];
+ trailer_outline_mm:[number,number,number,number]|null;
  circuits:{group:string; x_m:number; y_m:number; count:number}[];
 };
 const layoutPreviewColours:Record<string,string>={A:'#2362a2',B:'#384f93',C:'#296481',D:'#624f91'};
@@ -413,9 +434,11 @@ function renderLayoutPreview(data: LayoutPreview){
  const w=canvas.width, h=canvas.height;
  const xMin=data.station_x_m[data.station_x_m.length-1], xMax=data.station_x_m[0];
  const yMin=data.column_y_m[0], yMax=data.column_y_m[data.column_y_m.length-1];
- const scale=Math.min((w-136)/(xMax-xMin),(h-106)/(yMax-yMin));
- const map=(x:number,y:number):PreviewPoint=>[w/2+((xMin+xMax)/2-x)*scale,h/2+((yMin+yMax)/2-y)*scale];
- const [left,top]=map(xMax,yMax), [right,bottom]=map(xMin,yMin);
+ const outline=data.trailer_outline_mm;
+ const [front,leftSide,rear,rightSide]=outline?[-outline[0]/1000,outline[1]/1000,-outline[2]/1000,outline[3]/1000]:[xMax,yMin,xMin,yMax];
+ const scale=Math.min((w-136)/(front-rear),(h-106)/(rightSide-leftSide));
+ const map=(x:number,y:number):PreviewPoint=>[w/2+((front+rear)/2-x)*scale,h/2+((leftSide+rightSide)/2-y)*scale];
+ const [left,top]=map(front,rightSide), [right,bottom]=map(rear,leftSide);
  const line=(from:PreviewPoint,to:PreviewPoint)=>{
   ctx.beginPath();ctx.moveTo(...from);ctx.lineTo(...to);ctx.stroke();
  };
@@ -423,8 +446,9 @@ function renderLayoutPreview(data: LayoutPreview){
  ctx.strokeStyle='#ccd9e8';ctx.lineWidth=1.4;
  for(const x of data.station_x_m)line(map(x,yMin),map(x,yMax));
  for(const y of data.column_y_m)line(map(xMax,y),map(xMin,y));
- ctx.strokeStyle='#273b54';ctx.lineWidth=2;
- ctx.strokeRect(left-10,top-10,right-left+20,bottom-top+20);
+ ctx.strokeStyle='#171b20';ctx.lineWidth=2;
+ const margin=outline?0:10;
+ ctx.strokeRect(left-margin,top-margin,right-left+2*margin,bottom-top+2*margin);
  ctx.beginPath();
  data.footprint_m.forEach(([x,y],i)=>{const p=map(x,y);i?ctx.lineTo(...p):ctx.moveTo(...p)});
  ctx.closePath();
@@ -708,7 +732,7 @@ $('#form').oninput=e=>{
  }else{
   if(!key)return;
   const previous=model[key];
-  model[key]=['manual','acc_on','beam_enabled','explicit_layout','collapse_enabled','route_loads_enabled'].includes(key)?e.target.value==='true':e.target.value;
+  model[key]=['manual','acc_on','beam_enabled','explicit_layout','collapse_enabled','route_loads_enabled','trailer_outline_enabled'].includes(key)?e.target.value==='true':e.target.value;
   if(key==='n'&&Number(previous)!==Number(model.n))axleCountPending=true;
   if(key==='column_count'&&previous!==model[key])alignLayoutRows(model);
   if(key==='collapse_gap_mm')document.querySelectorAll<HTMLInputElement>('[data-stop-station]').forEach(input=>input.placeholder=e.target.value||'—');
@@ -727,7 +751,7 @@ $('#form').oninput=e=>{
  }
  showPageError(visible.filter(f=>invalidKeys.has(f[0])));
  if(key==='case_name')$('#current-project').textContent=e.target.value||'未命名项目';
- if(['manual','beam_enabled','column_count','explicit_layout','collapse_enabled','route_loads_enabled','route_wind_mode','circuit_count'].includes(key))render();
+ if(['manual','beam_enabled','column_count','explicit_layout','collapse_enabled','route_loads_enabled','route_wind_mode','circuit_count','trailer_outline_enabled'].includes(key))render();
  else {if(!overviewMode)updateGuide();updateBeamReference()}
 };
 $('#form').onclick=e=>{
@@ -1944,7 +1968,8 @@ async function showDrawing(kind: DrawingKind, snapshot: Model, token: number,
   const route=routeSections[selectedSection-1];
   $('#drawing-caption').textContent=h && kind==='forces'
     ? (h.road_loads?'对照各工况的单悬架载荷及合力落点。支承范围外的工况只显示落点。':'列出各回路单悬架静载，虚线标示额定载荷。')
-    : DRAWING_CAPTION[kind];
+    : kind==='support'&&snapshot.trailer_outline_enabled===true
+      ? '黑线按输入绘制挂车外廓。外侧尺寸线标注挂车总长与总宽。' : DRAWING_CAPTION[kind];
   $('#drawing-title').textContent=route?`第 ${selectedSection} 路段 · ${route.name}`:
    kind==='forces'?(h?.road_loads?'给定坡面 · 力学工况图':h?'回路静载图':'三维受力图'):drawingNames[kind];
   $('#drawing-export-status').textContent='';
