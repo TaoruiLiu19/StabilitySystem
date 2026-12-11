@@ -67,13 +67,16 @@ def check_settled_table(package, hydraulic):
     from math import fsum, hypot
 
     cases = dict(settled_cases(hydraulic))
+    ratings = hydraulic.get('circuit_limits_kN')
+    columns = (*SETTLED_COLUMNS,'采用单悬架额定载荷 / kN') if ratings else SETTLED_COLUMNS
     require((SETTLED_FILENAME in package.namelist())==bool(cases), '失压静载明细与工况不一致')
     if not cases:
         return
     with io.StringIO(package.read(SETTLED_FILENAME).decode('utf-8-sig'),newline='') as stream:
         reader = csv.reader(stream)
-        require(tuple(next(reader,[]))==SETTLED_COLUMNS, '失压静载明细单位或表头有误')
+        require(tuple(next(reader,[]))==columns, '失压静载明细单位或表头有误')
         rows = list(reader)
+    require(all(len(row)==len(columns) for row in rows), '失压静载明细列数有误')
     require({row[0] for row in rows}==cases.keys(), '失压静载明细缺失回路')
     for group, static in cases.items():
         group_rows = [row for row in rows if row[0]==group]
@@ -87,6 +90,9 @@ def check_settled_table(package, hydraulic):
         fx, mx, my = [], [], []
         for row in supports:
             force, x, y = float(row[7]), float(row[9]), float(row[10])
+            if ratings:
+                rating = ratings.get(row[3].removesuffix(' 回路')) if row[3].endswith(' 回路') else None
+                require((float(row[-1]) if row[-1] else None)==rating, '失压静载明细的回路额定值有误')
             fx.append(force)
             mx.append(force*(x-px))
             my.append(force*(y-py))
@@ -100,10 +106,13 @@ def check_axle_table(package, hydraulic):
     from math import fsum, isclose
 
     require(AXLE_FILENAME in package.namelist(), '缺少逐轴与逐悬架静载 CSV')
+    ratings = hydraulic.get('circuit_limits_kN')
+    columns = (*AXLE_COLUMNS,'采用单悬架额定载荷 / kN') if ratings else AXLE_COLUMNS
     with io.StringIO(package.read(AXLE_FILENAME).decode('utf-8-sig'),newline='') as stream:
         reader = csv.reader(stream)
-        require(tuple(next(reader,[]))==AXLE_COLUMNS, '逐轴静载的表头或单位有误')
+        require(tuple(next(reader,[]))==columns, '逐轴静载的表头或单位有误')
         rows = list(reader)
+    require(all(len(row)==len(columns) for row in rows), '逐轴静载的列数有误')
     data = hydraulic['axle_loads']
     count = len(data['columns_m'])
     require(len(rows)==(count+1)*len(data['rows'])+1, '逐轴静载的行数不符')
@@ -120,6 +129,8 @@ def check_axle_table(package, hydraulic):
             require(record[:3]==[str(axle['axle']),str(column),cell['group'] or ''], '逐轴静载的编点与模型不一致')
             require(number(record[4])==axle['x_m'] and number(record[5])==data['columns_m'][column-1],
                     '悬架坐标与模型不一致')
+            if ratings:
+                require(number(record[-1])==ratings.get(cell['group']), '逐悬架明细的回路额定值有误')
             for phase,offset in (('level',6),('route',8)):
                 expected = cell[phase]
                 require((number(record[offset]),record[offset+1])==(expected['force_kN'],expected['state']),
@@ -158,6 +169,12 @@ def check_artifacts(package, result):
         if hydraulic.get('route_sections'):
             require('路段工况明细.csv' in names, '缺少路段工况明细 CSV')
             route = hydraulic['route_sections']
+            if ratings := hydraulic.get('circuit_limits_kN'):
+                with io.StringIO(package.read('路段工况明细.csv').decode('utf-8-sig'),newline='') as stream:
+                    rows = list(csv.DictReader(stream))
+                require(len(rows)==sum(len(section['cases']) for section in route['sections']), '路段明细工况数有误')
+                require(all(float(row.get(f'{group} 回路额定单悬架 / kN') or 'nan')==rating
+                            for row in rows for group,rating in ratings.items()), '路段明细的回路额定值有误')
             controllers = {item['section'] for field in ('geometry', 'load', 'adhesion')
                            if (item := route['summary'][field]) is not None}
             expected = {f'图纸/路段{number:02d}-力学工况图.png': f"第 {number} 路段 · {section['name']}"
