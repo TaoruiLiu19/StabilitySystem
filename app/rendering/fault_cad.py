@@ -5,6 +5,7 @@ import math
 from ezdxf.enums import TextEntityAlignment as Align
 
 from .cad import CadSheet, dimension_mm
+from .settled_trace import settled_supports
 from ..core.plane import convex_hull
 
 
@@ -62,9 +63,11 @@ def _panels(hydraulic, kind):
                        f"压缩 {p['compression_mm']:.2f} mm"+(' · 超载' if p in result['overloaded_stops'] else ''))
                       for p in result['contacts']]
             reference = '首触姿态' if result['reference']=='first_contact' else '运输姿态'
+            total = math.fsum(row['force_kN'] for row in settled_supports(hydraulic,result))
             yield FaultPanel(case['group'],result['state'],result['circuit_points_m'],result['support_m'],
                              result['projection_m'],stops=result['contacts'],rows=fixed+limits,
-                             notes=[f"限位合计 {result['total_stops_kN']:.2f} kN",
+                             notes=[f"法向力合计 {total:.2f} kN",
+                                    f"限位合计 {result['total_stops_kN']:.2f} kN",
                                     f"最小边线余量 {result['margin_m']*1000:.1f} mm",
                                     f"相对{reference}转角 {result['tilt_deg']:.3f}°"],
                              alert=bool(result['overloaded_circuits'] or result['overloaded_stops']),
@@ -102,7 +105,8 @@ def _settled_without_contact(hydraulic, case, points):
         return FaultPanel(case['group'],f"未触限位 · {static['state']}",points,
                           convex_hull(points[k] for k in static['remaining']),static['projection_m'],
                           rows=[(f'{k} 回路单悬架',_force(v),'超载' if v>hydraulic['limit_kN'] else '') for k,v in loads.items()],
-                          notes=['限位未承压，按剩余回路计算。'],alert=static['state']!='剩余三点静载满足')
+                          notes=[f"法向力合计 {math.fsum(static['circuits_kN'].values()):.2f} kN",
+                                 '限位未承压，按剩余回路计算。'],alert=static['state']!='剩余三点静载满足')
     return FaultPanel(case['group'],'静载待核',points,projection=case.get('projection_m'),notes=[status],alert=True)
 
 

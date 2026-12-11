@@ -1,3 +1,4 @@
+import csv
 import importlib.util
 import io
 import json
@@ -154,6 +155,35 @@ class FourCircuitContactIntegrationTests(unittest.TestCase):
         del model['collapse_stop_stiffness_kN_mm']
         self.assertNotIn('settled',calculate(model)['results']['hydraulic']['collapse'][-1])
 
+    def test_settled_csv_closes_forces_and_moments_in_both_reference_poses(self):
+        model = self.model()
+        records = list(csv.DictReader(io.StringIO(render(model,'settled_csv').decode('utf-8-sig'))))
+        self.assertEqual({row['失压回路'] for row in records},set('ABCD'))
+        for group in 'ABCD':
+            with self.subTest(group=group):
+                summary, *supports = [row for row in records if row['失压回路']==group]
+                self.assertEqual(summary['支承位置'],'合计')
+                self.assertEqual(summary['基准姿态'],'首触姿态' if group in 'AC' else '运输姿态')
+                self.assertNotIn(f'{group} 回路',{row['支承位置'] for row in supports})
+                px,py = float(summary['投影纵向坐标 / m']),float(summary['投影横向坐标 / m'])
+                force, mx, my = 0.,0.,0.
+                for row in supports:
+                    load = float(row['支承法向合力 / kN'])
+                    force += load
+                    mx += load*(float(row['支承纵向坐标 / m'])-px)
+                    my += load*(float(row['支承横向坐标 / m'])-py)
+                    if row['启用悬架数']:
+                        self.assertAlmostEqual(load,int(row['启用悬架数'])*float(row['单悬架法向力 / kN']))
+                    else:
+                        self.assertAlmostEqual(load,12*float(row['限位压缩 / mm']))
+                self.assertAlmostEqual(force,float(summary['目标法向力 / kN']))
+                self.assertAlmostEqual(mx,0.)
+                self.assertAlmostEqual(my,0.)
+        selected = list(csv.DictReader(io.StringIO(render(model,'settled_csv',circuit='B').decode('utf-8-sig'))))
+        self.assertEqual(selected,[row for row in records if row['失压回路']=='B'])
+        self.assertIn('未触限位',selected[0]['工况判定'])
+        self.assertTrue(all(row['启用悬架数'] for row in selected[1:]))
+
     @unittest.skipUnless(importlib.util.find_spec('ezdxf'), 'ezdxf not installed')
     def test_fault_dxf_sheets_are_editable_in_real_millimetres(self):
         import ezdxf
@@ -214,9 +244,14 @@ class FourCircuitContactIntegrationTests(unittest.TestCase):
         settled = render(model,'settled')
         self.assertTrue(all(img.startswith(b'\x89PNG') for img in (contact,failure,settled)))
         self.assertEqual(len({contact,failure,settled}),3)
-        with ZipFile(io.BytesIO(render(model,'report'))) as doc:
+        with ZipFile(io.BytesIO(render(model,'review_zip'))) as review:
+            self.assertEqual(review.read('失压静载明细.csv'),render(model,'settled_csv'))
+            report = review.read('计算报告.docx')
+        with ZipFile(io.BytesIO(report)) as doc:
             body = doc.read('word/document.xml').decode()
             self.assertIn('载荷转移阶段首触',body)
             self.assertIn('149.86',body)
+            self.assertIn('492.39',body)
+            self.assertIn('法向力合计 978.34 kN',body)
             media = [doc.read(n) for n in doc.namelist() if n.startswith('word/media/')]
             self.assertTrue(all(img in media for img in (contact,failure,settled)),'三类图纸均需保留')

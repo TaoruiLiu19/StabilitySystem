@@ -129,12 +129,15 @@
     "steps": [
       "核对逐悬架限位下沉量和单处限位等效刚度 12 kN/mm。",
       "计算后在同一回路下对照「看首触图」和「看静载图」。",
-      "用限位压缩量乘以刚度，核对 D 回路完全失压后的限位静载。"
+      "用限位压缩量乘以刚度，核对 D 回路完全失压后的限位静载。",
+      "打开 C 回路的静载明细，将 A 回路的单悬架载荷乘以 4，核对回路合力。再对照 CSV 合计行和目标法向力。"
     ],
     "basis": "回路弹性卸载、限位接触与静力平衡独立校核",
     "checks": [
       {"label": "A 回路完全失压后的限位合计", "path": ["hydraulic", "collapse", 0, "settled", "total_stops_kN"], "value": 77.64, "unit": "kN", "digits": 2},
-      {"label": "D 回路完全失压后的限位合计", "path": ["hydraulic", "collapse", 3, "settled", "total_stops_kN"], "value": 149.86, "unit": "kN", "digits": 2}
+      {"label": "D 回路完全失压后的限位合计", "path": ["hydraulic", "collapse", 3, "settled", "total_stops_kN"], "value": 149.86, "unit": "kN", "digits": 2},
+      {"label": "C 回路失压后 A 回路单悬架", "path": ["hydraulic", "collapse", 2, "settled", "per_suspension_kN", "A"], "value": 123.10, "unit": "kN", "digits": 2},
+      {"label": "目标法向力", "path": ["hydraulic", "normal_kN"], "value": 978.34, "unit": "kN", "digits": 2}
     ]
   },
   "例4-1_四托架与纵梁加强": {

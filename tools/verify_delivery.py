@@ -62,6 +62,39 @@ def check_beam_table(package, beam):
         require(list(map(float,row))==expected, f"纵梁截面明细在 {point['x']:g} m 处与复算值不一致")
 
 
+def check_settled_table(package, hydraulic):
+    from app.rendering.settled_trace import SETTLED_COLUMNS, SETTLED_FILENAME, settled_cases
+    from math import fsum, hypot
+
+    cases = dict(settled_cases(hydraulic))
+    require((SETTLED_FILENAME in package.namelist())==bool(cases), '失压静载明细与工况不一致')
+    if not cases:
+        return
+    with io.StringIO(package.read(SETTLED_FILENAME).decode('utf-8-sig'),newline='') as stream:
+        reader = csv.reader(stream)
+        require(tuple(next(reader,[]))==SETTLED_COLUMNS, '失压静载明细单位或表头有误')
+        rows = list(reader)
+    require({row[0] for row in rows}==cases.keys(), '失压静载明细缺失回路')
+    for group, static in cases.items():
+        group_rows = [row for row in rows if row[0]==group]
+        if 'per_suspension_kN' not in static:
+            require(len(group_rows)==1 and not group_rows[0][7], f'{group} 回路未解静载却显示了法向力')
+            continue
+        total, *supports = group_rows
+        target = hydraulic['normal_kN']
+        require(total[3]=='合计' and float(total[15])==target, f'{group} 回路目标法向力有误')
+        px, py = static['projection_m']
+        fx, mx, my = [], [], []
+        for row in supports:
+            force, x, y = float(row[7]), float(row[9]), float(row[10])
+            fx.append(force)
+            mx.append(force*(x-px))
+            my.append(force*(y-py))
+            require((float(row[13]),float(row[14]))==(mx[-1],my[-1]), f'{group} 回路的力矩明细不一致')
+        require(abs(fsum(fx)-target)<1e-6 and hypot(fsum(mx),fsum(my))<1e-6,
+                f'{group} 回路的法向力或力矩未闭合')
+
+
 def check_artifacts(package, result):
     from docx import Document
     from ezdxf import read
@@ -74,6 +107,7 @@ def check_artifacts(package, result):
         check_beam_table(package,result['structural'])
     hydraulic = result.get('hydraulic')
     if hydraulic:
+        check_settled_table(package,hydraulic)
         if hydraulic.get('failure_cases'):
             expected_cad.add('失压筛查图')
         if hydraulic.get('collapse'):

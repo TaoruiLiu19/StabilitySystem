@@ -1721,7 +1721,7 @@ function showHydraulicResult(r) {
   <div class="hydraulic-detail"><div class="support-table"><table><caption>单方向几何临界角</caption><thead><tr><th scope="col">朝向</th><th scope="col">临界角</th><th scope="col">边界时卸载回路</th></tr></thead><tbody>${angleRows}</tbody></table></div>
   ${groups.length === 4 ? fourCircuitInputs(h.circuits) : `<div class="support-table"><table><caption>单回路失压静态筛查</caption><thead><tr><th scope="col">失压回路</th><th scope="col">投影距剩余支承线段 / mm</th></tr></thead><tbody>${Object.entries(h.loss_distance_m).map(([key, v]) => `<tr><th scope="row">${esc(key)}</th><td>${(v * 1000).toFixed(1)}</td></tr>`).join('')}</tbody></table></div>`}</div>
   ${groups.length === 4 ? fourCircuitFailure(h.failure_cases, groups) : ''}
-  ${collapseSummary(h.collapse)}
+  ${collapseSummary(h)}
   <div class="warnings"><strong>计算范围</strong><ul>${result.warnings.map((message) => `<li>${esc(message)}</li>`).join('')}</ul></div>
   ${beamOverview(r.structural)}
   <div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`;
@@ -1730,6 +1730,9 @@ function showHydraulicResult(r) {
     const routeExport = document.querySelector('[data-export="route_csv"]');
     if (routeExport)
         routeExport.onclick = () => exportFile(routeExport);
+    document.querySelectorAll('#result [data-export="settled_csv"]').forEach(button => {
+        button.onclick = () => exportFile(button, button.dataset.circuit);
+    });
     document.querySelectorAll('#result [data-fault-drawing]').forEach(button => button.onclick = () => {
         openResultPanel('drawings', { kind: button.dataset.faultDrawing, circuit: button.dataset.circuit });
     });
@@ -1794,7 +1797,8 @@ function routeSectionsSummary(route, groups) {
 function routeDrawingButton(index, name) {
     return `<button type="button" class="text-button route-figure-link" data-route-drawing="${index}" aria-label="查看 ${esc(name)} 的力学工况图">查看工况图</button>`;
 }
-function collapseSummary(scenarios) {
+function collapseSummary(hydraulic) {
+    const scenarios = hydraulic.collapse;
     if (!scenarios.length)
         return '';
     const cards = scenarios.map(s => {
@@ -1832,22 +1836,56 @@ function collapseSummary(scenarios) {
         return `<article class="collapse-card ${s.state === '静力条件满足' ? '' : 'needs-review'}"><div class="collapse-card-head"><h4>${esc(s.group)} 回路失压</h4>${faultDrawingButton('collapse', s.group, '看首触图')}</div><strong>${esc(s.state)}</strong>
     <dl>${values.map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl></article>`;
     });
-    const settledCases = scenarios.filter(s => s.settled);
+    const settledCases = scenarios.flatMap(s => {
+        if (s.settled)
+            return [s];
+        if (s.state !== '载荷转移完成，未触限位')
+            return [];
+        const screen = hydraulic.failure_cases.find(item => item.group === s.group);
+        if (!screen || !Object.keys(screen.per_suspension_kN).length)
+            return [];
+        return [{ ...s, settled: { state: '未触限位 · ' + screen.state, per_suspension_kN: screen.per_suspension_kN,
+                    contacts: [], overloaded_stops: [], reengaged_circuits: [],
+                    overloaded_circuits: Object.entries(screen.per_suspension_kN)
+                        .filter(([, load]) => load > hydraulic.limit_kN + 1e-9 * hydraulic.normal_kN).map(([group]) => group) } }];
+    });
     const expanded = settledCases.find(s => s.settled.overloaded_circuits?.length || s.settled.overloaded_stops?.length) ?? settledCases[0];
-    const settled = settledCases.map(s => settledSummary(s.group, s.settled, s === expanded));
-    return `<section class="collapse-summary" id="first-contact-cases"><h3>失压后首次机械接触</h3><p>逐个回路筛查。边线余量为负时，重心投影超出接触后的支承范围。</p><div class="collapse-cards ${cards.length === 4 ? 'four-collapse-cards' : ''}">${cards.join('')}</div></section>${settled.length ? `<section class="collapse-summary" id="settled-cases"><h3>完全失压后的静态承载</h3><p>展开各回路查看悬架与限位分力。载荷按接触后的局部小变形求解。</p>${settled.join('')}</section>` : ''}`;
+    const counts = Object.fromEntries(hydraulic.circuits.map(c => [c.group, c.count]));
+    const settled = settledCases.map(s => settledSummary(s.group, s.settled, s === expanded, counts, hydraulic.normal_kN));
+    return `<section class="collapse-summary" id="first-contact-cases"><h3>失压后首次机械接触</h3><p>逐个回路筛查。边线余量为负时，重心投影超出接触后的支承范围。</p><div class="collapse-cards ${cards.length === 4 ? 'four-collapse-cards' : ''}">${cards.join('')}</div></section>${settled.length ? `<section class="collapse-summary" id="settled-cases" data-export-scope>
+  <div class="settled-heading"><div><h3>完全失压后的静态承载</h3><p>展开回路，查看每组悬架的合力及各处限位反力。</p></div>
+  <button class="button secondary" type="button" data-export="settled_csv">导出静载明细</button></div>
+  ${settled.join('')}<p class="settled-export-status" role="status" data-export-status></p>
+ </section>` : ''}`;
 }
-function settledSummary(group, s, expanded) {
+function settledSummary(group, s, expanded, counts, normal) {
     const format = (load) => load.toFixed(2) + ' kN';
+    const residual = (value, unit) => value < .001 ? `小于 0.001 ${unit}` : `${value.toFixed(3)} ${unit}`;
     const stand = s.per_suspension_kN;
-    const rows = stand ? [
-        ...Object.entries(stand).map(([key, load]) => [`${key} 回路单悬架`, format(load), '—', s.overloaded_circuits.includes(key) ? '超载' : s.reengaged_circuits.includes(key) ? '恢复承压' : '']),
-        ...s.contacts.map((p) => [`限位 · ${p.axle} 轴 / ${p.column} 列`, format(p.force_kN), p.compression_mm.toFixed(2) + ' mm', s.overloaded_stops.some((o) => o.axle === p.axle && o.column === p.column) ? '超载' : '']),
-    ] : [];
-    const table = rows.length ? `<table class="settled-table"><thead><tr><th scope="col">支承位置</th><th scope="col">法向静载</th><th scope="col">限位压缩</th></tr></thead><tbody>${rows.map(([name, load, compression, state]) => `<tr><th scope="row">${esc(name)}${state ? ` <span class="${state === '超载' ? 'settled-overload' : 'settled-reengaged'}">${state}</span>` : ''}</th><td>${esc(load)}</td><td>${esc(compression)}</td></tr>`).join('')}</tbody></table>` : '';
+    const circuits = stand ? Object.entries(stand).map(([key, load]) => {
+        const state = s.overloaded_circuits.includes(key) ? '超载' : s.reengaged_circuits.includes(key) ? '恢复承压' : load <= 1e-8 ? '卸载' : '';
+        return { name: `${key} 回路`, count: String(counts[key]), unitLoad: load.toFixed(2), force: load * counts[key], compression: '—', state };
+    }) : [];
+    const limits = stand ? s.contacts.map((p) => {
+        const state = s.overloaded_stops.some((stop) => stop.axle === p.axle && stop.column === p.column) ? '超载' : '';
+        return { name: `限位 · ${p.axle} 轴 / ${p.column} 列`, count: '—', unitLoad: '—', force: p.force_kN, compression: p.compression_mm.toFixed(2), state };
+    }) : [];
+    const rows = [...circuits, ...limits];
+    const table = rows.length ? `<div class="settled-table-scroll" role="region" aria-label="失压后支承法向力明细" tabindex="0">
+  <table class="settled-table"><thead><tr><th scope="col">支承位置</th><th scope="col">悬架数</th><th scope="col">单悬架 / kN</th><th scope="col">合力 / kN</th><th scope="col">限位压缩 / mm</th></tr></thead><tbody>
+  ${rows.map(row => `<tr><th scope="row">${esc(row.name)}${row.state ? ` <span class="${row.state === '超载' ? 'settled-overload' : 'settled-reengaged'}">${row.state}</span>` : ''}</th>
+    <td>${row.count}</td><td>${row.unitLoad}</td><td>${row.force.toFixed(2)}</td><td>${row.compression}</td></tr>`).join('')}</tbody></table></div>` : '';
     const reference = s.reference === 'first_contact' ? '首触后附加转角' : '相对运输姿态转角';
-    const attention = !stand || s.overloaded_circuits.length || s.overloaded_stops.length;
-    return `<details class="settled-reactions" ${expanded ? 'open' : ''}><summary><span>${esc(group)} 回路完全失压</span><strong class="${attention ? 'settled-overload' : ''}">${esc(s.state.replace(/^完全失压后/, ''))}</strong></summary>${table}${stand ? `<p>限位合计 ${format(s.total_stops_kN)} · 最小边线余量 ${(s.margin_m * 1000).toFixed(1)} mm · ${reference} ${s.tilt_deg.toFixed(3)}°</p>${faultDrawingButton('settled', group, '看静载图')}` : ''}</details>`;
+    const attention = !stand || s.overloaded_circuits.length || s.overloaded_stops.length || s.state.includes('待核');
+    const total = rows.reduce((sum, row) => sum + row.force, 0);
+    const contact = typeof s.tilt_deg === 'number';
+    return `<details class="settled-reactions" data-export-scope ${expanded ? 'open' : ''}><summary><span>${esc(group)} 回路完全失压</span><strong class="${attention ? 'settled-overload' : ''}">${esc(s.state.replace(/^完全失压后/, ''))}</strong></summary>
+  ${table}${stand ? `<p class="settled-balance">法向力合计 <b>${format(total)}</b> · 目标 ${format(normal)}${contact ? ` · 求解力矩残差 ${residual(s.moment_residual_kNm, 'kN·m')}` : ''}</p>` : ''}
+  ${contact ? `<p>限位合计 ${format(s.total_stops_kN)} · 最小边线余量 ${(s.margin_m * 1000).toFixed(1)} mm · ${reference} ${s.tilt_deg.toFixed(3)}°</p>` : ''}
+  <div class="settled-actions">${stand ? faultDrawingButton(contact ? 'settled' : 'failure', group, contact ? '看静载图' : '看剩余三点图') : ''}
+   <button class="text-button" type="button" data-export="settled_csv" data-circuit="${esc(group)}">导出本回路明细</button></div>
+  <p class="settled-export-status" role="status" data-export-status></p>
+ </details>`;
 }
 function beamOverview(beam) {
     if (!beam)
@@ -1910,7 +1948,7 @@ async function exportFile(button, circuit = '') {
     const kind = button.dataset.export, snapshot = structuredClone(resultModel), current = revision;
     const message = button.closest('[data-export-scope]')?.querySelector('[data-export-status]') ?? $('#export-message');
     const isCad = kind.endsWith('_dxf');
-    const namedFiles = { report: '计算报告.docx', route_csv: '路段工况明细.csv', beam_csv: '纵梁截面明细.csv', review_zip: '复核资料.zip' };
+    const namedFiles = { report: '计算报告.docx', route_csv: '路段工况明细.csv', beam_csv: '纵梁截面明细.csv', settled_csv: '失压静载明细.csv', review_zip: '复核资料.zip' };
     const filename = namedFiles[kind] ?? drawingNames[kind.replace(/_dxf$/, '')] + (isCad ? '.dxf' : '.png');
     button.disabled = true;
     message.textContent = kind === 'review_zip' ? '正在汇集报告与图纸…' : '正在生成文件…';

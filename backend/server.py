@@ -106,6 +106,7 @@ class Handler(BaseHTTPRequestHandler):
                 data = render(model, kind, circuit=circuit, section=section)
                 content_type = {'report':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
                                 'route_csv':'text/csv; charset=utf-8','beam_csv':'text/csv; charset=utf-8',
+                                'settled_csv':'text/csv; charset=utf-8',
                                 'review_zip':'application/zip'}.get(kind)
                 if content_type is None:
                     content_type = 'application/dxf' if kind in CAD_EXPORT_KINDS else 'image/png'

@@ -15,6 +15,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Mm, Pt, RGBColor
 
+from .settled_trace import settled_cases, settled_supports
 
 
 BODY_FONT = 'Aptos'
@@ -362,33 +363,37 @@ def _hydraulic_report(doc, params, out, img1, img2, contact_path, failure_path, 
         _table(doc, rows, header=['失压回路','转角','限位轴线/纵列','边线余量 / mm','限位反力 / kN','判定'])
         if contact_path is not None:
             _figure(doc, str(contact_path), '机械限位首触')
-        settled = [case for case in h['collapse'] if 'settled' in case]
+        settled = list(settled_cases(h))
         if settled:
             _h(doc, '完全失压后的静态承载', 12)
-            _p(doc, f"单处限位等效刚度 {h['stop_stiffness_kN_mm']:g} kN/mm。载荷转移工况采用运输姿态，绕轴工况采用首触姿态，分别求局部小变形下的静力平衡。", 11)
-            for case in settled:
-                _settled_report(doc,case)
+            _p(doc, '未触限位的工况沿用剩余三点静载。载荷转移时触限位采用运输姿态，绕轴触限位采用首触姿态。', 11)
+            if h['stop_stiffness_kN_mm'] is not None:
+                _p(doc, f"首触后的局部静载采用单处限位等效刚度 {h['stop_stiffness_kN_mm']:g} kN/mm。", 11)
+            for group, static in settled:
+                _settled_report(doc,h,group,static)
             if settled_path is not None:
                 _figure(doc, str(settled_path), '完全失压后支承静载')
     _h(doc, '四、计算过程')
     _calculation_steps(doc, out['steps'])
 
 
-def _settled_report(doc, case):
-    result = case['settled']
-    heading = _p(doc, f"{case['group']} 回路完全失压 · {result['state']}", 11, True)
+def _settled_report(doc, hydraulic, group, result):
+    heading = _p(doc, f"{group} 回路完全失压 · {result['state']}", 11, True)
     if 'per_suspension_kN' not in result:
         return
     heading.paragraph_format.keep_with_next = True
-    rows = [[f'{group} 回路单悬架',f'{load:.2f}','—',
-             '超载' if group in result['overloaded_circuits'] else '恢复承压' if group in result['reengaged_circuits'] else '—']
-            for group,load in result['per_suspension_kN'].items()]
-    rows.extend([f"限位 {p['axle']} 轴 / {p['column']} 列",f"{p['force_kN']:.2f}",f"{p['compression_mm']:.2f}",
-                 '超载' if p in result['overloaded_stops'] else '—'] for p in result['contacts'])
-    _table(doc,rows,header=['支承位置','法向静载 / kN','限位压缩 / mm','状态'])
-    reference = '首触后附加转角' if result['reference']=='first_contact' else '相对运输姿态转角'
-    _p(doc, f"限位合计 {result['total_stops_kN']:.2f} kN，最小边线余量 {result['margin_m']*1000:.1f} mm，"
-            f"{reference} {result['tilt_deg']:.3f}°。", 11)
+    supports = list(settled_supports(hydraulic,result))
+    rows = [[row['name'],row['count'] if row['count'] is not None else '—',
+             f"{row['unit_load_kN']:.2f}" if row['unit_load_kN'] is not None else '—',
+             f"{row['force_kN']:.2f}", f"{row['compression_mm']:.2f}" if row['compression_mm'] is not None else '—',
+             row['status']] for row in supports]
+    _table(doc,rows,header=['支承位置','悬架数','单悬架 / kN','合力 / kN','限位压缩 / mm','状态'])
+    total = math.fsum(row['force_kN'] for row in supports)
+    _p(doc, f"法向力合计 {total:.2f} kN，目标法向力 {hydraulic['normal_kN']:.2f} kN。", 11)
+    if 'support_m' in result:
+        reference = '首触后附加转角' if result['reference']=='first_contact' else '相对运输姿态转角'
+        _p(doc, f"限位合计 {result['total_stops_kN']:.2f} kN，最小边线余量 {result['margin_m']*1000:.1f} mm，"
+                f"{reference} {result['tilt_deg']:.3f}°。求解力矩残差 {result['moment_residual_kNm']:.3g} kN·m。", 11)
 
 
 def _report_route_loads(doc, road, groups):

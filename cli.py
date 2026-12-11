@@ -15,7 +15,7 @@ def main():
     export.add_argument('model', help='.stab_model 或 JSON 文件')
     from backend.export import EXPORT_KINDS
     export.add_argument('--type', choices=EXPORT_KINDS, required=True)
-    export.add_argument('--circuit', choices=tuple('ABCD'), help='失压图纸仅输出指定回路')
+    export.add_argument('--circuit', choices=tuple('ABCD'), help='指定失压图纸或静载明细的回路')
     export.add_argument('--section', type=int, help='力学工况图的路段序号，从 1 开始')
     export.add_argument('-o', '--output', required=True, help='输出文件路径')
     supports = sub.add_parser('convert-supports', help='换算旧资料的托架坐标并另存模型')
