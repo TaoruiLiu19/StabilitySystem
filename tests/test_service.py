@@ -247,6 +247,43 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(data['cargo_x_m'],5.)
         self.assertEqual(data['fields'],{'beam_front_m':4.,'beam_rear_m':7.,'beam_extra_supports':''})
 
+    def test_step_checks_use_only_entered_groups_and_share_calculation_constraints(self):
+        def post(path, model):
+            return urlopen(Request(self.url+'/api/'+path,data=json.dumps(model).encode()))
+
+        manual = {'manual':True,'b_m':2,'mp_xA':1000,'mp_yA':0,
+                  'mp_xB':-1000,'mp_yB':-1000,'mp_xC':-1000,'mp_yC':1000}
+        with post('manual-layout-check',manual) as response:
+            self.assertTrue(json.load(response)['valid'])
+        for changes, expected in (
+            ({'mp_xC':-900},'须对称'), ({'b_m':2.5},'与挂车纵列距一致'),
+            ({'mp_xA':-1000},'不能共线'),
+        ):
+            with self.subTest(manual=changes):
+                with self.assertRaises(HTTPError) as error:
+                    post('manual-layout-check',{**manual,**changes})
+                with error.exception as response:
+                    self.assertEqual(response.code,400)
+                    self.assertIn(expected,json.load(response)['error'])
+
+        file = ROOT/'examples'/'练习_三纵列_三回路.stab_model'
+        complete = json.loads(file.read_text(encoding='utf-8-sig'))
+        beam = {key:value for key,value in complete.items() if not key.startswith('tan_')}
+        with post('beam-input-check',beam) as response:
+            self.assertTrue(json.load(response)['valid'])
+        beam['suspension_grid'] = ['AAA','AAA','BB-','B-C']
+        with self.assertRaises(HTTPError) as error:
+            post('beam-input-check',beam)
+        with error.exception as response:
+            self.assertEqual(response.code,400)
+            message = json.load(response)['error']
+        self.assertIn('第 3 条轴线',message)
+        self.assertIn('净扭矩',message)
+        with self.assertRaises(ValueError) as full:
+            calculate({**complete,**beam})
+        self.assertEqual(str(full.exception),message)
+        self.assertIn('hydraulic',calculate({**complete,**beam,'beam_enabled':False})['results'])
+
     @unittest.skipUnless(importlib.util.find_spec('matplotlib'), 'matplotlib not installed')
     def test_section_drawing_query_uses_the_selected_route(self):
         from PIL import Image

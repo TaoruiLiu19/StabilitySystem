@@ -72,6 +72,8 @@ h1{font-size:24px;margin:3px 0 4px}
 .field small{font-size:11px;margin-top:4px;line-height:1.5}
 .form-footer{padding:10px 20px;font-size:11px;flex-shrink:0}
 .form-footer .button{padding:7px 12px;font-size:12px}
+#step-check-status{color:#476585;line-height:1.45;text-align:center}
+.page-error:focus-visible{outline:2px solid #2b6cb9;outline-offset:2px}
 .guide-column{min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px}
 .guide-card{padding:11px 13px;border-radius:10px}
 .guide-kicker{font-size:9.5px}

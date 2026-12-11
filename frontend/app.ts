@@ -154,6 +154,10 @@ function isRequired(field: Field): boolean { return !OPTIONAL_KEYS.has(field[0])
 const signedKeys = new Set(['tan_gamma_pct','tan_alpha_pct','xg_mm','yg_mm','beam_cargo_xg_mm','beam_camber_mm','route_brake_mps2',...['xA','yA','xB','yB','xC','yC'].map(x=>'mp_'+x)]);
 const zeroKeys = new Set(['H0_m','hyd_c','s_tyre_m','eps_pct','beam_front_m','collapse_gap_mm','route_wind_height_m']);
 const integerKeys = new Set(['n','n1','n2','q_tyre','i_acc']);
+function enteredNumber(key:string):number{
+ const value=model[key];
+ return String(value??'').trim()===''?NaN:Number(value);
+}
 function fieldProblem(field: Field): string {
  const [key,,type]=field, value=model[key];
  if(type==='route-section-list')return routeSectionProblem()?.message??'';
@@ -211,6 +215,13 @@ function fieldProblem(field: Field): string {
  if(!Number.isFinite(number)) return '请输入有效数字';
  if(integerKeys.has(key)&&!Number.isInteger(number)) return '请输入整数';
  if(!signedKeys.has(key) && (zeroKeys.has(key)?number<0:number<=0)) return zeroKeys.has(key)?'不能小于零':'必须大于零';
+ if(key==='H0_m'){
+   const [cargo,trailer,deck,cargoHeight,trailerHeight]=['m1_t','m2_t','d_m','hg_m','H2_m'].map(enteredNumber);
+   if(cargo>0&&trailer>0&&(cargo*(deck+cargoHeight)+trailer*trailerHeight)/(cargo+trailer)<=number)
+    return '稳定面须低于车货组合重心，请核对各项高度的起算位置';
+ }
+ if(key==='dmin_m'&&enteredNumber('d_m')-number+enteredNumber('s_tyre_m')<=0)
+  return '车板高度减去最低高度再加轮胎下沉量，须大于零';
  if(key==='n' && explicitLayout() && (number<2||number>80))return '须在 2 至 80 条轴线之间';
  if(key==='yg_mm' && !explicitLayout() && number!==0) return '当前仅支持 0';
  if(key==='n2' && Number(model.n)>0 && Number(model.n1)>0 && Number(model.n1)+number!==Number(model.n))return '两组轴数之和应等于总轴数';
@@ -259,6 +270,8 @@ async function openInputPage(target: number){
       page=index;
       if(!validatePage())return;
       if(index===3&&explicitLayout()&&!(await verifyLayout(request,false)))return;
+      if(index===3&&!explicitLayout()&&model.manual===true&&!(await checkInputStep(request,index,'manual-layout-check')))return;
+      if(index===4&&model.beam_enabled===true&&!(await checkInputStep(request,index,'beam-input-check')))return;
     }
   }
   invalidKeys=new Set();
@@ -266,6 +279,30 @@ async function openInputPage(target: number){
   page=target;
   render();
   scheduleRecovery();
+}
+async function checkInputStep(request:number,step:number,check:'manual-layout-check'|'beam-input-check'):Promise<boolean>{
+ const current=revision, status=$('#step-check-status');
+ const active=()=>request===navigationId&&current===revision&&page===step&&!overviewMode;
+ const beam=check==='beam-input-check';
+ status.textContent=beam?'正在检查托架和车架参数…':'正在检查手工编点…';
+ try{
+  const response=await fetch('/api/'+check,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(model)});
+  const data=await response.json();
+  if(!active())return false;
+  if(!response.ok)throw Error(friendlyError(data.error||'输入检查未通过'));
+  return true;
+ }catch(error){
+  if(!active())return false;
+  const box=$('#page-error');
+  const message=error instanceof TypeError?'无法连接计算服务，请重试。':String(error.message||error);
+  const layoutConflict=beam&&/净扭矩|手工合力位置/.test(message);
+  box.textContent=layoutConflict?message.replace(/。$/,'')+'。请返回「支承与编点」核对布置。只需校核稳定性时，可关闭本页的挂车受力计算。':message;
+  box.hidden=false;
+  box.focus();
+  return false;
+ }finally{
+  if(active())status.textContent='';
+ }
 }
 function validateAll(): number {
   for(let i=0;i<fields.length;i++){
@@ -608,6 +645,7 @@ function renderOverview(){
   $('.form-footer').hidden=true;$('#page-error').hidden=true;
 }
 function render(){
+  $('#step-check-status').textContent='';
   renderPracticeNotice();
   if(overviewMode){$('#current-project').textContent=model.case_name||'未命名项目';renderOverview();return}
   const pages=availablePages(), step=pages.indexOf(page)+1, next=pages[step];
@@ -676,6 +714,7 @@ $('#form').oninput=e=>{
   if(key==='collapse_gap_mm')document.querySelectorAll<HTMLInputElement>('[data-stop-station]').forEach(input=>input.placeholder=e.target.value||'—');
  }
  invalidate();
+ $('#step-check-status').textContent='';
  const layoutPreview=$('#layout-preview');
  if(layoutPreview){layoutPreview.hidden=true;$('#layout-check-status').textContent=''}
  const visible=visibleFields(fields[page]);

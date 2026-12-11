@@ -12,6 +12,7 @@ from config import TABLE_3_2_MU_S, TABLE_3_4_WIND, TERRAIN_DESC
 NUMBERS = 'm1_t cargo_L cargo_W cargo_H hg_m m2_t d_m H2_m H0_m a_m b_m Nmax_kN D_mm hyd_c hyd_lambda dmin_m s_tyre_m q_tyre Kp_mm_per_kN tyre_rated_kN p0_MPa V0_L i_acc Mj_kNm mu_road r_m tan_gamma_pct tan_alpha_pct eps_pct k1 k2 kc xg_mm yg_mm'.split()
 INTEGERS = 'n n1 n2'.split()
 NONPOSITIVE_ALLOWED = set('H0_m hyd_c s_tyre_m tan_gamma_pct tan_alpha_pct eps_pct xg_mm yg_mm'.split())
+STANDARD_MODES = ('三点·一点在前两点在后', '三点·两点在前一点在后')
 
 def _case_metadata(model):
     case = {key: str(model.get(key, '—')) for key in ('case_name', 'case_section', 'case_date', 'case_author')}
@@ -56,7 +57,7 @@ def parse_model(model):
         if key not in model:
             raise ValueError(f'{key}: 缺少参数')
         p[key] = model[key]
-    if p['mode'] not in ('三点·一点在前两点在后', '三点·两点在前一点在后'):
+    if p['mode'] not in STANDARD_MODES:
         raise ValueError('目前仅支持两种三点支承；四点支承与长货车组尚未完成验证')
     if p['shape'] not in TABLE_3_2_MU_S or p['terrain'] not in TERRAIN_DESC:
         raise ValueError('货物截面形状或地面粗糙度类别无效')
@@ -68,21 +69,11 @@ def parse_model(model):
         raise ValueError('组合重心必须高于稳定面，请检查高度参数')
     try:
         p['wind_level'] = int(str(model['wind_level']).replace('级', ''))
-        p['manual_points'] = {k: float(model['mp_'+k]) for k in ('xA','yA','xB','yB','xC','yC')} if model.get('manual') else None
     except (KeyError, ValueError, TypeError):
-        raise ValueError('风级或手工编点参数无效') from None
+        raise ValueError('风力等级无效') from None
     if p['wind_level'] not in TABLE_3_4_WIND:
         raise ValueError('风力等级不在支持范围内')
-    if p['manual_points'] and not all(math.isfinite(v) for v in p['manual_points'].values()):
-        raise ValueError('手工编点坐标必须为有限数字')
-    if p['manual_points']:
-        mp = p['manual_points']
-        if abs(mp['yA']) > 1e-6 or abs(mp['xB'] - mp['xC']) > 1e-6 or abs(mp['yB'] + mp['yC']) > 1e-6 or mp['yC'] <= 0:
-            raise ValueError('当前几何公式仅支持对称三点布置：yA=0、xB=xC、yB=-yC 且 yC>0')
-        if abs(mp['yC'] * 2 - p['b_m'] * 1000) > 1e-6:
-            raise ValueError('手工编点的 B、C 间距必须与挂车纵列距一致')
-        if abs(mp['xA'] - mp['xC']) < 1e-6:
-            raise ValueError('手工编点不能共线')
+    p['manual_points'] = _manual_support_points(model, p['b_m']) if model.get('manual') else None
     p['switches'] = {'beta1_mode': model.get('beta1_mode', '原书口径'), 'eval_boundary': model.get('eval_boundary', '原书口径')}
     if any(v not in ('原书口径', '严格口径') for v in p['switches'].values()):
         raise ValueError('计算口径无效')
@@ -104,6 +95,58 @@ def _layout_dimensions(model):
     if not n.is_integer():
         raise ValueError('挂车轴数须为整数')
     return int(n), pitch
+
+def _manual_support_points(model, spacing):
+    try:
+        points = {key: float(model['mp_'+key]) for key in ('xA','yA','xB','yB','xC','yC')}
+    except (KeyError, ValueError, TypeError):
+        raise ValueError('手工编点坐标必须为有限数字') from None
+    if not all(math.isfinite(value) for value in points.values()):
+        raise ValueError('手工编点坐标必须为有限数字')
+    if (abs(points['yA'])>1e-6 or abs(points['xB']-points['xC'])>1e-6
+            or abs(points['yB']+points['yC'])>1e-6 or points['yC']<=0):
+        raise ValueError('手工编点须对称。A 点横向为 0，B、C 两点纵向相同，横向等距分居两侧，C 点在右侧。')
+    if abs(points['yC']*2-spacing*1000)>1e-6:
+        raise ValueError('手工编点的 B、C 间距必须与挂车纵列距一致')
+    if abs(points['xA']-points['xC'])<1e-6:
+        raise ValueError('手工编点不能共线。A 点纵向位置须与 B、C 两点不同。')
+    return points
+
+def check_manual_layout(model):
+    if _explicit_columns(model) is not None or model.get('manual') is not True:
+        raise ValueError('此检查适用于手工输入的标准三点编点')
+    _manual_support_points(model,_hydraulic_number(model,'b_m','左右纵列距'))
+    return {'valid':True}
+
+def check_beam_input(model):
+    """Run the same longitudinal analysis before later input groups are filled."""
+    from app.core.beam import calculate_beam
+    from app.core.calcstep import CalcLog
+
+    if model.get('beam_enabled') is not True:
+        raise ValueError('请先启用挂车受力与变形计算')
+    axles, pitch = _layout_dimensions(model)
+    p = {'n':axles, 'a_m':pitch, 'm1_t':_hydraulic_number(model,'m1_t','货物质量')}
+    columns = _explicit_columns(model)
+    if columns is not None:
+        layout = HydraulicLayout.from_model(model,columns,axles,pitch)
+        p['hydraulic_layout'] = layout
+        if layout.springs:
+            fields = {'m2_t':'挂车质量','xg_mm':'重心纵向偏移','yg_mm':'重心横向偏移'}
+            p.update({key:_hydraulic_number(model,key,label) for key,label in fields.items()})
+    else:
+        if model.get('manual'):
+            p['manual_points'] = _manual_support_points(model,_hydraulic_number(model,'b_m','左右纵列距'))
+        p['mode'] = model.get('mode')
+        if p['mode'] not in STANDARD_MODES:
+            raise ValueError('请选择标准三点编点方式')
+        n1 = _hydraulic_number(model,'n1','一点组轴数')
+        n2 = _hydraulic_number(model,'n2','两点组轴数')
+        if not (n1.is_integer() and n2.is_integer() and n1+n2==axles):
+            raise ValueError('两组轴数须为正整数，且合计等于总轴数')
+        p.update(n1=int(n1), n2=int(n2))
+    calculate_beam(p,model,CalcLog())
+    return {'valid':True}
 
 def preview_hydraulic_layout(model):
     columns = _explicit_columns(model)

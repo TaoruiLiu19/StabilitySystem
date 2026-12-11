@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from app.route_table import parse_route_table, route_table_template
-from app.service import calculate, preview_hydraulic_layout
+from app.service import calculate, check_beam_input, check_manual_layout, preview_hydraulic_layout
 from app.training import read_lessons
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -66,6 +66,7 @@ class Handler(BaseHTTPRequestHandler):
         from backend.export import CAD_EXPORT_KINDS, EXPORT_KINDS
         target = urlparse(self.path)
         calculations = {'/api/calculate': calculate, '/api/layout-preview': preview_hydraulic_layout,
+                        '/api/manual-layout-check': check_manual_layout, '/api/beam-input-check': check_beam_input,
                         '/api/beam-support-conversion': convert_support_coordinates}
         allowed = calculations.keys() | {'/api/route-table'} | {f'/api/export/{kind}' for kind in EXPORT_KINDS}
         if target.path not in allowed:
