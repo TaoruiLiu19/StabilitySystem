@@ -79,8 +79,8 @@ def prepare_and_restart(mode):
 
 def main(mode):
     mode = mode.lower()
-    if mode not in ('launch', 'check', 'prepare', 'verify', 'prepared', 'launch-ready'):
-        print('请使用 start.bat，或指定 check、prepare、verify。')
+    if mode not in ('launch', 'check', 'prepare', 'verify', 'verify-desktop', 'prepared', 'launch-ready'):
+        print('请使用 start.bat，或指定 check、prepare、verify、verify-desktop。')
         return 1
     if sys.platform != 'win32':
         print('桌面窗口需要 Windows。命令行计算可从 cli.py 启动。')
@@ -103,7 +103,7 @@ def main(mode):
         if mode in ('launch-ready', 'prepared'):
             print('安装后仍有组件无法加载。请按上方错误检查 Python 环境与单位的软件配置。')
             return 1
-        if mode in ('check', 'verify'):
+        if mode in ('check', 'verify', 'verify-desktop'):
             print('请运行 start.bat prepare 安装所需组件。')
             return 1
         try:
@@ -117,6 +117,13 @@ def main(mode):
     if mode == 'verify':
         return subprocess.run([sys.executable, '-B', '-X', 'utf8', str(ROOT / 'tools' / 'verify_delivery.py')],
                               cwd=ROOT).returncode
+    if mode == 'verify-desktop':
+        try:
+            return subprocess.run([sys.executable, '-B', '-X', 'utf8', str(ROOT / 'tools' / 'verify_desktop.py')],
+                                  cwd=ROOT, timeout=100).returncode
+        except subprocess.TimeoutExpired:
+            print('桌面验收超时，请检查 Windows 会话、WebView2 或本机回环连接。')
+            return 1
     sys.path.insert(0, str(ROOT))
     import desktop
 

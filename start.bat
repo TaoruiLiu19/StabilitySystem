@@ -5,7 +5,7 @@ pushd "%~dp0" || exit /b 1
 title 稳行 · 大件运输稳定性工作台
 
 if /i "%~1"=="build" goto :build
-if not "%~1"=="" if /i not "%~1"=="check" if /i not "%~1"=="prepare" if /i not "%~1"=="verify" goto :usage
+if not "%~1"=="" if /i not "%~1"=="check" if /i not "%~1"=="prepare" if /i not "%~1"=="verify" if /i not "%~1"=="verify-desktop" goto :usage
 
 set "WENXING_PY="
 set "WENXING_PY_ARGS="
@@ -48,7 +48,7 @@ if errorlevel 1 goto :fail
 goto :done
 
 :usage
-echo 用法：start.bat [check ^| prepare ^| verify ^| build]
+echo 用法：start.bat [check ^| prepare ^| verify ^| verify-desktop ^| build]
 goto :fail
 
 :done

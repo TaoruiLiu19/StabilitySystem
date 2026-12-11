@@ -21,6 +21,7 @@
 | `start.bat check` | 检查 Python、WebView2、运行依赖和界面文件，输出结果后退出。 |
 | `start.bat prepare` | 检查并按需安装项目依赖，完成后退出。 |
 | `start.bat verify` | 逐个验收内置算例，核对练习对照值、复算与文件清单，并检查 PNG 解码、DXF 尺寸与 Word 插图的一致性。 |
+| `start.bat verify-desktop` | 在 Windows 验收首用流程、模型保存和重算、图纸导出及复核 ZIP。 |
 | `start.bat build` | 开发者编译 TypeScript，需 Node.js 和 npm。 |
 
 桌面运行依赖包含出图组件。仅使用命令行导出时，也可单独安装 `requirements-export.txt`。
@@ -83,4 +84,4 @@ python cli.py import-route-table "模型.stab_model" "勘测路段.csv" --mode r
 
 ## 开发和验证
 
-`frontend/app.ts` 是界面源代码，`frontend/app.js` 是已编译的运行文件；修改 TypeScript 后用 Node.js 和 npm 运行 `npm install`、`npm run build`。`frontend/docs.js` 是内置到「设置 · 计算依据」中的教材整理稿，先运行 `python -m pip install -r requirements-docs.txt` 安装文档构建依赖，再运行 `python tools/build_docs.py` 从 `docs/*.md` 生成，改动文档后需重新运行并一并提交。`desktop.py` 管理窗口和本地服务生命周期；`backend/server.py` 是本地 HTTP 适配层，`app/service.py` 负责校验和数据转换，`app/core/` 保留计算核心。运行 `python -m unittest discover -s tests -v` 验证服务和示例，`python verify.py` 复算原书例题。Windows 终端如遇字符编码问题，可先设置 `$env:PYTHONIOENCODING="utf-8"`。
+代码结构、界面构建和验收步骤见 [开发与交付验收](docs/开发说明.md)。运行 `python -B -X utf8 -m unittest discover -s tests -q` 验证服务和示例，运行 `python -B -X utf8 verify.py` 复算教材标准三点算例。
