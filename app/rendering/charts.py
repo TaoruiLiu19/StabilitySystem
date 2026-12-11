@@ -356,11 +356,16 @@ def draw_hydraulic_loads(result, path, dpi=CHART_DPI):
         return
     circuits = hydraulic['circuits']
     fig, ax = plt.subplots(figsize=(9, 4.5), dpi=dpi)
-    for field, offset, color, label in (
-        ('level_per_suspension_kN', -.18, '#a4bada', '水平'),
-        ('route_per_suspension_kN', .18, '#245fa8', '给定坡面'),
+    unavailable = []
+    for phase, offset, color, label in (
+        ('level', -.18, '#a4bada', '水平'),
+        ('route', .18, '#245fa8', '给定坡面'),
     ):
-        bars = ax.bar([i+offset for i in range(len(circuits))], [c[field] for c in circuits],
+        if hydraulic['states'][phase]=='支承范围外':
+            unavailable.append(label)
+            continue
+        bars = ax.bar([i+offset for i in range(len(circuits))],
+                      [max(0.,c[f'{phase}_per_suspension_kN']) for c in circuits],
                       width=.32, color=color, label=label, zorder=3)
         ax.bar_label(bars, fmt='%.1f', padding=3, color='#263f60')
     ax.set_xticks(range(len(circuits)), [f"{c['group']} 回路 · {c['count']} 个悬架" for c in circuits])
@@ -368,6 +373,8 @@ def draw_hydraulic_loads(result, path, dpi=CHART_DPI):
     ax.axhline(0, color='#687c99', linewidth=.8)
     ax.set_ylabel('单悬架法向荷载 / kN')
     ax.set_title('液压回路静载', loc='left', fontweight='bold', color='#173b68')
+    if unavailable:
+        ax.set_title('、'.join(unavailable)+'工况支承范围外', loc='right', color='#a34639', fontsize=9)
     ax.grid(axis='y', color='#d9e4f0', zorder=0)
     ax.margins(y=.18)
     ax.legend(frameon=False, loc='upper center', bbox_to_anchor=(.5, -.12), ncol=3)

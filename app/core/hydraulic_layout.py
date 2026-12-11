@@ -104,6 +104,46 @@ class ThreeCircuitEquilibrium:
         return result
 
 
+def _axle_loads(layout, circuits, states, weight, normal, limit):
+    phases = {'level':weight,'route':normal}
+    by_group = {item['group']:item for item in circuits}
+
+    def point_load(group, phase):
+        if group==OFF:
+            return {'force_kN':0.,'state':'停用'}
+        if states[phase]=='支承范围外':
+            return {'force_kN':None,'state':'支承范围外'}
+        load = max(0.,by_group[group][f'{phase}_per_suspension_kN'])
+        state = ('超过额定载荷' if load>limit+1e-9*phases[phase] else
+                 '卸载' if load<=1e-8 else '承压')
+        return {'force_kN':load,'state':state}
+
+    rows = []
+    for axle, (x, assigned) in enumerate(zip(layout.station_x,layout.grid),1):
+        cells = [{'group':group if group!=OFF else None,
+                  **{phase:point_load(group,phase) for phase in phases}} for group in assigned]
+        totals = {}
+        for phase in phases:
+            loads = [cell[phase]['force_kN'] for cell in cells]
+            totals[phase] = {'force_kN':None if None in loads else math.fsum(loads)}
+        rows.append({'axle':axle,'x_m':x,'enabled':sum(group!=OFF for group in assigned),'cells':cells,**totals})
+    return {'columns_m':layout.column_y,'rows':rows,
+            'target_kN':phases,'total_kN':{phase:None if states[phase]=='支承范围外' else
+                                        math.fsum(row[phase]['force_kN'] for row in rows) for phase in phases}}
+
+
+def _force_label(value):
+    return f'{max(0.,value):.2f} kN' if value is not None else '无有效静载'
+
+
+def _circuit_statement(circuit, states):
+    level = None if states['level']=='支承范围外' else circuit['level_kN']
+    route = None if states['route']=='支承范围外' else circuit['route_kN']
+    unit = None if route is None else circuit['route_per_suspension_kN']
+    return (f"{circuit['group']} 回路：水平 {_force_label(level)}，"
+            f"给定坡面 {_force_label(route)}，坡面单悬架 {_force_label(unit)}")
+
+
 def calculate_hydraulic_layout(p):
     layout = p['hydraulic_layout']
     eq = layout.equilibrium()
@@ -137,6 +177,7 @@ def calculate_hydraulic_layout(p):
     for label, shares, force, point in (('level',level,weight,(x,y)),('route',route,normal,(projected_x,projected_y))):
         state = suspension_state(eq,point,shares,force,limit)
         states[label] = '静载满足' if state == SUPPORT_OK else state
+    axle_loads = _axle_loads(layout,circuits,states,weight,normal,limit)
     road = (calculate_route_loads(p['route_loads'],eq,mass,height,(plan_x,plan_y),normal,
                                   (projected_x,projected_y),limit) if p.get('route_loads') else None)
     sections = (calculate_route_sections(p['route_sections'],eq,mass,weight,height,(x,y),footprint,limit)
@@ -164,8 +205,12 @@ def calculate_hydraulic_layout(p):
                           for key,spring in layout.springs.items()),
                 note='回路只受压。卸载后将反力置零，并在剩余支承间重新分配。',block=block)
     log.add('—', '回路反力与单悬架负载', '总反力等于总法向荷载，各回路力矩等于重心投影力矩',
-            '\n'.join(f"{c['group']} 回路：水平 {c['level_kN']:.2f} kN，给定坡面 {c['route_kN']:.2f} kN，每悬架 {c['route_per_suspension_kN']:.2f} kN" for c in circuits),
-            note=f'单悬架额定载荷 {limit:.2f} kN。负反力仅用于识别支承范围外工况。', block=block)
+            '\n'.join(_circuit_statement(c,states) for c in circuits),
+            note=f'单悬架额定载荷 {limit:.2f} kN。支承范围外的工况无有效静载可供校核。', block=block)
+    log.add('—', '各轴线法向力', '按编点将回路单悬架载荷分配到启用位置。同一轴线的悬架载荷相加，停用位置载荷为零。',
+            '\n'.join(f"第 {row['axle']} 轴线 · 水平 {_force_label(row['level']['force_kN'])} · "
+                      f"给定坡面 {_force_label(row['route']['force_kN'])}" for row in axle_loads['rows']),
+            note='额定值校核以单悬架为单位。', block=block)
     log.add('—', '单方向几何临界角', '临界角 = arctan(投影到该方向支承边界的距离 / 重心高度)',
             '\n'.join(f"{entry['direction']}：{entry['angle_deg']:.2f}°（{entry['unloads']} 回路卸载）"
                       for entry in geometry if entry['angle_deg'] is not None),
@@ -254,7 +299,8 @@ def calculate_hydraulic_layout(p):
         warnings.append('本次仅进行失压静态筛查。开启塌点机械限位并提供下沉量后，可计算首次接触。')
     return {'results': {
         'hydraulic': {
-            'columns': len(layout.column_y), 'circuits': circuits, 'height_m': height, 'footprint_m': footprint,
+            'columns': len(layout.column_y), 'circuits': circuits, 'axle_loads': axle_loads,
+            'height_m': height, 'footprint_m': footprint,
             'projected_x_m': projected_x, 'projected_y_m': projected_y, 'normal_kN': normal,
             'limit_kN': limit, 'states': states, 'geometry': geometry, 'loss_distance_m': failure,
             'failure_cases': failure_cases,

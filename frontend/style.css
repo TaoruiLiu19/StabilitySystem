@@ -380,6 +380,26 @@ body:not(.results-mode) .input-workspace{flex:1;min-height:0}
 .settled-reactions .settled-balance{color:#214f81;background:#f7faff;border-bottom:1px solid #e6edf6}
 .settled-actions{display:flex;align-items:center;gap:7px 15px;flex-wrap:wrap;padding:4px 14px 9px}
 .settled-export-status:empty{display:none}
+.axle-load-panel{margin:14px 0;border:1px solid #dce8f5;border-radius:9px;background:#f7faff;color:#284f76}
+.axle-load-panel summary{cursor:pointer;padding:10px 12px;font-weight:700}
+.axle-load-panel summary span{margin-left:8px;color:#52708e;font-size:11.5px;font-weight:400}
+.axle-load-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:0 12px 9px}
+.axle-load-tools select{margin-left:5px;padding:6px 8px;border:1px solid #cbdbee;border-radius:6px;background:#fff;color:#284f76}
+.axle-load-tools button{margin-left:auto}
+#axle-load-phase-status{color:#a34235;font-size:12px}
+#axle-load-phase-status:empty,.axle-load-note:empty{display:none}
+.axle-load-scroll{overflow:auto;margin:0 12px;border:1px solid #dce7f3;border-radius:6px;max-height:350px;background:#fff}
+.axle-load-scroll:focus-visible{outline:2px solid #2b6cb9;outline-offset:-2px}
+.axle-load-scroll table{width:100%;min-width:500px;border-spacing:0;font-size:12px;text-align:right;font-variant-numeric:tabular-nums}
+.axle-load-scroll :is(th,td){padding:6px 9px;border-bottom:1px solid #e4edf7;white-space:nowrap}
+.axle-load-scroll thead th{position:sticky;top:0;background:#edf4fc}
+.axle-load-scroll th:first-child{text-align:left}
+.axle-load-scroll small{display:block;color:#526b86;font-weight:400;font-size:10px}
+.axle-load-scroll .axle-load-over,.axle-load-scroll .axle-load-over small{background:#fff4ec;color:#9c422f}
+.axle-load-scroll .axle-load-off{color:#748598;background:#f6f8fa}
+.axle-load-scroll tfoot,.axle-load-total{font-weight:700}
+.axle-load-scroll tfoot th,.axle-load-scroll tfoot td{background:#edf4fc;border-bottom:0}
+.axle-load-note{margin:0;padding:7px 12px;color:#546e89;font-size:11.5px}
 @media(max-width:1070px){.collapse-cards{grid-template-columns:1fr}}
 @media(max-width:860px){.collapse-cards.four-collapse-cards{grid-template-columns:1fr}}
 @media(max-width:1050px){.hydraulic-detail{grid-template-columns:1fr;gap:0}}

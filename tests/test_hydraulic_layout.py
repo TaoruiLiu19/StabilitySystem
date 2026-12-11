@@ -1,9 +1,11 @@
+import csv
 import io
 import importlib.util
 import json
 import math
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from app.service import calculate
@@ -62,6 +64,36 @@ class HydraulicLayoutTests(unittest.TestCase):
         for got,expected in zip(axle,(313.6,0,235.2,235.2)):
             self.assertAlmostEqual(got,expected)
 
+    def test_axle_trace_uses_gross_load_and_preserves_known_zero_when_unsupported(self):
+        model = example('四')
+        h = calculate(model)['results']['hydraulic']
+        data = h['axle_loads']
+        normal = 980 / math.sqrt(1+.04**2+.05**2)
+        front = normal*(1.5+.1)/3.75
+        self.assertEqual([row['enabled'] for row in data['rows']], [4,0,4,4])
+        for row,expected in zip(data['rows'], (front,0.,(normal-front)/2,(normal-front)/2)):
+            self.assertAlmostEqual(row['route']['force_kN'],expected)
+        self.assertAlmostEqual(data['total_kN']['level'],980.)
+        self.assertAlmostEqual(data['total_kN']['route'],normal)
+        self.assertAlmostEqual(sum(row['route']['force_kN']*row['x_m'] for row in data['rows']),normal*.1)
+        self.assertAlmostEqual(sum(cell['route']['force_kN']*y for row in data['rows']
+                                   for cell,y in zip(row['cells'],data['columns_m'])),normal*.125)
+        records = list(csv.DictReader(io.StringIO(render(model,'axle_csv').decode('utf-8-sig'))))
+        self.assertAlmostEqual(float(records[-1]['给定坡面法向力 / kN']),normal)
+        self.assertEqual({record['给定坡面状态'] for record in records if record['轴线']=='2' and record['纵列'].isdigit()},
+                         {'停用'})
+
+        model.update(beam_enabled=False,yg_mm=3000)
+        h = calculate(model)['results']['hydraulic']
+        data = h['axle_loads']
+        self.assertIsNone(data['total_kN']['route'])
+        self.assertIsNone(data['rows'][0]['cells'][0]['route']['force_kN'])
+        self.assertEqual(data['rows'][1]['route']['force_kN'],0.)
+        records = list(csv.DictReader(io.StringIO(render(model,'axle_csv').decode('utf-8-sig'))))
+        self.assertEqual(records[0]['给定坡面法向力 / kN'],'')
+        self.assertEqual(records[0]['给定坡面状态'],'支承范围外')
+        self.assertEqual(records[5]['给定坡面法向力 / kN'],'0.0')
+
     def test_support_boundary_and_invalid_circuits(self):
         model = example('四')
         model.update(beam_enabled=False, suspension_limit_kN=10)
@@ -77,6 +109,17 @@ class HydraulicLayoutTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'至少启用'):
             calculate(model)
 
+    @unittest.skipUnless(importlib.util.find_spec('matplotlib'), 'matplotlib not installed')
+    def test_static_chart_omits_load_bars_outside_the_support_polygon(self):
+        from matplotlib.axes import Axes
+
+        model = example('四')
+        model.update(beam_enabled=False,yg_mm=3000)
+        with patch.object(Axes,'bar',autospec=True,side_effect=Axes.bar) as bars:
+            chart = render(model,'forces')
+        self.assertTrue(chart.startswith(b'\x89PNG\r\n\x1a\n'))
+        bars.assert_not_called()
+
     @unittest.skipUnless(all(importlib.util.find_spec(name) for name in ('ezdxf','docx','matplotlib')), 'export dependencies not installed')
     def test_cad_and_report_use_actual_suspensions(self):
         import ezdxf
@@ -91,6 +134,7 @@ class HydraulicLayoutTests(unittest.TestCase):
             self.assertIn('给定坡面：静载满足',xml)
             self.assertIn('1600.0 mm',xml)
             self.assertIn('塌点后首次机械接触',xml)
+            self.assertIn('车货合计逐轴静载',xml)
             media = [report.read(name) for name in report.namelist() if name.startswith('word/media/')]
             self.assertEqual(len(media),3)
             self.assertTrue(render(model,'collapse') in media, '独立 PNG 应与报告内的塌点图一致')

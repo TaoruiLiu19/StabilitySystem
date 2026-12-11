@@ -9,6 +9,7 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 from zlib import error as DeflateError
 
 from app.project_file import MODEL_FORMAT, MODEL_VERSION, check_project
+from app.rendering.axle_csv import AXLE_FILENAME
 from app.rendering.beam_csv import SECTION_FILENAME
 from app.rendering.settled_trace import SETTLED_FILENAME, settled_cases
 from app.service import calculate_raw, serialize_result
@@ -44,6 +45,7 @@ REVIEW_GUIDE = """稳行复核资料
 如果包含「路段工况明细.csv」，可用表格软件查看各路段及其控制工况。控制路段图纸按模型中的路段顺序编号。
 如果包含「纵梁截面明细.csv」，可按距前端位置查看弯矩、切向力和变形。
 如果包含「失压静载明细.csv」，可按失压回路复核各处支承合力、力矩与计算基准。
+如果包含「逐轴与逐悬架静载.csv」，可核对车货合计载荷在各轴线和纵列的分配。
 「计算结果.json」保留计算数据和步骤。「文件清单.json」记录导出时间、求解代码摘要和各文件 SHA-256。
 """
 
@@ -178,6 +180,8 @@ def export_review_archive(model, params, out, render):
         REPORT: render(params, out, 'report', companion_images=images),
     }
     hydraulic = out['results'].get('hydraulic')
+    if hydraulic:
+        files[AXLE_FILENAME] = render(params, out, 'axle_csv')
     if hydraulic and hydraulic.get('route_sections'):
         files['路段工况明细.csv'] = render(params, out, 'route_csv')
     if any(settled_cases(hydraulic)):

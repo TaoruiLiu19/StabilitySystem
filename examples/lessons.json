@@ -114,11 +114,14 @@
     "steps": [
       "在编点矩阵确认第二轴线全部停用，并找到第一轴线第三纵列的 120 mm 限位。",
       "计算后在车架计算过程中查看第二轴线的货物载荷。",
+      "打开「逐轴与逐悬架静载」，核对给定坡面上第二轴线为 0，第一轴线约 417.28 kN。切到水平面观察差异。",
       "打开 A 回路塌点接触图，核对首触位置、转轴和倾角。"
     ],
     "basis": "按启用悬架分配荷载，并用几何转动求首触",
     "checks": [
       {"label": "第二轴线货物载荷", "path": ["structural", "axle_loads_kN", 1], "value": 0, "unit": "kN", "digits": 0},
+      {"label": "给定坡面首轴车货合计", "path": ["hydraulic", "axle_loads", "rows", 0, "route", "force_kN"], "value": 417.28, "unit": "kN", "digits": 2},
+      {"label": "给定坡面整车法向力", "path": ["hydraulic", "axle_loads", "total_kN", "route"], "value": 978.00, "unit": "kN", "digits": 2},
       {"label": "A 回路失压首触转角", "path": ["hydraulic", "collapse", 0, "angle_deg"], "value": 1.834, "unit": "°", "digits": 3}
     ]
   },

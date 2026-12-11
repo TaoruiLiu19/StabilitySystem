@@ -1405,7 +1405,8 @@ function showHydraulicResult(r: any){
  $('#status').textContent='计算完成';
  $('#status').className='status done';
  const angleRows=h.geometry.map((entry:any)=>`<tr><th scope="row">${esc(entry.direction)}</th><td>${entry.angle_deg===null?'—':entry.angle_deg.toFixed(2)+'°'}</td><td>${esc(entry.unloads??'—')}</td></tr>`).join('');
- const circuits=h.circuits.map((c:any)=>`<tr><th scope="row">${esc(c.group)}</th><td>${c.count}</td><td>${c.x_m.toFixed(3)} / ${c.y_m.toFixed(3)}</td><td>${c.level_kN.toFixed(2)}</td><td>${c.route_kN.toFixed(2)}</td><td>${c.route_per_suspension_kN.toFixed(2)}</td></tr>`).join('');
+ const force=(value:number,phase:'level'|'route')=>h.states[phase]==='支承范围外'?'—':Math.max(0,value).toFixed(2);
+ const circuits=h.circuits.map((c:any)=>`<tr><th scope="row">${esc(c.group)}</th><td>${c.count}</td><td>${c.x_m.toFixed(3)} / ${c.y_m.toFixed(3)}</td><td>${force(c.level_kN,'level')}</td><td>${force(c.route_kN,'route')}</td><td>${force(c.route_per_suspension_kN,'route')}</td></tr>`).join('');
  $('#result').innerHTML=`<div class="result-level ${safe?'ok':'warn'}"><small>${groups.length} 回路支承静载</small><br><strong>${esc(h.states.route)}</strong><p>水平工况 ${esc(h.states.level)} · ${h.columns} 纵列 · 单悬架额定 ${h.limit_kN.toFixed(2)} kN</p></div>
   ${h.route_sections?routeSectionsSummary(h.route_sections,groups):''}
   ${screeningIssues.length?`<div class="settled-alert screening-alert"><div><strong>剩余三点筛查 · 未计机械限位</strong><ul>${screeningIssues.map((c:any)=>`<li>${esc(c.group)} 回路失压 · ${esc(c.state)}</li>`).join('')}</ul></div><a href="#fault-results">查看筛查明细</a></div>`:''}
@@ -1413,6 +1414,7 @@ function showHydraulicResult(r: any){
   ${afterContactOverload.length?`<div class="settled-alert"><strong>${afterContactOverload.map((c:any)=>esc(c.group)).join('、')} 回路完全失压后有支承超载</strong><a href="#settled-cases">查看静载明细</a></div>`:''}
   <div class="metrics"><div class="metric">组合重心高出稳定面<strong>${h.height_m.toFixed(3)} m</strong></div><div class="metric">给定坡面法向荷载<strong>${h.normal_kN.toFixed(2)} kN</strong></div><div class="metric">坡面投影 · 纵向 / 横向<strong>${h.projected_x_m.toFixed(3)} / ${h.projected_y_m.toFixed(3)} m</strong></div></div>
   <div class="support-table"><table><caption>回路合力与悬架载荷</caption><thead><tr><th scope="col">回路</th><th scope="col">启用悬架</th><th scope="col">合力坐标 / m</th><th scope="col">水平反力 / kN</th><th scope="col">坡面反力 / kN</th><th scope="col">坡面单悬架 / kN</th></tr></thead><tbody>${circuits}</tbody></table></div>
+  ${axleLoadPanel(h)}
   ${h.road_loads?roadLoadSummary(h.road_loads,groups):''}
   <div class="hydraulic-detail"><div class="support-table"><table><caption>单方向几何临界角</caption><thead><tr><th scope="col">朝向</th><th scope="col">临界角</th><th scope="col">边界时卸载回路</th></tr></thead><tbody>${angleRows}</tbody></table></div>
   ${groups.length===4?fourCircuitInputs(h.circuits):`<div class="support-table"><table><caption>单回路失压静态筛查</caption><thead><tr><th scope="col">失压回路</th><th scope="col">投影距剩余支承线段 / mm</th></tr></thead><tbody>${Object.entries<number>(h.loss_distance_m).map(([key,v])=>`<tr><th scope="row">${esc(key)}</th><td>${(v*1000).toFixed(1)}</td></tr>`).join('')}</tbody></table></div>`}</div>
@@ -1425,12 +1427,50 @@ function showHydraulicResult(r: any){
  document.querySelectorAll<HTMLButtonElement>('#result [data-export="report"]').forEach(button=>button.onclick=()=>exportFile(button));
  const routeExport=document.querySelector<HTMLButtonElement>('[data-export="route_csv"]');
  if(routeExport)routeExport.onclick=()=>exportFile(routeExport);
+ $('#axle-load-phase').onchange=(event:Event)=>{
+  const phase=(event.target as HTMLSelectElement).value as 'level'|'route';
+  $('#axle-load-phase-status').textContent=h.states[phase]==='支承范围外'?'支承范围外 · 无有效静载':'';
+  $('#axle-load-data').innerHTML=axleLoadTable(h.axle_loads,phase);
+ };
+ $('#export-axle-loads').onclick=()=>exportFile($('#export-axle-loads'));
  document.querySelectorAll<HTMLButtonElement>('#result [data-export="settled_csv"]').forEach(button=>{
   button.onclick=()=>exportFile(button,button.dataset.circuit);
  });
  document.querySelectorAll<HTMLButtonElement>('#result [data-fault-drawing]').forEach(button=>button.onclick=()=>{
   openResultPanel('drawings',{kind:button.dataset.faultDrawing as DrawingKind,circuit:button.dataset.circuit});
  });
+}
+type AxleLoadPhase = 'level'|'route';
+type SuspensionLoad = {force_kN:number|null;state:string};
+type AxleLoads = {
+ columns_m:number[];
+ rows:({axle:number;x_m:number;cells:({group:string|null}&Record<AxleLoadPhase,SuspensionLoad>)[]}
+       &Record<AxleLoadPhase,{force_kN:number|null}>)[];
+ total_kN:Record<AxleLoadPhase,number|null>;
+};
+function axleLoadPanel(hydraulic:any):string{
+ const status=hydraulic.states.route==='支承范围外'?'支承范围外 · 无有效静载':'';
+ return `<details class="axle-load-panel" data-export-scope>
+  <summary>逐轴与逐悬架静载 <span>车货合计</span></summary>
+  <div class="axle-load-tools"><label>工况 <select id="axle-load-phase"><option value="route">给定坡面</option><option value="level">水平面</option></select></label>
+   <span id="axle-load-phase-status" role="status">${status}</span>
+   <button type="button" class="button secondary" id="export-axle-loads" data-export="axle_csv">导出载荷明细</button></div>
+  <div class="axle-load-scroll" id="axle-load-data" role="region" aria-label="轴线与悬架载荷表" tabindex="0">${axleLoadTable(hydraulic.axle_loads,'route')}</div>
+  <p class="axle-load-note">坐标以车组中点为零，向前、向右为正。载荷单位 kN。</p>
+  <p class="axle-load-note" role="status" data-export-status></p></details>`;
+}
+function axleLoadTable(data:AxleLoads,phase:AxleLoadPhase):string{
+ const format=(value:number|null)=>value===null?'—':value.toFixed(2);
+ return `<table><thead><tr><th scope="col">轴线</th><th scope="col">纵向 / m</th>
+  ${data.columns_m.map((y,i)=>`<th scope="col">第 ${i+1} 纵列<small>${y.toFixed(3)} m</small></th>`).join('')}
+  <th scope="col">轴线合计</th></tr></thead><tbody>${data.rows.map(row=>`<tr>
+   <th scope="row">第 ${row.axle} 轴线</th><td>${row.x_m.toFixed(3)}</td>
+   ${row.cells.map(cell=>{
+    const load=cell[phase], risk=load.state==='超过额定载荷';
+    const label=cell.group===null?'停用':load.state==='卸载'?`${cell.group} · 卸载`:`${cell.group} 回路`;
+    return `<td class="${risk?'axle-load-over':cell.group===null?'axle-load-off':''}"><span>${format(load.force_kN)}</span><small>${label}${risk?' · 超载':''}</small></td>`;
+   }).join('')}<td class="axle-load-total">${format(row[phase].force_kN)}</td></tr>`).join('')}</tbody>
+  <tfoot><tr><th colspan="${data.columns_m.length+2}" scope="row">全车合计</th><td>${format(data.total_kN[phase])}</td></tr></tfoot></table>`;
 }
 function fourCircuitInputs(circuits: any[]): string {
  return `<div class="support-table"><table><caption>四回路支承参数</caption><thead><tr><th scope="col">回路</th><th scope="col">整组刚度 / kN/mm</th><th scope="col">支承高度差 / mm</th></tr></thead><tbody>
@@ -1622,7 +1662,7 @@ async function exportFile(button: HTMLButtonElement, circuit=''){
  const kind=button.dataset.export, snapshot=structuredClone(resultModel), current=revision;
  const message: HTMLElement = button.closest('[data-export-scope]')?.querySelector('[data-export-status]')??$('#export-message');
  const isCad=kind.endsWith('_dxf');
- const namedFiles:Record<string,string>={report:'计算报告.docx',route_csv:'路段工况明细.csv',beam_csv:'纵梁截面明细.csv',settled_csv:'失压静载明细.csv',review_zip:'复核资料.zip'};
+ const namedFiles:Record<string,string>={report:'计算报告.docx',route_csv:'路段工况明细.csv',beam_csv:'纵梁截面明细.csv',settled_csv:'失压静载明细.csv',axle_csv:'逐轴与逐悬架静载.csv',review_zip:'复核资料.zip'};
  const filename=namedFiles[kind]??drawingNames[kind.replace(/_dxf$/,'')]+(isCad?'.dxf':'.png');
  button.disabled=true;
  message.textContent=kind==='review_zip'?'正在汇集报告与图纸…':'正在生成文件…';

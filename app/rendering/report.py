@@ -319,8 +319,12 @@ def _hydraulic_report(doc, params, out, img1, img2, contact_path, failure_path, 
     _figure(doc, img1, '逐悬架编点与回路合力位置')
     _h(doc, '三、坡面静载与失压筛查')
     _p(doc, f"水平工况：{h['states']['level']}。给定坡面：{h['states']['route']}。", 11, True)
-    _table(doc, [[c['group'],c['count'],f"{c['level_kN']:.2f}",f"{c['route_kN']:.2f}",f"{c['route_per_suspension_kN']:.2f}"]
+    def load(value, phase):
+        return '—' if h['states'][phase]=='支承范围外' else f'{max(0.,value):.2f}'
+    _table(doc, [[c['group'],c['count'],load(c['level_kN'],'level'),load(c['route_kN'],'route'),
+                  load(c['route_per_suspension_kN'],'route')]
                  for c in h['circuits']], header=['回路','悬架数','水平反力 / kN','坡面反力 / kN','单悬架 / kN'])
+    _report_axle_loads(doc,h['axle_loads'])
     if h['road_loads']:
         _report_route_loads(doc,h['road_loads'],[c['group'] for c in h['circuits']])
     _figure(doc, img2, '给定坡面 · 道路工况回路载荷' if h['road_loads'] else '液压回路静载')
@@ -375,6 +379,19 @@ def _hydraulic_report(doc, params, out, img1, img2, contact_path, failure_path, 
                 _figure(doc, str(settled_path), '完全失压后支承静载')
     _h(doc, '四、计算过程')
     _calculation_steps(doc, out['steps'])
+
+
+def _report_axle_loads(doc, data):
+    _p(doc, '车货合计逐轴静载', 11, True).paragraph_format.keep_with_next = True
+    _p(doc, '轴线从车头向后编号，坐标以首尾轴线中点为零，向前为正。停用悬架的载荷为零。额定值以单悬架比较。', 10.5)
+    def display(value):
+        return '—' if value is None else f'{value:.2f}'
+
+    rows = [[row['axle'],f"{row['x_m']:+.3f}",row['enabled'],display(row['level']['force_kN']),display(row['route']['force_kN'])]
+            for row in data['rows']]
+    rows.append(['全车合计','—',sum(row['enabled'] for row in data['rows']),
+                 display(data['total_kN']['level']),display(data['total_kN']['route'])])
+    _table(doc,rows,header=['轴线','纵向坐标 / m','启用悬架数','水平面合计 / kN','给定坡面合计 / kN'])
 
 
 def _settled_report(doc, hydraulic, group, result):

@@ -11,7 +11,7 @@ CAD_EXPORT_KINDS = ('support_dxf',*(f'{kind}_dxf' for kind in (*FAULT_EXPORT_KIN
 # Single source of truth for export kinds, shared by the HTTP layer and the CLI.
 EXPORT_KINDS = (
     'support', *CAD_EXPORT_KINDS, 'geometry', 'forces', *FAULT_EXPORT_KINDS, 'report', 'route_csv', 'beam_csv', 'review_zip',
-    'settled_csv', *BEAM_EXPORT_KINDS,
+    'settled_csv', 'axle_csv', *BEAM_EXPORT_KINDS,
 )
 
 # Matplotlib's global state is not thread-safe.
@@ -51,6 +51,9 @@ def _render_calculated(params, out, kind, companion_images=None, *, circuit=None
     if kind == 'settled_csv':
         from app.rendering.settled_trace import export_settled_csv
         return export_settled_csv(out['results'].get('hydraulic'),circuit=circuit)
+    if kind == 'axle_csv':
+        from app.rendering.axle_csv import export_axle_csv
+        return export_axle_csv(out['results'].get('hydraulic'))
     try:
         from app.rendering.charts import draw_hydraulic_loads, draw_route_loads, draw_stability_3d, draw_support_plan
         from app.rendering.cad import build_support_dxf, save_dxf, preview_dxf

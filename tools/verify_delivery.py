@@ -95,6 +95,46 @@ def check_settled_table(package, hydraulic):
                 f'{group} 回路的法向力或力矩未闭合')
 
 
+def check_axle_table(package, hydraulic):
+    from app.rendering.axle_csv import AXLE_COLUMNS, AXLE_FILENAME
+    from math import fsum, isclose
+
+    require(AXLE_FILENAME in package.namelist(), '缺少逐轴与逐悬架静载 CSV')
+    with io.StringIO(package.read(AXLE_FILENAME).decode('utf-8-sig'),newline='') as stream:
+        reader = csv.reader(stream)
+        require(tuple(next(reader,[]))==AXLE_COLUMNS, '逐轴静载的表头或单位有误')
+        rows = list(reader)
+    data = hydraulic['axle_loads']
+    count = len(data['columns_m'])
+    require(len(rows)==(count+1)*len(data['rows'])+1, '逐轴静载的行数不符')
+
+    def number(value):
+        return float(value) if value else None
+
+    for index, axle in enumerate(data['rows']):
+        first = index*(count+1)
+        cells = rows[first:first+count]
+        total = rows[first+count]
+        require(total[:2]==[str(axle['axle']),'轴线合计'], '逐轴静载的轴线合计排序有误')
+        for column,(record,cell) in enumerate(zip(cells,axle['cells']),1):
+            require(record[:3]==[str(axle['axle']),str(column),cell['group'] or ''], '逐轴静载的编点与模型不一致')
+            require(number(record[4])==axle['x_m'] and number(record[5])==data['columns_m'][column-1],
+                    '悬架坐标与模型不一致')
+            for phase,offset in (('level',6),('route',8)):
+                expected = cell[phase]
+                require((number(record[offset]),record[offset+1])==(expected['force_kN'],expected['state']),
+                        '逐悬架载荷与计算结果不一致')
+        for phase,offset in (('level',6),('route',8)):
+            loads = [number(cell[offset]) for cell in cells]
+            subtotal = None if None in loads else fsum(loads)
+            require(number(total[offset])==subtotal, '轴线合计与分项载荷不一致')
+    for phase,offset in (('level',6),('route',8)):
+        total = number(rows[-1][offset])
+        require(total==data['total_kN'][phase], '全车合计与逐轴载荷结果不一致')
+        if total is not None:
+            require(isclose(total,data['target_kN'][phase],rel_tol=1e-8), '逐轴合力与目标法向荷载不平衡')
+
+
 def check_artifacts(package, result):
     from docx import Document
     from ezdxf import read
@@ -107,6 +147,7 @@ def check_artifacts(package, result):
         check_beam_table(package,result['structural'])
     hydraulic = result.get('hydraulic')
     if hydraulic:
+        check_axle_table(package,hydraulic)
         check_settled_table(package,hydraulic)
         if hydraulic.get('failure_cases'):
             expected_cad.add('失压筛查图')
