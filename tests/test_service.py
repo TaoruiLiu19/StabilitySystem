@@ -410,7 +410,12 @@ class HttpTests(unittest.TestCase):
             dims = [d.get_measurement() for d in drawing.modelspace().query('DIMENSION')]
             gaps = [float(value) * 1000 for value in model.get('column_gaps_m','').split('，')] if 'column_gaps_m' in model else []
             width = sum(gaps) if gaps else float(model['b_m'])*1000
-            expected = [(int(model['n'])-1)*float(model['a_m'])*1000, float(model['a_m'])*1000, width]
+            axles, pitch = int(model['n']), float(model['a_m'])*1000
+            expected = [(axles-1)*pitch]
+            # Two axle lines share one span and pitch annotation.
+            if axles > 2:
+                expected.append(pitch)
+            expected.append(width)
             if len(gaps)>1:
                 expected.extend(gaps)
             for actual, want in zip(dims, expected): self.assertAlmostEqual(actual, want)

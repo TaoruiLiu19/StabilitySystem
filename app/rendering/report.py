@@ -501,22 +501,27 @@ def _structural_section(doc, structural, structural_charts, heading):
         status = {None: '未校核', True: '满足', False: '不满足'}
         extremes = structural['extremes']
 
-        def positions(entries):
+        def positions(entries, include_zero=False):
             rows = []
             for entry in entries:
-                if abs(entry['value'])>1e-8:
+                if include_zero or abs(entry['value'])>1e-8:
                     rows.extend(f'{lo:.3f}–{hi:.3f}' if hi>lo else f'{lo:.3f}'
                                 for lo,hi in entry.get('regions_m',[(entry['x_m'],entry['x_m'])]))
             return '、'.join(rows) or '—'
 
         governing_shear = [entry for entry in extremes['shear']
                            if abs(abs(entry['value'])-structural['shear_kN'])<=1e-8]
-        _table(doc, [
+        peak_rows = [
             ['最大正弯矩', f"{structural['positive_moment_kNm']:.2f} kN·m", positions(extremes['moment'][:1]),status[checks['positive']]],
             ['最小负弯矩', f"{structural['negative_moment_kNm']:.2f} kN·m", positions(extremes['moment'][1:]),status[checks['negative']]],
             ['最大绝对剪力', f"{structural['shear_kN']:.2f} kN", positions(governing_shear),status[checks['shear']]],
             ['控制点变形', f"{structural['deflection_mm']:.2f} mm", positions(extremes['deflection']),status[checks['deflection']]],
-        ], header=['项目', '结果', '控制位置 / m', '限值校核'])
+        ]
+        for label, entry in zip(('线形最高点','线形最低点'),extremes.get('loaded_profile', ())):
+            peak_rows.append([label, f"{entry['value']:+.3f} mm", positions([entry],include_zero=True), '—'])
+        _table(doc, peak_rows, header=['项目', '结果', '控制位置 / m', '限值校核'])
+        if 'loaded_profile' in extremes:
+            _p(doc,'线形包含初始预拱。变形限值按弹性位移的绝对值比较。',10.5)
         _p(doc, '货物托架反力与间隙', 11, True)
         rows = []
         for index, support in enumerate(structural['supports'], 1):

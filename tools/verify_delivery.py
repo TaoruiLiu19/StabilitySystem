@@ -46,12 +46,19 @@ def check_beam_table(package, beam):
         reader = csv.reader(stream)
         require(tuple(next(reader,[]))==SECTION_COLUMNS,'纵梁截面明细的表头或单位有误')
         rows = list(reader)
-    require(len(rows)==len(beam['shear_steps']),'纵梁截面明细的截面数量不一致')
+    steps = {step['x']:step for step in beam['shear_steps']}
+    controls = {x for name in ('deflection','loaded_profile') for entry in beam['extremes'].get(name, ())
+                for region in entry['regions_m'] for x in region}
+    positions = sorted(steps.keys() | controls)
+    require(len(rows)==len(positions),'纵梁截面明细的截面数量不一致')
     points = {point['x']:point for point in beam['curve']}
-    for row,shear in zip(rows,beam['shear_steps']):
-        point = points[shear['x']]
-        expected = [shear['x'],point['moment'],shear['left_kN'],shear['right_kN'],
-                    point['deflection'],point['loaded_profile_mm']]
+    for row, x in zip(rows,positions):
+        point = points[x]
+        if x in steps:
+            left,right = steps[x]['left_kN'],steps[x]['right_kN']
+        else:
+            left = right = steps[max(position for position in steps if position<x)]['right_kN']
+        expected = [x,point['moment'],left,right,point['deflection'],point['loaded_profile_mm']]
         require(list(map(float,row))==expected, f"纵梁截面明细在 {point['x']:g} m 处与复算值不一致")
 
 
@@ -111,6 +118,9 @@ def check_artifacts(package, result):
     document = Document(io.BytesIO(report_data))
     require(document.tables and any('计算过程' in p.text for p in document.paragraphs),
             'Word 计算报告缺少参数表或计算过程')
+    if result.get('structural', {}).get('extremes', {}).get('loaded_profile'):
+        labels = {row.cells[0].text for table in document.tables for row in table.rows}
+        require({'线形最高点','线形最低点'}<=labels, 'Word 计算报告缺少加载后线形极值')
     with ZipFile(io.BytesIO(report_data)) as report:
         require(report.testzip() is None, 'Word 计算报告有损坏的内容')
         embedded = {sha256(report.read(name)).digest() for name in report.namelist()

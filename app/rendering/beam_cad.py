@@ -195,6 +195,8 @@ def _draw_response(sheet, beam, kind, x, y, length):
         sheet.line((station,y+9*u),(station,y+55*u),'GRID')
         sheet.text(f'{i*beam["length_m"]/5:.4g}',station,y+5.9*u,size=2.05,align=Align.CENTER)
     sheet.text(unit_label,x,y+59*u,size=2.45)
+    if profile:
+        sheet.text('紫虚线  加载后线形',x+length,y+59*u,size=2.15,layer='LOADED_PROFILE',align=Align.RIGHT)
     sheet.text('距前端横梁 / m',x+length/2,y+.7*u,size=2.25,align=Align.CENTER)
     for v,_ in visible_limits:
         sheet.line(plot_point(0.,v),plot_point(beam['length_m'],v),'LIMIT')
@@ -204,11 +206,15 @@ def _draw_response(sheet, beam, kind, x, y, length):
 
     data_x,data_y = x+length+14*u,y+60*u
     sheet.text('极值与校核',data_x,data_y,size=3.)
-    for i,(name,entry) in enumerate(zip(names,beam['extremes'][kind]),1):
+    entries = list(zip(names,beam['extremes'][kind]))
+    if profile:
+        entries.extend(zip(('线形最高点','线形最低点'),beam['extremes'].get('loaded_profile', ())))
+    for i,(name,entry) in enumerate(entries,1):
         value,position = entry['value'],entry['x_m']
         valid = abs(value)>tolerance
+        loaded = kind=='deflection' and i>len(names)
         regions=entry.get('regions_m',[(position,position)])
-        if valid:
+        if valid or loaded:
             for lo,hi in regions:
                 a,b = plot_point((lo+hi)/2,value)
                 if hi>lo:
@@ -220,14 +226,14 @@ def _draw_response(sheet, beam, kind, x, y, length):
         side = {'left':' · 前侧','right':' · 后侧'}.get(entry.get('side'),'')
         sign = f'{value:+.2f}' if valid else '0.00'
         sheet.text(f'{i}  {name}  {sign}',data_x,row,size=2.6,layer='EXTREME')
-        if valid:
+        if valid or loaded:
             distances = '、'.join(f'{lo:.3f}–{hi:.3f}' if hi>lo else f'{lo:.3f}' for lo,hi in regions[:2])
             suffix = f'等 {len(regions)} 处' if len(regions)>2 else ''
             description = f'距前端 {distances} m{suffix}'
             if len(regions)==1 and regions[0][0]==regions[0][1]:
                 description += side
             sheet.text(description,data_x+3*u,row-4.4*u,size=1.95 if len(description)>32 else 2.15)
-    row = data_y-(26+10*(len(names)-1))*u
+    row = data_y-(24+10*(len(entries)-1))*u
     if limits:
         for value,name in limits:
             sheet.text(f'{name}  {value:+.2f}',data_x,row,size=2.25,layer='LIMIT')
@@ -241,9 +247,6 @@ def _draw_response(sheet, beam, kind, x, y, length):
         state = '超出允许值' if not all(checks) else '所填限值均满足'
         sheet.text(state,data_x,row,size=2.45,layer='LIMIT' if not all(checks) else 'TEXT')
         row -= 5*u
-    if profile:
-        sheet.text('紫虚线  含预拱的加载后线形',data_x,row,size=2.1,layer='LOADED_PROFILE')
-        row -= 4.5*u
     if len(visible_limits)<len(limits):
         sheet.text('超出图域的限值见上表',data_x,row,size=2.,layer='LIMIT')
 

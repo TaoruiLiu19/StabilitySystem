@@ -154,6 +154,23 @@
       {"label": "跨中弹性位移", "path": ["structural", "deflection_mm"], "value": -278.60, "unit": "mm", "digits": 2}
     ]
   },
+  "练习_预拱与加载后线形": {
+    "title": "两轴挂车 · 预拱与加载后线形",
+    "category": "挂车受力与变形",
+    "intro": "对照加载前的初始线形、货物引起的弹性位移和加载后线形。",
+    "steps": [
+      "在「挂车受力与变形」确认跨中预拱为 −3 mm，允许变形为 2.5 mm。",
+      "计算后打开「车架分析」，比较跨中的最大弹性位移与两处线形最低点。",
+      "点击最低点旁的「定位截面」，核对截面两侧切向力一致。再打开变形图和截面 CSV。"
+    ],
+    "basis": "跨中集中力的简支梁解析解叠加抛物线初始线形",
+    "checks": [
+      {"label": "跨中弹性位移", "path": ["structural", "deflection_mm"], "value": 2.756, "unit": "mm", "digits": 3},
+      {"label": "加载后线形最低值", "path": ["structural", "extremes", "loaded_profile", 1, "value"], "value": -0.358, "unit": "mm", "digits": 3},
+      {"label": "前侧线形最低点距前端", "path": ["structural", "extremes", "loaded_profile", 1, "regions_m", 0, 0], "value": 0.677, "unit": "m", "digits": 3},
+      {"label": "后侧线形最低点距前端", "path": ["structural", "extremes", "loaded_profile", 1, "regions_m", 1, 0], "value": 2.323, "unit": "m", "digits": 3}
+    ]
+  },
   "练习_四托架_两段纵梁加强": {
     "title": "四托架 · 两段纵梁加强",
     "category": "挂车受力与变形",

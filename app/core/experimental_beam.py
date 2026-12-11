@@ -60,17 +60,29 @@ def solve_piecewise_beam(length, loads, segments, camber=None):
         m0=moment(x0); v=sum(f for p,f in forces if p<=x0)
         _,theta,y0=states[i]
         elastic=y0+theta*h+m0*h*h/(2*seg.ei)+v*h**3/(6*seg.ei)+rotation_correction*x
+        if x == 0. or x == length:
+            elastic = 0.
         initial=0.0 if camber is None else camber(x)
         if not math.isfinite(initial): raise ValueError('预拱函数产生无效值')
         elastic_slope=theta+m0*h/seg.ei+v*h*h/(2*seg.ei)+rotation_correction
         return {'x_m':x,'moment_kNm':moment(x),'elastic_m':elastic,'initial_m':initial,
                 'total_m':elastic+initial,'elastic_slope':elastic_slope}
 
-    def displacement_extrema():
+    def displacement_extrema(initial_slope=None):
+        """Return breakpoints and roots of the elastic or total slope.
+
+        The optional initial slope is linear on each interval, as with
+        parabolic camber, so the combined slope remains quadratic.
+        """
         candidates = points[:]
+
+        def slope_at(x):
+            elastic = value_at(x)['elastic_slope']
+            return elastic if initial_slope is None else elastic + initial_slope(x)
+
         for x0, x1 in zip(points, points[1:]):
             h = x1 - x0
-            t0, tm, t1 = (value_at(x)['elastic_slope'] for x in (x0, x0+h/2, x1))
+            t0, tm, t1 = (slope_at(x) for x in (x0, x0+h/2, x1))
             # Slope is quadratic within each interval. Solve in normalized coordinates.
             qa, qb, qc = 2*(t1+t0-2*tm), 4*tm-3*t0-t1, t0
             scale=max(abs(qa),abs(qb),abs(qc))
@@ -85,8 +97,9 @@ def solve_piecewise_beam(length, loads, segments, camber=None):
                     continue
                 q=-.5*(qb+math.copysign(math.sqrt(discriminant),qb))
                 roots=[q/qa,qc/q] if q else [0.]
-            candidates.extend(x0+h*t for t in roots if 0<t<1)
-        return candidates
+            # Keep a root at a breakpoint as that existing section.
+            candidates.extend(x0+h*t for t in roots if 1e-12 < t < 1-1e-12)
+        return sorted(set(candidates))
 
     return {'left_kN':left,'right_kN':right,'forces':forces,'breakpoints':points,
             'at':value_at,'displacement_extrema':displacement_extrema}

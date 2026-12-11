@@ -1,3 +1,4 @@
+import csv
 import importlib.util
 import io
 import json
@@ -10,6 +11,7 @@ from app.core.support import MODE_3P_FRONT, MODE_3P_REAR
 
 EXAMPLE_4_1 = Path(__file__).resolve().parents[1] / 'examples' / '例4-1_四托架与纵梁加强.stab_model'
 TWO_ZONES = EXAMPLE_4_1.with_name('练习_四托架_两段纵梁加强.stab_model')
+CAMBER = EXAMPLE_4_1.with_name('练习_预拱与加载后线形.stab_model')
 
 
 class BeamTests(unittest.TestCase):
@@ -44,6 +46,36 @@ class BeamTests(unittest.TestCase):
         self.p['mode'] = MODE_3P_REAR
         b = calculate_beam(self.p, self.model, CalcLog())
         self.assertAlmostEqual(sum(b['axle_loads_kN']),1960)
+
+    def test_parabolic_camber_creates_two_distinct_off_station_profile_minima(self):
+        from app.rendering.beam_csv import export_beam_csv
+        from app.service import calculate
+
+        # After combining the end loads, the elastic beam has a 98 kN upward
+        # midpoint force. Solve the derivative of the closed-form half-beam
+        # displacement plus the -3 mm parabolic initial shape.
+        span, load, ei, camber = 3., 98., 20000., -3.
+        midpoint = 1000 * load * span**3 / (48*ei)
+        s = (-4*camber/(3*midpoint)-1)/2
+        expected_position = span*s
+        expected_minimum = midpoint*s*(3-4*s*s)+4*camber*s*(1-s)
+        output = calculate(json.loads(CAMBER.read_text(encoding='utf-8')))['results']['structural']
+        high, low = output['extremes']['loaded_profile']
+        self.assertEqual(high['value'], 0.)
+        self.assertEqual(high['regions_m'], [[0.,0.],[3.,3.]])
+        self.assertAlmostEqual(low['value'], expected_minimum)
+        self.assertEqual(len(low['regions_m']), 2)
+        self.assertAlmostEqual(output['deflection_mm'], midpoint)
+        self.assertAlmostEqual(output['deflection_position_m'], span/2)
+        self.assertFalse(output['checks']['deflection'])
+        rows = csv.reader(io.StringIO(export_beam_csv(output).decode('utf-8-sig')))
+        next(rows)
+        stations = {float(row[0]):list(map(float,row[1:])) for row in rows}
+        for point, expected_x, shear in zip(low['regions_m'], (expected_position,span-expected_position), (-49.,49.)):
+            self.assertEqual(point[0],point[1])
+            self.assertAlmostEqual(point[0],expected_x)
+            self.assertEqual(stations[point[0]][1:3],[shear,shear])
+            self.assertAlmostEqual(stations[point[0]][4],expected_minimum)
 
     def test_coordinate_origins_and_force_equilibrium(self):
         self.p.update(n=10, n1=3, n2=7)
@@ -258,6 +290,16 @@ class BeamTests(unittest.TestCase):
         self.assertEqual(len(doc.modelspace().query('LWPOLYLINE[layer=="LOADED_PROFILE"]')),1)
         self.assertEqual(len(doc.modelspace().query('LINE[layer=="LIMIT"]')),2)
         self.assertIn('超出允许值',[e.dxf.text for e in doc.modelspace().query('TEXT[layer=="LIMIT"]')])
+
+        model = json.loads(CAMBER.read_text(encoding='utf-8'))
+        drawing = ezdxf.read(io.TextIOWrapper(io.BytesIO(render(model,'deflection_dxf')),encoding='utf-8'))
+        space = drawing.modelspace()
+        profile = space.query('LWPOLYLINE[layer=="LOADED_PROFILE"]').first
+        positions = [x for x,_ in profile.get_points('xy')]
+        for expected in (676.870748,2323.129252):
+            self.assertTrue(any(abs(x-expected)<1e-6 for x in positions))
+            self.assertTrue(any(abs(circle.dxf.center.x-expected)<1e-6 for circle in space.query('CIRCLE[layer=="EXTREME"]')))
+        self.assertIn('距前端 0.677、2.323 m', [e.dxf.text for e in space.query('TEXT')])
 
         two_zones = json.loads(TWO_ZONES.read_text(encoding='utf-8'))
         raw = render(two_zones,'loading_dxf')

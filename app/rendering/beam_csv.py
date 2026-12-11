@@ -1,4 +1,5 @@
-"""Export exact evaluated longitudinal beam stations for checking the plots."""
+"""Export beam breakpoints and displacement control sections."""
+from bisect import bisect_right
 import csv
 from io import StringIO
 
@@ -18,13 +19,21 @@ def export_beam_csv(structural):
     if not structural:
         raise ValueError('请先启用挂车受力与变形计算')
     points = {point['x']: point for point in structural['curve']}
+    steps = structural['shear_steps']
+    stations = [step['x'] for step in steps]
+    rows = set(stations)
+    for kind in ('deflection','loaded_profile'):
+        for entry in structural['extremes'].get(kind, ()):
+            rows.update(x for region in entry.get('regions_m', [(entry['x_m'],entry['x_m'])]) for x in region)
     output = StringIO(newline='')
     writer = csv.writer(output)
     writer.writerow(SECTION_COLUMNS)
-    for shear in structural['shear_steps']:
-        point = points[shear['x']]
+    for x in sorted(rows):
+        point = points[x]
+        shear = steps[bisect_right(stations,x)-1]
+        front = shear['left_kN'] if shear['x']==x else shear['right_kN']
         writer.writerow((
-            shear['x'], point['moment'], shear['left_kN'], shear['right_kN'],
+            x, point['moment'], front, shear['right_kN'],
             point['deflection'], point['loaded_profile_mm'],
         ))
     return output.getvalue().encode('utf-8-sig')

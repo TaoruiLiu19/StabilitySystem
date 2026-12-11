@@ -260,6 +260,14 @@ body:not(.results-mode) .input-workspace{flex:1;min-height:0}
 .beam-section-scroll thead th{position:sticky;top:0;background:#edf4ff}
 .beam-section-scroll :is(th,td):first-child{text-align:left}
 .beam-section-scroll tbody tr:nth-child(even){background:#f8fbff}
+.beam-section-scroll tr:focus{outline:2px solid #2b6cb9;outline-offset:-2px;background:#e9f2ff}
+.beam-section-mark{margin-left:7px;color:#346ba5;font-size:10px;font-weight:500}
+.beam-location{display:block;margin:4px 0;line-height:1.4;color:#456483;overflow-wrap:anywhere}
+.beam-location-link{font-size:11.5px;padding:2px 0}
+.beam-profile-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;
+ padding:10px 12px;border:1px solid #dce8f8;border-radius:8px;background:#f6f9ff;color:#244e7a;font-size:12px}
+.beam-profile-summary>div>span{margin-left:9px;color:#1f568f;font-variant-numeric:tabular-nums}
+.beam-profile-summary>p{grid-column:1/-1;margin:0;color:#456483;line-height:1.45}
 .suspension-field{min-width:0;margin:0;padding:12px;border:1px solid #dbe4ef;border-radius:8px}
 .suspension-field.invalid{border-color:#bf6b5e}.suspension-field legend{padding:0 6px;font-weight:700;color:#294e78;font-size:13px}
 .suspension-field p{margin:0 0 10px;font-size:12px;color:#526781}

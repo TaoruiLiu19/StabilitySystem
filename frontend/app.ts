@@ -1509,10 +1509,30 @@ $('#result').addEventListener('click',(event:MouseEvent)=>{
 });
 function beamSummary(b: any): string {
  const check = (v: any) => v===null?'<span class="check na">未校核</span>':v?'<span class="check ok">✓ 满足</span>':'<span class="check bad">✗ 不满足</span>';
+ const extremes=b.extremes;
+ const governingShear=extremes.shear.filter(entry=>Math.abs(Math.abs(entry.value)-b.shear_kN)<1e-8);
+ const positions=(entries:BeamExtreme[],includeZero=false)=>{
+  const visible=entries.filter(entry=>includeZero||Math.abs(entry.value)>1e-8);
+  const text=visible.flatMap(beamRegions).map(([lo,hi])=>lo===hi?lo.toFixed(3):`${lo.toFixed(3)}–${hi.toFixed(3)}`).join('、');
+  return text?`<small class="beam-location">距前端 ${text} m</small>`:'';
+ };
+ const sectionLink=(entry?:BeamExtreme)=>entry?
+  `<button type="button" class="text-button beam-location-link" data-show-beam-station="${entry.x_m}">定位截面</button>`:'';
+ const metric=(label:string,value:number,unit:string,status:boolean|null,entries:BeamExtreme[])=>
+  `<div class="metric">${label}<strong>${value.toFixed(2)} ${unit}</strong>${check(status)}${positions(entries)}
+    ${Math.abs(value)>1e-8?sectionLink(entries[0]):''}</div>`;
+ const profile=extremes.loaded_profile?.map((entry:BeamExtreme,index:number)=>`<div><strong>${index===0?'线形最高点':'线形最低点'}</strong>
+    <span>${entry.value.toFixed(3)} mm</span>${positions([entry],true)}${sectionLink(entry)}</div>`).join('');
+ const profileSummary=profile?`<div class="beam-profile-summary">${profile}<p>线形包含预拱。变形限值按弹性位移比较。</p></div>`:'';
  const sections=b.rigidity_sections?.length?`<details class="details beam-rigidity"><summary>查看分段抗弯刚度</summary><div class="support-table"><table>
   <thead><tr><th scope="col">距前端起点 / m</th><th scope="col">距前端终点 / m</th><th scope="col">合计抗弯刚度 / kN·m²</th></tr></thead>
   <tbody>${b.rigidity_sections.map(s=>`<tr><td>${s.start_m.toFixed(3)}</td><td>${s.end_m.toFixed(3)}</td><td>${s.ei_kNm2.toFixed(2)}</td></tr>`).join('')}</tbody></table></div></details>`:'';
- return `<div class="beam-analysis-summary"><p>计算货物静载作用下的纵梁合计内力。位移以车架两端连线为基准。</p><div class="metrics"><div class="metric">最大正弯矩<strong>${b.positive_moment_kNm.toFixed(2)} kN·m</strong>${check(b.checks.positive)}</div><div class="metric">最小负弯矩<strong>${b.negative_moment_kNm.toFixed(2)} kN·m</strong>${check(b.checks.negative)}</div><div class="metric">最大绝对剪力<strong>${b.shear_kN.toFixed(2)} kN</strong>${check(b.checks.shear)}</div><div class="metric">最大相对变形<strong>${b.deflection_mm.toFixed(2)} mm</strong>${check(b.checks.deflection)} · 距前端 ${b.deflection_position_m.toFixed(2)} m</div></div>${supportTable(b.supports)}${sections}</div>`;
+ return `<div class="beam-analysis-summary"><p>计算货物静载作用下的纵梁合计内力。位移以车架两端连线为基准。</p><div class="metrics">
+  ${metric('最大正弯矩',b.positive_moment_kNm,'kN·m',b.checks.positive,extremes.moment.slice(0,1))}
+  ${metric('最小负弯矩',b.negative_moment_kNm,'kN·m',b.checks.negative,extremes.moment.slice(1))}
+  ${metric('最大绝对剪力',b.shear_kN,'kN',b.checks.shear,governingShear)}
+  ${metric('最大弹性位移',b.deflection_mm,'mm',b.checks.deflection,extremes.deflection)}
+  </div>${profileSummary}${supportTable(b.supports)}${sections}</div>`;
 }
 const engineeringKinds = [['loading','装载布置图'],['beam_forces','纵梁受力简图'],['moment','弯矩图'],['shear','切向力图'],['deflection','变形图']];
 const drawingNames: Record<string,string>={support:'编点图',geometry:'几何校核图',forces:'受力图',
@@ -1626,20 +1646,31 @@ function clearEngineering(){
  engineeringUrls=[];
  $('#engineering-content').innerHTML='';
 }
+type BeamExtreme = {x_m:number; value:number; regions_m?:[number,number][]};
+function beamRegions(entry:BeamExtreme):[number,number][]{
+ return entry.regions_m??[[entry.x_m,entry.x_m]];
+}
 function beamSectionDetails(beam: {
  shear_steps:{x:number;left_kN:number;right_kN:number}[];
  curve:{x:number;moment:number;deflection:number;loaded_profile_mm:number}[];
+ extremes:{deflection:BeamExtreme[];loaded_profile?:BeamExtreme[]};
 }): string {
  const points=new Map(beam.curve.map(point=>[point.x,point]));
  const display=(value:number)=>(Math.abs(value)<.0005?0:value).toFixed(3);
- const rows=beam.shear_steps.map(shear=>{
-  const point=points.get(shear.x)!;
-  const values=[point.moment,shear.left_kN,shear.right_kN,point.deflection,point.loaded_profile_mm];
-  return `<tr><th scope="row">${display(shear.x)}</th>${values.map(value=>`<td>${display(value)}</td>`).join('')}</tr>`;
+ const controlPoints=new Set([...beam.extremes.deflection,...beam.extremes.loaded_profile??[]].flatMap(beamRegions).flat());
+ const stations=[...new Set([...beam.shear_steps.map(step=>step.x),...controlPoints])].sort((a,b)=>a-b);
+ let previous=0;
+ const rows=stations.map(x=>{
+  while(beam.shear_steps[previous+1]?.x<=x)previous++;
+  const step=beam.shear_steps[previous], point=points.get(x)!;
+  const before=step.x===x?step.left_kN:step.right_kN;
+  const values=[point.moment,before,step.right_kN,point.deflection,point.loaded_profile_mm];
+  const mark=controlPoints.has(x)?'<span class="beam-section-mark">变形控制点</span>':'';
+  return `<tr data-beam-station="${x}" tabindex="-1"><th scope="row" title="${x} m">${display(x)}${mark}</th>${values.map(value=>`<td>${display(value)}</td>`).join('')}</tr>`;
  }).join('');
  return `<details class="beam-sections" data-export-scope>
-  <summary>纵梁截面明细 <span>${beam.shear_steps.length} 处</span></summary>
-  <div class="beam-section-tools"><p>列出横梁、货物支点和刚度变化处的计算值。位移向上为正。</p>
+  <summary>纵梁截面明细 <span>${stations.length} 处</span></summary>
+  <div class="beam-section-tools"><p>含横梁、托架、刚度变化处和变形控制点。位移向上为正。</p>
     <button type="button" class="button secondary" data-export="beam_csv">导出 CSV</button></div>
   <div class="beam-section-scroll" tabindex="0" role="region" aria-label="纵梁截面数据"><table>
     <thead><tr><th scope="col">距前端横梁 / m</th><th scope="col">弯矩 / kN·m</th>
@@ -1662,6 +1693,16 @@ function renderEngineering(snapshot: Model, current: number, structural: any){
  content.innerHTML=`${beamSummary(structural)}${beamSectionDetails(structural)}<div class="engineering-grid">${cards.join('')}</div><p class="engineering-note">预览由 DXF 图纸渲染。图中荷载为货物静载，装载轮廓为示意。</p>`;
  const sectionsExport=content.querySelector<HTMLButtonElement>('[data-export="beam_csv"]')!;
  sectionsExport.onclick=()=>exportFile(sectionsExport);
+ const table=content.querySelector<HTMLDetailsElement>('.beam-sections')!;
+ content.querySelectorAll<HTMLButtonElement>('[data-show-beam-station]').forEach(button=>{
+  button.onclick=()=>{
+   const row=table.querySelector<HTMLTableRowElement>(`[data-beam-station="${button.dataset.showBeamStation}"]`);
+   if(!row)return;
+   table.open=true;
+   row.focus({preventScroll:true});
+   row.scrollIntoView({block:'nearest',inline:'nearest'});
+  };
+ });
  engineeringKinds.forEach(async ([kind,title])=>{
   const card=content.querySelector<HTMLElement>(`[data-beam-chart="${kind}"]`)!;
   const message=card.querySelector<HTMLElement>('[data-preview-status]')!;

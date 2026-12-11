@@ -137,6 +137,12 @@ def _extreme_regions(samples, value):
     return regions
 
 
+def _displacement_record(samples, chosen):
+    x, value = chosen
+    positions = _extreme_regions(samples,value)
+    return {'x_m':x, 'value':value, 'regions_m':positions}
+
+
 def _reinforcement_zones(rows, length, snap):
     if not isinstance(rows, list):
         raise ValueError('纵梁加强区须按行填写')
@@ -303,8 +309,18 @@ def calculate_beam(p, model, log):
     shear_min = min(shear_sections,key=lambda item:item[1])
     shear = max(abs(shear_min[1]),abs(shear_max[1]))
     candidates = beam['displacement_extrema']()
-    max_deflection = max(((x,at(x)['elastic_m']*1000) for x in candidates), key=lambda z:abs(z[1]))
-    sample = sorted(set(positions+candidates+[length*i/200 for i in range(201)]))
+    elastic_samples = [(x,at(x)['elastic_m']*1000) for x in candidates]
+    max_deflection = max(elastic_samples,key=lambda item:abs(item[1]))
+    profile_points = []
+    profile_extremes = []
+    if camber_mm:
+        def camber_slope(x):
+            return camber_mm / 1000 * 4 / length * (1-2*x/length)
+        profile_points = beam['displacement_extrema'](camber_slope)
+        profile_samples = [(x,at(x)['total_m']*1000) for x in profile_points]
+        profile_extremes = [_displacement_record(profile_samples, select(profile_samples,key=lambda item:item[1]))
+                            for select in (max,min)]
+    sample = sorted(set(candidates+profile_points+[length*(i/200) for i in range(1,200)]))
     curve = []
     for x in sample:
         v = at(x)
@@ -318,8 +334,10 @@ def calculate_beam(p, model, log):
         'moment': [{'x_m':x,'value':v,'regions_m':_extreme_regions(moments,v)} for x,v in (posmax,negmin)],
         'shear': [{'x_m':x,'value':v,'side':side,
                    'regions_m':_extreme_regions(((x,f) for x,f,_ in shear_sections),v)} for x,v,side in (shear_max,shear_min)],
-        'deflection': [{'x_m':max_deflection[0],'value':max_deflection[1]}],
+        'deflection': [_displacement_record(elastic_samples,max_deflection)],
     }
+    if profile_extremes:
+        extremes['loaded_profile'] = profile_extremes
     block='挂车受力与变形'
     log.add('4-1','支点与货物重心位置','货物重心距前端 = 车架计算长度 / 2 − 货物重心纵向偏移',
             f'{length:.2f} / 2 − ({cargo_xg:.1f} / 1000) = {xg:.2f} m；前支点 {front:.2f} m；后支点 {rear:.2f} m',
@@ -335,6 +353,12 @@ def calculate_beam(p, model, log):
     log.add('4-4','车架纵向弯矩','各横梁力矩之和减去货物支点力矩之和',f'最大正弯矩 {posmax[1]:.2f} kN·m，位置 {posmax[0]:.2f} m；最小弯矩 {negmin[1]:.2f} kN·m，位置 {negmin[0]:.2f} m',block=block)
     log.add('4-9','最大绝对剪力','截面一侧集中力的代数和',f'{shear:.2f}',round(shear,2),'kN',block=block)
     log.add('4-10','最大相对变形','对弯矩除以抗弯刚度积分，端点相对挠度为零',f'弹性模量 {e:g} MPa；整车惯性矩 {inertia:g} mm⁴；位置 {max_deflection[0]:.2f} m',round(max_deflection[1],2),'mm',note='相对端点连线；不含悬架及道路变形',block=block)
+    if profile_extremes:
+        log.add('4-10','加载后线形极值','加载后线形 = 弹性位移 + 初始预拱；分段求斜率为零的位置并比较端点',
+                '\n'.join(f"{name} {item['value']:+.3f} mm，距前端 " +
+                          '、'.join(f'{x:.3f} m' for x,_ in item['regions_m'])
+                          for name,item in zip(('最高点','最低点'),profile_extremes)),
+                note='加载后线形用于查看车架相对端点连线的状态。变形限值按弹性位移校核。',block=block)
     log.add('—','限值比较','分别比较正弯矩、负弯矩、绝对剪力与绝对变形','；'.join(f'{name}：'+('未校核' if checks[key] is None else '满足' if checks[key] else '不满足') for key,name in [('positive','正弯矩'),('negative','负弯矩'),('shear','剪力'),('deflection','变形')]),note='限值须为厂家提供的整车口径；仅覆盖纵向静力模型',block=block)
     stiffness = {} if not zoned or not zones else {
         'reinforcement_zones':[{'start_m':start,'end_m':end,'added_ei_kNm2':added} for start,end,added in zones],
