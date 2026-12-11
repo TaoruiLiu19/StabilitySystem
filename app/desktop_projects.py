@@ -1,16 +1,27 @@
 """Native file selection and close negotiation for the desktop window."""
+from base64 import b64decode
+from binascii import Error as DecodeError
+from os import replace
 from pathlib import Path
 import re
 from threading import Lock, Thread
 from urllib.parse import urlsplit
 
-from .project_file import ProjectFile
+from .project_file import ProjectFile, staged_file
 from .project_recovery import ProjectRecovery
 
 
 _FILTERS = ('稳行模型 (*.stab_model;*.json)',)
 _ARCHIVE_FILTERS = ('稳行复核资料 (*.zip)',)
 _BUNDLED_MODELS = Path(__file__).resolve().parents[1] / 'examples'
+_EXPORT_FILTERS = {
+    '.png': 'PNG 图片 (*.png)',
+    '.dxf': 'CAD 图纸 (*.dxf)',
+    '.csv': 'CSV 表格 (*.csv)',
+    '.docx': 'Word 计算报告 (*.docx)',
+    '.json': '计算数据 (*.json)',
+    '.zip': '稳行复核资料 (*.zip)',
+}
 
 
 class DesktopProjects:
@@ -107,6 +118,39 @@ class DesktopProjects:
             except OSError as exc:
                 raise ValueError('无法保存模型，请检查文件占用和文件夹写入权限。') from exc
             return self._details()
+
+    def save_export(self, filename, encoded):
+        self._check_origin()
+        if not isinstance(filename, str) or re.search(r'[\\/:*?"<>|\x00-\x1f]', filename):
+            return {'error': '导出文件名无效。'}
+        suffix = Path(filename).suffix.lower()
+        if suffix not in _EXPORT_FILTERS:
+            return {'error': '不支持此导出文件格式。'}
+        try:
+            data = b64decode(encoded, validate=True)
+        except (DecodeError, TypeError, ValueError):
+            return {'error': '导出文件内容无法读取。'}
+        if not data:
+            return {'error': '导出文件没有内容。'}
+        with self._files:
+            location = self._choose(self._save_dialog, filename, (_EXPORT_FILTERS[suffix],))
+            if not location:
+                return None
+            target = Path(location).resolve()
+            if not target.suffix:
+                target = target.with_suffix(suffix)
+                if target.exists() and not self._window.create_confirmation_dialog('替换已有文件', f'是否覆盖 {target.name}？'):
+                    return None
+            if target.suffix.lower() != suffix:
+                return {'error': f'请选择 {suffix} 文件名。'}
+            self._check_origin()
+            try:
+                with staged_file(target, data) as temporary:
+                    replace(temporary, target)
+            except OSError:
+                return {'error': '无法保存文件，请检查文件占用和文件夹写入权限。'}
+            self._folder = str(target.parent)
+            return {'name': target.name}
 
     def clear_project(self):
         self._check_origin()

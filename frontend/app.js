@@ -1644,7 +1644,7 @@ function showResult() {
     $('#status').textContent = '计算完成';
     $('#status').className = 'status done';
     $('#result').innerHTML = `<span class="result-verdict ${state}">${verdict}</span><div class="result-level ${state}"><small>稳定性评价</small><br><strong>${esc(r.level === '不足' ? '稳定性不足' : (r.level || '—') + ' 级')}</strong><p>${esc(r.level_desc || '')}</p></div>${r.lateral_ok === false ? '<div class="warnings"><strong>当前道路横坡未满足计算条件，请检查运输条件并复核方案。</strong></div>' : ''}<div class="metrics">${metric('允许横坡', 'ak_deg', '°')}${metric('允许横倾角', 'psik_deg', '°')}${metric('组合重心高度', 'H_mm', 'mm')}${metric('几何稳定角', 'phi_deg', '°')}${metric('塌点临界重心高度', 'Hp_mm', 'mm')}${metric('塌点后倾斜角', 'theta_deg', '°')}</div><div class="collapse-result ${r.collapse_ok === true ? 'ok' : 'warn'}"><strong>塌点校核：${r.collapse_ok === true ? '满足' : r.collapse_ok === false ? '不满足' : '无法判定'}</strong><span>按原书三点支承、C 点失去支承的工况计算。</span></div>${result.warnings.length ? `<div class="warnings"><strong>计算提示</strong><ul>${result.warnings.map(w => `<li>${esc(friendlyError(w).replace(/β1/g, '轮胎变形角').replace(/β2/g, '储能器倾斜角'))}</li>`).join('')}</ul></div>` : ''}${beamOverview(r.structural)}<div class="result-advice">${(r.level_advice || []).length ? `<strong>控制建议</strong><ul>${r.level_advice.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}</div><div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`;
-    $('#export-result').onclick = () => download(projectFileStem(resultModel) + '-计算结果.json', result);
+    $('#export-result').onclick = saveCalculationData;
     document.querySelectorAll('#result [data-export]').forEach(b => b.onclick = () => exportFile(b));
 }
 function supportTable(supports) {
@@ -1678,7 +1678,7 @@ function showHydraulicResult(r) {
   <div class="warnings"><strong>计算范围</strong><ul>${result.warnings.map((message) => `<li>${esc(message)}</li>`).join('')}</ul></div>
   ${beamOverview(r.structural)}
   <div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`;
-    $('#export-result').onclick = () => download(projectFileStem(resultModel) + '-计算结果.json', result);
+    $('#export-result').onclick = saveCalculationData;
     document.querySelectorAll('#result [data-export="report"]').forEach(button => button.onclick = () => exportFile(button));
     const routeExport = document.querySelector('[data-export="route_csv"]');
     if (routeExport)
@@ -1844,15 +1844,9 @@ async function exportFile(button, circuit = '') {
         const blob = await response.blob();
         if (current !== revision)
             return;
-        const url = URL.createObjectURL(blob);
-        saveDownload(url, projectFileStem(snapshot) + (circuit ? `-${circuit}回路` : '') + '-' + filename);
-        setTimeout(() => URL.revokeObjectURL(url), 600000);
-        if (kind === 'review_zip')
-            message.textContent = '资料已生成，请查看下载提示。';
-        else if (kind === 'beam_csv')
-            message.textContent = '截面明细已生成，请查看下载提示。';
-        else
-            message.textContent = '';
+        const status = await saveExport(blob, projectFileStem(snapshot) + (circuit ? `-${circuit}回路` : '') + '-' + filename);
+        if (current === revision)
+            message.textContent = status;
     }
     catch (error) {
         if (current === revision)
@@ -1863,11 +1857,80 @@ async function exportFile(button, circuit = '') {
             button.disabled = false;
     }
 }
-function saveDownload(url, name) {
+async function saveExport(blob, filename) {
+    const api = desktopProjects();
+    if (api?.save_export) {
+        const data = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result).split(',', 2)[1]);
+            reader.onerror = () => reject(Error('无法读取生成的文件。'));
+            reader.readAsDataURL(blob);
+        });
+        const saved = await api.save_export(filename, data);
+        if (saved?.error)
+            throw Error(saved.error);
+        return saved?.name ? `已保存 ${saved.name}` : '已取消保存。';
+    }
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = name;
+    link.download = filename;
     link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 600000);
+    return '已发起下载。';
+}
+async function savePreview(control, url, filename) {
+    if (control.getAttribute('aria-disabled') === 'true')
+        return;
+    const message = control.closest('[data-export-scope]')?.querySelector('[data-export-status]');
+    const current = revision;
+    control.setAttribute('aria-disabled', 'true');
+    try {
+        const response = await fetch(url);
+        if (!response.ok)
+            throw Error('请重新打开图纸预览。');
+        const status = await saveExport(await response.blob(), filename);
+        if (current === revision)
+            message.textContent = status;
+    }
+    catch (error) {
+        if (current === revision)
+            message.textContent = '导出失败：' + error.message;
+    }
+    finally {
+        control.removeAttribute('aria-disabled');
+    }
+}
+function linkPreview(link, url, filename) {
+    link.href = url;
+    link.download = filename;
+    link.onclick = event => {
+        if (!desktopProjects()?.save_export)
+            return;
+        event.preventDefault();
+        void savePreview(link, url, filename);
+    };
+}
+async function saveCalculationData(event) {
+    if (!resultModel)
+        return;
+    const current = revision;
+    const button = event.currentTarget;
+    const message = $('#export-message');
+    const blob = new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' });
+    button.disabled = true;
+    try {
+        const status = await saveExport(blob, projectFileStem(resultModel) + '-计算结果.json');
+        if (current === revision)
+            message.textContent = status;
+    }
+    catch (error) {
+        if (current === revision)
+            message.textContent = '导出失败：' + error.message;
+    }
+    finally {
+        button.disabled = false;
+    }
 }
 let engineeringUrls = [];
 const engineeringPreview = document.querySelector('#engineering-preview');
@@ -1945,16 +2008,14 @@ function renderEngineering(snapshot, current, structural) {
             message.hidden = true;
             const exportLink = card.querySelector('[data-beam-export]');
             const filename = `${projectFileStem(snapshot)}-${title}.png`;
-            exportLink.href = url;
-            exportLink.download = filename;
+            linkPreview(exportLink, url, filename);
             exportLink.hidden = false;
             const preview = card.querySelector('[data-beam-preview]');
             preview.onclick = () => {
                 $('#engineering-preview-title').textContent = title;
                 previewImage.alt = title;
                 previewImage.src = url;
-                engineeringPng.href = url;
-                engineeringPng.download = filename;
+                linkPreview(engineeringPng, url, filename);
                 engineeringDownload.dataset.export = kind + '_dxf';
                 engineeringPreview.querySelector('[data-export-status]').textContent = '';
                 engineeringPreview.showModal();
@@ -2106,7 +2167,7 @@ drawingPng.onclick = () => {
     if (!resultModel || !url)
         return;
     const circuit = drawingCircuit ? `-${drawingCircuit}回路` : '';
-    saveDownload(url, `${projectFileStem(resultModel)}${circuit}-${drawingNames[drawingKind]}.png`);
+    void savePreview(drawingPng, url, `${projectFileStem(resultModel)}${circuit}-${drawingNames[drawingKind]}.png`);
 };
 $('#drawing-export').onclick = () => {
     const button = $('#drawing-export');

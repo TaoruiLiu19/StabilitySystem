@@ -1,3 +1,4 @@
+from base64 import b64encode
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -87,6 +88,39 @@ class ProjectFileTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             api.save_project({'case_name':'外部页面'},False)
         self.assertIn('保存成功',existing.read_text(encoding='utf-8'))
+
+    def test_export_saves_exact_bytes_and_preserves_the_original_on_cancel_or_failure(self):
+        class SaveWindow:
+            selection = None
+            confirm = False
+            def get_current_url(self):
+                return 'http://127.0.0.1:8010/'
+            def create_file_dialog(self, kind, **settings):
+                self.settings = settings
+                return self.selection
+            def create_confirmation_dialog(self, *_):
+                return self.confirm
+
+        api = DesktopProjects('http://127.0.0.1:8010', 'open', 'save', self.root/'drafts')
+        window = SaveWindow()
+        api._window = window
+        original = self.root/'图纸.dxf'
+        original.write_bytes(b'previous version')
+        drawing = b'0\nSECTION\n0\nEOF\n'
+        encoded = b64encode(drawing).decode('ascii')
+        self.assertIsNone(api.save_export('图纸.dxf', encoded))
+        window.selection = (str(self.root/'图纸'),)
+        self.assertIsNone(api.save_export('图纸.dxf', encoded))
+        self.assertEqual(original.read_bytes(), b'previous version')
+        self.assertIn('无法读取', api.save_export('图纸.dxf', '%%%%')['error'])
+        window.confirm = True
+        with patch('app.desktop_projects.replace', side_effect=PermissionError):
+            self.assertIn('无法保存', api.save_export('图纸.dxf', encoded)['error'])
+        self.assertEqual(original.read_bytes(), b'previous version')
+        self.assertEqual(list(self.root.glob('.wenxing-*.tmp')), [])
+        self.assertEqual(api.save_export('图纸.dxf', encoded), {'name':'图纸.dxf'})
+        self.assertEqual(original.read_bytes(), drawing)
+        self.assertEqual(window.settings['file_types'], ('CAD 图纸 (*.dxf)',))
 
     def test_recovery_retains_last_checkpoint_and_isolates_live_windows(self):
         first, second, third = (ProjectRecovery(self.root/'recovery') for _ in range(3))
