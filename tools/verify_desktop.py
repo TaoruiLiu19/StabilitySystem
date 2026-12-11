@@ -1,0 +1,251 @@
+"""Exercise the real Windows workbench with isolated model and export files."""
+import csv
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from time import monotonic, sleep
+from traceback import print_exc
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class DesktopAcceptance:
+    def __init__(self, folder):
+        self.folder = folder
+        self.window = None
+        self.api = None
+        self.files = []
+        self.model_path = None
+        self.passed = False
+
+    def choose_file(self, kind, directory='', save_filename='', file_types=()):
+        if not save_filename:
+            return (str(self.model_path),) if self.model_path else None
+        path = self.folder / Path(save_filename).name
+        self.files.append(path)
+        if path.suffix=='.stab_model':
+            self.model_path = path
+        return (str(path),)
+
+    def wait_for(self, condition, label, timeout=15):
+        deadline = monotonic()+timeout
+        while monotonic()<deadline:
+            if condition():
+                return
+            sleep(.08)
+        raise ValueError(label)
+
+    def wait_js(self, expression, label, timeout=15):
+        self.wait_for(lambda: self.window.evaluate_js(expression), label, timeout)
+
+    def click(self, selector):
+        self.window.evaluate_js(f'document.querySelector({json.dumps(selector)}).click(); true')
+
+    def fill(self, selector, value):
+        self.window.evaluate_js(f"const field=document.querySelector({json.dumps(selector)});"
+                                f"field.value={json.dumps(value)};field.dispatchEvent(new Event('input',{{bubbles:true}}));true")
+
+    def saved(self, suffix, timeout=20):
+        self.wait_for(lambda: any(path.name.endswith(suffix) and path.is_file() for path in self.files),
+                      f'未保存验收文件 {suffix}', timeout)
+        return next(path for path in self.files if path.name.endswith(suffix))
+
+    def load_lesson(self, title):
+        self.click('#open-practice')
+        button = ("[...document.querySelectorAll('#practice-list [data-practice]')]"
+                  f".find(item=>item.textContent.includes({json.dumps(title)}))")
+        self.wait_js(f'Boolean({button})',f'未找到练习 {title}')
+        self.window.evaluate_js(f'{button}.click(); true')
+        self.click('#practice-load')
+        self.wait_js(f"document.querySelector('#practice-notice-title').textContent.includes({json.dumps(title)})",
+                     f'未载入练习 {title}')
+
+    def check(self):
+        import ezdxf
+        from backend.review_archive import verify_review_archive
+        from tools.verify_delivery import check_png, require
+
+        js = self.window.evaluate_js
+        self.wait_js("Boolean(document.querySelector('#project-file-status')) && "
+                     "typeof window.pywebview?.api?.project_ui_ready==='function'",
+                     '桌面桥接未加载')
+        require(js("!document.querySelector('#input-page').hidden"), '桌面启动后未进入参数页')
+        self.click('#next')
+        self.wait_js("!document.querySelector('#page-error').hidden && document.activeElement.id==='field-case_name'",
+                     '空白模型未拦截，或光标未定位到项目名称')
+        self.load_lesson('平板挂车 · 两点在前')
+        print('通过 · 免登录启动、空白录入拦截与算例载入', flush=True)
+
+        self.click('.case-documents summary')
+        self.fill('#field-case_revision', 'QA-031 R1')
+        self.fill('#field-case_vehicle_source', '练习车辆限值表 QA-01')
+
+        self.click('[data-page="2"]')
+        self.wait_js("Boolean(document.querySelector('#field-trailer_outline_enabled'))", '挂车参数页未打开')
+        self.fill('#field-trailer_outline_enabled', 'true')
+        self.click('#next')
+        self.wait_js("!document.querySelector('#page-error').hidden && "
+                     "document.activeElement.id==='field-trailer_front_overhang_m'", '缺失外廓尺寸未在挂车页拦截')
+        self.fill('#field-trailer_front_overhang_m', '.75')
+        self.fill('#field-trailer_rear_overhang_m', '1.25')
+        self.fill('#field-trailer_outline_width_m', '1.5')
+        self.click('#next')
+        self.wait_js("!document.querySelector('#page-error').hidden && "
+                     "document.activeElement.id==='field-trailer_outline_width_m'", '过窄外廓未在挂车页拦截')
+        self.fill('#field-trailer_outline_width_m', '3.2')
+        self.click('#next')
+        self.wait_js("Boolean(document.querySelector('#field-mode'))", '外廓尺寸有效时无法进入编点页')
+
+        self.click('#save')
+        path = self.saved('.stab_model')
+        data = json.loads(path.read_text(encoding='utf-8-sig'))
+        require(data['training_case']=='例3-1_平板挂车_两点在前','验收模型缺少正确的案例标识')
+        require(data['case_revision']=='QA-031 R1' and data['case_vehicle_source']=='练习车辆限值表 QA-01',
+                '保存的模型缺少方案版本或车辆资料出处')
+        require(data['trailer_outline_enabled'] is True and float(data['trailer_outline_width_m'])==3.2,
+                '保存的模型缺少实测外廓尺寸')
+        self.click('#calculate')
+        self.wait_js("!document.querySelector('#results-page').hidden && "
+                     "document.querySelector('#result').textContent.includes('4.22')",
+                     '结果页缺少算例的允许横坡')
+        self.click('#result-tab-drawings')
+        self.wait_js("!document.querySelector('#drawing-card').hidden && "
+                     "document.querySelector('#drawing-image').naturalWidth>0",'编点图预览未生成')
+        self.click('#drawing-png')
+        png = self.saved('编点图.png')
+        check_png(png.read_bytes(),png.name)
+        self.click('#drawing-export')
+        dxf = ezdxf.readfile(self.saved('编点图.dxf'))
+        require(dxf.units==4 and not dxf.audit().errors and dxf.modelspace().query('DIMENSION'),
+                '桌面 DXF 缺少有效的毫米尺寸标注')
+        dimensions = {round(item.get_measurement()) for item in dxf.modelspace().query('DIMENSION')}
+        require({18500,3200}<=dimensions, '编点 DXF 未标注 18500 × 3200 mm 的实测外廓')
+        self.click('#review-export')
+        review = verify_review_archive(self.saved('复核资料.zip',timeout=40))
+        require(review['same_engine'] and review['replay']=='match', '桌面复核 ZIP 未通过文件或求解核验')
+        print('通过 · 实测外廓逐页校验、计算结果、PNG/DXF 保存、复核 ZIP', flush=True)
+
+        self.click('#open-model')
+        self.wait_js("!document.querySelector('#input-page').hidden", '保存的工程无法通过桌面重新打开')
+        self.click('#calculate')
+        self.wait_js("!document.querySelector('#results-page').hidden && "
+                     "document.querySelector('#result').textContent.includes('4.22')",
+                     '重新打开后未能复现算例结果')
+        print('通过 · 保存、打开及重算', flush=True)
+
+        self.load_lesson('四纵列 · 停用第二轴线')
+        self.click('#calculate')
+        self.wait_js("!document.querySelector('#results-page').hidden && "
+                     "document.querySelector('.axle-load-panel')",
+                     '四纵列算例未显示逐轴载荷')
+        self.click('.axle-load-panel summary')
+        require(js("document.querySelector('#axle-load-data tbody tr:nth-child(2) .axle-load-total').textContent")
+                =='0.00','停用轴线的合计未显示为零')
+        self.click('#result-tab-engineering')
+        self.wait_js("document.querySelectorAll('[data-beam-chart] img').length===5 && "
+                     "[...document.querySelectorAll('[data-beam-chart] img')].every(img=>img.naturalWidth>0)",
+                     '装载、受力、弯矩、切向力或变形图未生成', timeout=30)
+        print('通过 · 四纵列停用轴与五张车架工程图', flush=True)
+
+        self.load_lesson('例 3-3 措施后 · 两点在前')
+        self.click('#calculate')
+        self.wait_js("!document.querySelector('#results-page').hidden && "
+                     "document.querySelector('#practice-result-values').textContent.includes('2.57')",
+                     '未打开措施后方案的结果')
+        self.click('#result-tab-compare')
+        self.model_path = ROOT/'examples'/'例3-3初算_一点在前_储能器开启.stab_model'
+        original = self.model_path.read_bytes()
+        project_status = js("document.querySelector('#project-file-status').textContent")
+        self.click('#comparison-choose')
+        self.wait_js("document.querySelector('[data-comparison-metric=allowable_cross] td:last-child')?.textContent==='+3.26'",
+                     '方案对比未显示允许横坡的变化量')
+        require(js("[...document.querySelectorAll('[data-comparison-metric=cross_check] td')].slice(0,2)"
+                   ".every(cell=>cell.textContent==='不满足')"), '方案对比没有分别保留横坡判定')
+        require(js("document.querySelector('#project-file-status').textContent")==project_status,
+                '选取基准文件时变更了当前工程状态')
+        self.click('#comparison-export')
+        with self.saved('-方案对比.csv').open(encoding='utf-8-sig',newline='') as handle:
+            comparison = next(row for row in csv.reader(handle) if len(row)>7 and row[1]=='允许横坡角')
+        require(abs(float(comparison[7])-3.26)<.02 and self.model_path.read_bytes()==original,
+                '对比表存在计算偏差，或改变了基准文件')
+        print('通过 · 选择基准、比较教材算例、保存对比表', flush=True)
+
+        self.load_lesson('三纵列 · 分回路额定载荷')
+        self.click('[data-page="3"]')
+        self.wait_js("Boolean(document.querySelector('[data-circuit-rating=C]'))",'编点页缺少分回路额定载荷')
+        self.fill('[data-circuit-rating=C]','0')
+        self.click('#next')
+        self.wait_js("document.querySelector('#page-error').textContent.includes('C 回路') && "
+                     "!document.querySelector('#page-error').hidden",'无效回路额定值未在当前页拦截')
+        self.fill('[data-circuit-rating=C]','125')
+        self.click('#next')
+        self.wait_js("Boolean(document.querySelector('#field-beam_enabled'))",'有效额定载荷无法进入下一页')
+        self.click('#calculate')
+        self.wait_js("document.querySelector('[data-circuit-rated=C]')?.textContent==='125.00' && "
+                     "document.querySelector('.route-metrics')?.textContent.includes('121.9%')",'结果缺少 C 回路额定值及控制利用率')
+        self.click('[data-export=route_csv]')
+        with self.saved('路段工况明细.csv').open(encoding='utf-8-sig',newline='') as handle:
+            rows = list(csv.DictReader(handle))
+        controlling = next(row for row in rows if row['路段']=='桥头坡段' and row['工况']=='向右侧风')
+        require(float(controlling['C 回路额定单悬架 / kN'])==125. and controlling['支承判定']=='超过额定载荷',
+                '桌面路段 CSV 的额定值或判定错误')
+        self.click('.route-metrics [data-route-drawing="1"]')
+        self.wait_js("!document.querySelector('#drawing-card').hidden && "
+                     "document.querySelector('#drawing-image').naturalWidth>0",'分回路额定载荷的力学工况图未生成')
+        print('通过 · 回路额定载荷逐页校验、路段控制工况与 CSV',flush=True)
+
+    def run(self):
+        try:
+            self.check()
+            self.passed = True
+        except Exception:
+            print_exc()
+        finally:
+            # The harness only owns its isolated acceptance window.
+            with self.api._close_state:
+                self.api._close_allowed = True
+            self.window.destroy()
+
+
+def main():
+    if sys.platform!='win32':
+        print('桌面验收需要 Windows 和 WebView2。')
+        return 1
+    sys.path.insert(0,str(ROOT))
+    import desktop
+    import webview
+    from app.desktop_projects import DesktopProjects
+    from tools.verify_delivery import require
+
+    with TemporaryDirectory(prefix='稳行桌面验收-',ignore_cleanup_errors=True) as directory:
+        acceptance = DesktopAcceptance(Path(directory))
+        create, start = webview.create_window, webview.start
+
+        def acceptance_window(title, url, **kwargs):
+            require(url.startswith('http://127.0.0.1:') and kwargs.get('maximized') is True,
+                    '桌面入口未请求本机独立窗口及默认最大化')
+            acceptance.api = kwargs['js_api']
+            options = dict(kwargs,hidden=True,maximized=False,width=960,height=720)
+            window = create(title,url,**options)
+            acceptance.window = window
+            window.create_file_dialog = acceptance.choose_file
+            return window
+
+        def projects(origin, open_dialog, save_dialog):
+            return DesktopProjects(origin,open_dialog,save_dialog,acceptance.folder/'recovery')
+
+        def acceptance_start(**kwargs):
+            return start(acceptance.run,**kwargs,private_mode=False,storage_path=str(acceptance.folder/'profile'))
+
+        with (patch.object(webview,'create_window',acceptance_window),
+              patch.object(webview,'start',acceptance_start),
+              patch.object(desktop,'DesktopProjects',projects)):
+            status = desktop.main()
+        return int(status!=0 or not acceptance.passed)
+
+
+if __name__=='__main__':
+    sys.exit(main())

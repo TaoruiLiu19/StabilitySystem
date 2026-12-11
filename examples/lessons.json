@@ -1,0 +1,212 @@
+{
+  "例3-1_平板挂车_两点在前": {
+    "title": "平板挂车 · 两点在前",
+    "category": "基础稳定性",
+    "intro": "适合第一次练习。用 12 轴平板挂车完成参数检查、计算和出图。",
+    "steps": [
+      "在「货物参数」和「挂车参数」确认货物质量为 180 t、挂车为 12 轴。",
+      "在「支承与编点」查看两点在前、一点在后的布置，再点「开始计算」。",
+      "在结果页核对允许横坡并打开编点图。缩放查看轴线和尺寸，再导出一份 PNG。"
+    ],
+    "basis": "教材第三章例 3-1 及整理稿中的重心高修正",
+    "checks": [
+      {"label": "组合重心高出稳定面", "path": ["H_mm"], "value": 2460.91, "unit": "mm", "digits": 2},
+      {"label": "允许横坡角", "path": ["ak_deg"], "value": 4.22, "unit": "°", "digits": 2},
+      {"label": "稳定性等级", "path": ["level"], "value": "Ⅰ3"}
+    ]
+  },
+  "例3-3初算_一点在前_储能器开启": {
+    "title": "例 3-3 初算 · 一点在前",
+    "category": "基础稳定性",
+    "intro": "查看采用原编点和储能器配置时，允许横坡为何出现负值。",
+    "steps": [
+      "检查一点在前的编点与储能器开启状态。",
+      "计算后查看道路横坡校核，再展开力学计算过程，核对允许横坡角。",
+      "从案例目录载入「例 3-3 措施后」，比较同一坡面下的结果。"
+    ],
+    "basis": "教材第三章例 3-3 初算及公式回归校验",
+    "checks": [
+      {"label": "允许横坡角", "path": ["ak_deg"], "value": -0.69, "unit": "°", "digits": 2},
+      {"label": "给定横坡校核", "path": ["lateral_ok"], "value": false}
+    ]
+  },
+  "例3-3措施后_两点在前_关闭储能器": {
+    "title": "例 3-3 措施后 · 两点在前",
+    "category": "基础稳定性",
+    "intro": "与初算相比，改为两点在前并关闭储能器。重点练习逐项判断给定横坡。",
+    "steps": [
+      "在「支承与编点」和「轮胎与储能器」查看两处调整。",
+      "计算后对照允许横坡角及稳定性等级，再单独检查给定横坡是否满足。",
+      "在「方案对比」选择初算练习为基准。允许横坡增加约 3.26°，两份结果对原给定的 5% 横坡仍显示不满足。"
+    ],
+    "basis": "教材第三章例 3-3 措施后及公式回归校验",
+    "checks": [
+      {"label": "允许横坡角", "path": ["ak_deg"], "value": 2.57, "unit": "°", "digits": 2},
+      {"label": "稳定性等级", "path": ["level"], "value": "Ⅰ2"},
+      {"label": "给定横坡校核", "path": ["lateral_ok"], "value": false}
+    ]
+  },
+  "练习_三纵列_三回路": {
+    "title": "三纵列 · 三回路编点",
+    "category": "基础稳定性",
+    "intro": "从逐悬架布置认识回路合力中心，观察回路如何分配荷载。",
+    "steps": [
+      "在「支承与编点」按车头到车尾查看三列悬架的分组。",
+      "点击「检查编点」，对照颜色、回路合力点与支承边界。",
+      "计算后对照水平回路荷载，从编点图复核合力点的位置。"
+    ],
+    "basis": "三回路静力平衡和居中货物纵梁静载手算",
+    "checks": [
+      {"label": "水平工况 A 回路合计", "path": ["hydraulic", "circuits", 0, "level_kN"], "value": 490, "unit": "kN", "digits": 0},
+      {"label": "最大正弯矩", "path": ["structural", "positive_moment_kNm"], "value": 294, "unit": "kN·m", "digits": 0}
+    ]
+  },
+  "练习_三纵列_坡面侧风与制动": {
+    "title": "三纵列 · 坡面侧风与制动",
+    "category": "道路工况",
+    "intro": "学习在坡面上分别检查制动、侧风和两者叠加，以及如何读悬架额定载荷。",
+    "steps": [
+      "在「制动与风载」查看制动减速度、侧风合力和距稳定面的作用高。",
+      "计算后展开「坡面力学校核」，找到制动与向右侧风叠加工况。",
+      "把 C 回路单悬架载荷与 130 kN 额定值比较，再看该方向的侧风边界。"
+    ],
+    "basis": "坡面法向力与纵、横向力矩独立平衡",
+    "checks": [
+      {"label": "制动与向右侧风下 C 回路单悬架", "path": ["hydraulic", "road_loads", "cases", 5, "per_suspension_kN", "C"], "value": 135.66, "unit": "kN", "digits": 2},
+      {"label": "给定制动下的向右侧风边界", "path": ["hydraulic", "road_loads", "wind_thresholds", 1, "wind_kN"], "value": 33.01, "unit": "kN", "digits": 2}
+    ]
+  },
+  "练习_三纵列_多路段工况对比": {
+    "title": "三纵列 · 多路段工况对比",
+    "category": "道路工况",
+    "intro": "同一车货沿多个勘测路段比较，分别找出边线余量、悬架载荷和附着的控制点。",
+    "steps": [
+      "打开「道路坡度」，检查桥头坡段、临河横坡和湿滑下坡的输入。",
+      "在「多路段工况对比」查看三个控制路段，点击临河横坡的「查看工况图」。",
+      "核对 B 回路的柱形是否越过额定载荷线，再切到湿滑下坡。导出复核资料，查看控制路段图和 CSV 明细。"
+    ],
+    "basis": "按路段独立求法向力、支承反力和整体附着",
+    "checks": [
+      {"label": "桥头坡段最小边线余量", "path": ["hydraulic", "route_sections", "summary", "geometry", "margin_m"], "value": 373.7, "factor": 1000, "unit": "mm", "digits": 1},
+      {"label": "临河横坡 B 回路最高单悬架载荷", "path": ["hydraulic", "route_sections", "summary", "load", "load_kN"], "value": 156.91, "unit": "kN", "digits": 2},
+      {"label": "湿滑下坡最高附着利用率", "path": ["hydraulic", "route_sections", "summary", "adhesion", "ratio"], "value": 142.8, "factor": 100, "unit": "%", "digits": 1}
+    ]
+  },
+  "练习_三纵列_分回路额定载荷": {
+    "title": "三纵列 · 分回路额定载荷",
+    "category": "道路工况",
+    "intro": "看载荷较大的回路和利用率最高的回路如何分别控制不同路段。",
+    "steps": [
+      "在「挂车参数」确认单悬架额定值为 130 kN。在「支承与编点」展开「分回路填写额定载荷」，核对 B 回路 180 kN、C 回路 125 kN。",
+      "计算后查看「多路段工况对比」。桥头坡段 C 回路载荷约 152.33 kN，额定利用率 121.9%。临河横坡 B 回路载荷约 156.91 kN，额定利用率约 87.2%。",
+      "打开桥头坡段的力学工况图，对照 100% 额定线检查 C 回路，再导出路段 CSV 核对各回路的额定值。"
+    ],
+    "basis": "给定坡面的法向力与横向力矩手算。额定载荷为练习输入。",
+    "checks": [
+      {"label": "最高利用率所在路段", "path": ["hydraulic", "route_sections", "summary", "load", "section"], "value": "桥头坡段"},
+      {"label": "最高利用率回路", "path": ["hydraulic", "route_sections", "summary", "load", "group"], "value": "C"},
+      {"label": "桥头 C 回路额定利用率", "path": ["hydraulic", "route_sections", "summary", "load", "ratio"], "value": 121.9, "unit": "%", "factor": 100, "digits": 1},
+      {"label": "给定制动下向右侧风边界", "path": ["hydraulic", "road_loads", "wind_thresholds", 1, "wind_kN"], "value": 40.59, "unit": "kN", "digits": 2}
+    ]
+  },
+  "练习_四纵列_四回路与支承高差": {
+    "title": "四纵列 · 四回路与支承高差",
+    "category": "四回路与失压",
+    "intro": "查看相同车辆在回路刚度和支承高差不同时，各组如何分配静载。",
+    "steps": [
+      "在「支承与编点」查看 A、D 和 B、C 两组刚度及高度差。",
+      "计算后分别读取水平工况的 A、B 回路合计载荷，再比较给定坡面。",
+      "选择失压筛查图，了解移除某条回路后剩余支承范围如何变化。"
+    ],
+    "basis": "矩形四支点的静力平衡和竖向位移相容手算",
+    "checks": [
+      {"label": "水平工况 A 回路合计", "path": ["hydraulic", "circuits", 0, "level_kN"], "value": 340, "unit": "kN", "digits": 0},
+      {"label": "水平工况 B 回路合计", "path": ["hydraulic", "circuits", 1, "level_kN"], "value": 150, "unit": "kN", "digits": 0}
+    ]
+  },
+  "练习_四纵列_停用第二轴线": {
+    "title": "四纵列 · 停用第二轴线",
+    "category": "四回路与失压",
+    "intro": "在同一模型里查看停用轴的纵梁货载，以及失压后首次碰到限位的位置。",
+    "steps": [
+      "在编点矩阵确认第二轴线全部停用，并找到第一轴线第三纵列的 120 mm 限位。",
+      "计算后在车架计算过程中查看第二轴线的货物载荷。",
+      "打开「逐轴与逐悬架静载」，核对给定坡面上第二轴线为 0，第一轴线约 417.28 kN。切到水平面观察差异。",
+      "打开 A 回路塌点接触图，核对首触位置、转轴和倾角。"
+    ],
+    "basis": "按启用悬架分配荷载，并用几何转动求首触",
+    "checks": [
+      {"label": "第二轴线货物载荷", "path": ["structural", "axle_loads_kN", 1], "value": 0, "unit": "kN", "digits": 0},
+      {"label": "给定坡面首轴车货合计", "path": ["hydraulic", "axle_loads", "rows", 0, "route", "force_kN"], "value": 417.28, "unit": "kN", "digits": 2},
+      {"label": "给定坡面整车法向力", "path": ["hydraulic", "axle_loads", "total_kN", "route"], "value": 978.00, "unit": "kN", "digits": 2},
+      {"label": "A 回路失压首触转角", "path": ["hydraulic", "collapse", 0, "angle_deg"], "value": 1.834, "unit": "°", "digits": 3}
+    ]
+  },
+  "练习_四纵列_四回路失压接触": {
+    "title": "四纵列 · 四回路失压接触",
+    "category": "四回路与失压",
+    "intro": "区分首次碰到机械限位和完全失压后的静载分配。",
+    "steps": [
+      "核对逐悬架限位下沉量和单处限位等效刚度 12 kN/mm。",
+      "计算后在同一回路下对照「看首触图」和「看静载图」。",
+      "用限位压缩量乘以刚度，核对 D 回路完全失压后的限位静载。",
+      "打开 C 回路的静载明细，将 A 回路的单悬架载荷乘以 4，核对回路合力。再对照 CSV 合计行和目标法向力。"
+    ],
+    "basis": "回路弹性卸载、限位接触与静力平衡独立校核",
+    "checks": [
+      {"label": "A 回路完全失压后的限位合计", "path": ["hydraulic", "collapse", 0, "settled", "total_stops_kN"], "value": 77.64, "unit": "kN", "digits": 2},
+      {"label": "D 回路完全失压后的限位合计", "path": ["hydraulic", "collapse", 3, "settled", "total_stops_kN"], "value": 149.86, "unit": "kN", "digits": 2},
+      {"label": "C 回路失压后 A 回路单悬架", "path": ["hydraulic", "collapse", 2, "settled", "per_suspension_kN", "A"], "value": 123.10, "unit": "kN", "digits": 2},
+      {"label": "目标法向力", "path": ["hydraulic", "normal_kN"], "value": 978.34, "unit": "kN", "digits": 2}
+    ]
+  },
+  "例4-1_四托架与纵梁加强": {
+    "title": "例 4-1 · 四托架与纵梁加强",
+    "category": "挂车受力与变形",
+    "intro": "学习从装载图和反力表确认哪些托架承压、哪些发生脱空。",
+    "steps": [
+      "在「挂车受力与变形」确认托架在距前端 10、13、17、20 m。",
+      "计算后先看托架反力，再打开装载布置图核对脱空位置。",
+      "打开弯矩图，核对控制弯矩和截面位置。"
+    ],
+    "basis": "教材第四章例 4-1 与独立单位荷载法",
+    "checks": [
+      {"label": "前端货物托架反力", "path": ["structural", "front_force_kN"], "value": 2500, "unit": "kN", "digits": 0},
+      {"label": "第二托架反力", "path": ["structural", "supports", 1, "force_kN"], "value": 0, "unit": "kN", "digits": 0},
+      {"label": "最大正弯矩", "path": ["structural", "positive_moment_kNm"], "value": 8375, "unit": "kN·m", "digits": 0},
+      {"label": "跨中弹性位移", "path": ["structural", "deflection_mm"], "value": -278.60, "unit": "mm", "digits": 2}
+    ]
+  },
+  "练习_预拱与加载后线形": {
+    "title": "两轴挂车 · 预拱与加载后线形",
+    "category": "挂车受力与变形",
+    "intro": "对照加载前的初始线形、货物引起的弹性位移和加载后线形。",
+    "steps": [
+      "在「挂车受力与变形」确认跨中预拱为 −3 mm，允许变形为 2.5 mm。",
+      "计算后打开「车架分析」，比较跨中的最大弹性位移与两处线形最低点。",
+      "点击最低点旁的「定位截面」，核对截面两侧切向力一致。再打开变形图和截面 CSV。"
+    ],
+    "basis": "跨中集中力的简支梁解析解叠加抛物线初始线形",
+    "checks": [
+      {"label": "跨中弹性位移", "path": ["structural", "deflection_mm"], "value": 2.756, "unit": "mm", "digits": 3},
+      {"label": "加载后线形最低值", "path": ["structural", "extremes", "loaded_profile", 1, "value"], "value": -0.358, "unit": "mm", "digits": 3},
+      {"label": "前侧线形最低点距前端", "path": ["structural", "extremes", "loaded_profile", 1, "regions_m", 0, 0], "value": 0.677, "unit": "m", "digits": 3},
+      {"label": "后侧线形最低点距前端", "path": ["structural", "extremes", "loaded_profile", 1, "regions_m", 1, 0], "value": 2.323, "unit": "m", "digits": 3}
+    ]
+  },
+  "练习_四托架_两段纵梁加强": {
+    "title": "四托架 · 两段纵梁加强",
+    "category": "挂车受力与变形",
+    "intro": "与例 4-1 对照，在相同车货和托架下观察跨中留空对挠度的影响。",
+    "steps": [
+      "在「纵梁加强区」检查距前端 7–14 m、16–23 m 两段。",
+      "计算后展开分段抗弯刚度，确认 14–16 m 仍采用原车架刚度。",
+      "对照装载图的两条蓝线和变形图的跨中控制点，再试导出一份复核资料。"
+    ],
+    "basis": "分段弯矩积分与独立单位荷载法",
+    "checks": [
+      {"label": "最大正弯矩", "path": ["structural", "positive_moment_kNm"], "value": 8375, "unit": "kN·m", "digits": 0},
+      {"label": "跨中竖向变形", "path": ["structural", "deflection_mm"], "value": -309.12, "unit": "mm", "digits": 2}
+    ]
+  }
+}

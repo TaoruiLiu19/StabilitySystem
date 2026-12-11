@@ -1,0 +1,96 @@
+"""Read and save editable project models without changing calculation inputs."""
+from contextlib import contextmanager
+from hashlib import sha256
+import json
+from pathlib import Path
+import os
+from tempfile import NamedTemporaryFile
+
+
+MODEL_FORMAT = 'wenxing-stability-model'
+MODEL_VERSION = 5
+MODEL_EXTENSIONS = ('.stab_model','.json')
+_LEGACY_MODEL_KEYS = {'case_name','case_section','case_date','case_author','m1_t','m2_t','n','column_count'}
+
+
+class ProjectFileConflict(ValueError):
+    """A previously opened project changed on disk."""
+
+
+@contextmanager
+def staged_file(path, data):
+    """Stage flushed bytes in the destination directory before replacing a file."""
+    temp = None
+    try:
+        with NamedTemporaryFile(dir=path.parent,prefix='.wenxing-',suffix='.tmp',delete=False) as handle:
+            temp = Path(handle.name)
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        yield temp
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
+def check_project(model):
+    if not isinstance(model,dict):
+        raise ValueError('模型格式无效')
+    if model.get('format') not in (None,'',MODEL_FORMAT):
+        raise ValueError('请选择稳行模型文件')
+    raw = model.get('schema_version',1)
+    try:
+        version = float(raw)
+    except (ValueError,TypeError,OverflowError):
+        raise ValueError('模型版本信息无效') from None
+    if isinstance(raw,bool) or not version.is_integer() or version<1:
+        raise ValueError('模型版本信息无效')
+    if version>MODEL_VERSION:
+        raise ValueError('此模型由更新版本保存，请升级软件后打开')
+
+
+class ProjectFile:
+    def __init__(self):
+        self.path = None
+        self._digest = None
+
+    def clear(self):
+        self.path = self._digest = None
+
+    def open(self, location):
+        path = Path(location).resolve()
+        if path.suffix.lower() not in MODEL_EXTENSIONS:
+            raise ValueError('请选择 .stab_model 或 .json 模型')
+        raw = path.read_bytes()
+        try:
+            model = json.loads(raw.decode('utf-8-sig'))
+            json.dumps(model,allow_nan=False)
+        except (UnicodeDecodeError,ValueError,RecursionError):
+            raise ValueError('文件无法读取为 UTF-8 JSON 模型') from None
+        check_project(model)
+        if model.get('format')!=MODEL_FORMAT and not _LEGACY_MODEL_KEYS.intersection(model):
+            raise ValueError('请选择包含输入参数的稳行模型文件。')
+        self.path,self._digest = path,sha256(raw).digest()
+        return model
+
+    def save(self, model, location=None):
+        check_project(model)
+        path = Path(location).resolve() if location is not None else self.path
+        if path is None:
+            raise ValueError('请先选择保存位置')
+        if not path.suffix:
+            path = path.with_suffix('.stab_model')
+        if path.suffix.lower() not in MODEL_EXTENSIONS:
+            raise ValueError('文件后缀须为 .stab_model 或 .json')
+        data = (json.dumps(model,ensure_ascii=False,indent=2,allow_nan=False)+'\n').encode('utf-8')
+        with staged_file(path,data) as temp:
+            if path==self.path:
+                try:
+                    existing = sha256(path.read_bytes()).digest()
+                except FileNotFoundError:
+                    existing = None
+                if existing!=self._digest:
+                    raise ProjectFileConflict('文件已被其他程序修改或移动。请另存为新的文件名。')
+            os.replace(temp,path)
+        self.path,self._digest = path,sha256(data).digest()
+        return path

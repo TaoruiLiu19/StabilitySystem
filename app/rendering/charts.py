@@ -12,9 +12,10 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
-from matplotlib.patches import Polygon as MplPolygon
+from matplotlib.patches import Patch, Polygon as MplPolygon
 
 from config import CHART_DPI, EXPORT_DPI, g
+from ..core.suspension_rating import hydraulic_ratings, suspension_rating
 from ..core.support import suspension_markers, GROUP_COLOR, GROUP_LABEL, GROUP_MARKER, \
     MODE_3P_FRONT, MODE_3P_REAR, MODE_4P, MODE_LONG
 
@@ -266,6 +267,134 @@ def draw_stability_3d(p, R, save_path="stability_3d.png", dpi=CHART_DPI):
                  fontweight="bold", pad=10)
     ax.margins(0.18)
     return _save(fig, save_path, dpi)
+
+
+@matplotlib.rc_context({'font.sans-serif': ['Microsoft YaHei','SimHei','SimSun'],
+                        'axes.unicode_minus': False, 'font.size': 10})
+def draw_route_loads(result, path, dpi=CHART_DPI, *, section=None):
+    hydraulic = result['hydraulic']
+    road = hydraulic['road_loads'] if section is None else hydraulic['route_sections']['sections'][section-1]
+    cases = road['cases']
+    title = '给定坡面 · 力学工况' if section is None else f"第 {section} 路段 · {road['name']}"
+    subtitle = '' if section is None else (
+        f"纵坡 {road['longitudinal_pct']:+.2f}%   横坡 {road['cross_pct']:+.2f}%   "
+        f"制动 {road['brake_mps2']:+.2f} m/s²   侧风 {road['wind_kN']:.2f} kN"
+    )
+    circuits = hydraulic['circuits']
+    limits = hydraulic_ratings(hydraulic)
+    mixed = isinstance(limits,dict)
+    fig,(ax,plan) = plt.subplots(1,2,figsize=(12,4.7),dpi=dpi,gridspec_kw={'width_ratios':[2.15,1]})
+    colors = ('#153f77','#4c83bd','#a1bedf','#725bab')
+    width = .72/len(circuits)
+    series = [(circuit['group'],(i-(len(circuits)-1)/2)*width,colors[i]) for i,circuit in enumerate(circuits)]
+    supported = [(i, case) for i, case in enumerate(cases) if case['support_state'] != '支承范围外']
+    for group, offset, color in series:
+        rating = suspension_rating(limits,group)
+        loads = [case['per_suspension_kN'][group] for _,case in supported]
+        bars = ax.bar([i+offset for i, _ in supported],
+                      [100*load/rating for load in loads] if mixed else loads,
+                      width=width*.9,color=color,label=f'{group} 回路',zorder=3)
+        for bar,load in zip(bars,loads):
+            if load > rating + 1e-7 or load < -1e-7:
+                bar.set_edgecolor('#ad4435')
+                bar.set_linewidth(1.4)
+    ax.set_title('各工况单悬架载荷利用率' if mixed else '各工况单悬架载荷',loc='left',color='#173b68',fontweight='bold')
+    ax.set_ylabel('额定载荷利用率 / %' if mixed else '单悬架法向载荷 / kN')
+    ax.set_xlim(-.6, len(cases)-.4)
+    ax.set_xticks(range(len(cases)), [f"{i}  {case['name']}" for i,case in enumerate(cases,1)],
+                  rotation=22,ha='right')
+    rating = ax.axhline(100 if mixed else limits,color='#ad4435',linestyle='--',label='额定值 100%' if mixed else '单悬架额定载荷')
+    ax.axhline(0,color='#70839a',linewidth=.8)
+    ax.grid(axis='y',color='#e2eaf3',zorder=0)
+    legend = [Patch(facecolor=color,label=f'{group} · {limits[group]:g} kN' if mixed else f'{group} 回路')
+              for group,_,color in series]
+    ax.legend(handles=[*legend,rating],loc='upper center',ncol=4,frameon=False,fontsize=9)
+    for i, case in enumerate(cases):
+        if case['support_state'] == '支承范围外':
+            ax.text(i, .34, '支承范围外', transform=ax.get_xaxis_transform(), rotation=90,
+                    color='#ad4435', ha='center', va='center', fontsize=9)
+    ax.margins(y=.25)
+    points = [(-c['x_m'],c['y_m']) for c in circuits]
+    plan.add_patch(MplPolygon([(-x,y) for x,y in hydraulic['footprint_m']],facecolor='#edf4fd',
+                              edgecolor='#4677aa',linewidth=1.6))
+    for (x,y), circuit in zip(points,circuits):
+        plan.plot(x,y,'o',color='#345d89',markersize=4)
+        plan.annotate(circuit['group'],(x,y),xytext=(6,6),textcoords='offset points',color='#345d89')
+    projections = {}
+    for index,case in enumerate(cases,1):
+        projections.setdefault(tuple(case['projection_m']),[]).append((index,case))
+    brake_side = -1 if road['brake_kN'] > 0 else 1
+    for (x,y),grouped in projections.items():
+        indices, group = zip(*grouped)
+        first = group[0]
+        color = '#ad4435' if any(case['support_state']!='悬架反力满足' for case in group) else '#245b9e'
+        plan.plot(-x,y,'o',color=color,markersize=4)
+        side = brake_side if first['brake_kN'] else -brake_side
+        vertical = 9 if first['wind_kN']>0 else -12 if first['wind_kN']<0 else 0
+        plan.annotate('、'.join(map(str,indices)),(-x,y),xytext=(14*side,vertical),textcoords='offset points',
+                      color=color,ha='right' if side<0 else 'left',va='center',fontsize=8,
+                      arrowprops={'arrowstyle':'-', 'lw':.5, 'color':color})
+    plan.set_aspect('equal',adjustable='box')
+    plan.margins(.18)
+    plan.grid(color='#e2eaf3')
+    plan.set_title('合力落点与支承范围',loc='left',color='#173b68',fontweight='bold')
+    plan.set_xlabel('纵向 / m · 车头向左')
+    plan.set_ylabel('横向 / m')
+    for panel in (ax,plan):
+        for side in ('top','right'):
+            panel.spines[side].set_visible(False)
+        panel.tick_params(colors='#506782')
+    visible_title = title if len(title)<=48 else title[:47]+'…'
+    fig.suptitle(visible_title, x=.024, ha='left', color='#173b68', fontweight='bold', parse_math=False)
+    if subtitle:
+        fig.text(.024,.918,subtitle,color='#506782',ha='left')
+    fig.tight_layout(rect=(0,0,1,.92 if subtitle else .98))
+    fig.savefig(path,dpi=dpi,facecolor='white',metadata={'Title':title})
+    plt.close(fig)
+
+
+def draw_hydraulic_loads(result, path, dpi=CHART_DPI):
+    """Compare per-suspension reactions for the two load cases."""
+    hydraulic = result['hydraulic']
+    if hydraulic['road_loads']:
+        draw_route_loads(result,path,dpi)
+        return
+    circuits = hydraulic['circuits']
+    fig, ax = plt.subplots(figsize=(9, 4.5), dpi=dpi)
+    unavailable = []
+    for phase, offset, color, label in (
+        ('level', -.18, '#a4bada', '水平'),
+        ('route', .18, '#245fa8', '给定坡面'),
+    ):
+        if hydraulic['states'][phase]=='支承范围外':
+            unavailable.append(label)
+            continue
+        bars = ax.bar([i+offset for i in range(len(circuits))],
+                      [max(0.,c[f'{phase}_per_suspension_kN']) for c in circuits],
+                      width=.32, color=color, label=label, zorder=3)
+        ax.bar_label(bars, fmt='%.1f', padding=3, color='#263f60')
+    ax.set_xticks(range(len(circuits)), [f"{c['group']} 回路 · {c['count']} 个悬架" for c in circuits])
+    limits = hydraulic_ratings(hydraulic)
+    if isinstance(limits,dict):
+        positions = list(range(len(circuits)))
+        ratings = [limits[c['group']] for c in circuits]
+        ax.hlines(ratings, [i-.38 for i in positions], [i+.38 for i in positions],
+                  color='#a34639',linestyle='--',label='该回路单悬架额定载荷')
+    else:
+        ax.axhline(limits, color='#a34639', linestyle='--', label='单悬架额定载荷')
+    ax.axhline(0, color='#687c99', linewidth=.8)
+    ax.set_ylabel('单悬架法向荷载 / kN')
+    ax.set_title('液压回路静载', loc='left', fontweight='bold', color='#173b68')
+    if unavailable:
+        ax.set_title('、'.join(unavailable)+'工况支承范围外', loc='right', color='#a34639', fontsize=9)
+    ax.grid(axis='y', color='#d9e4f0', zorder=0)
+    ax.margins(y=.18)
+    ax.legend(frameon=False, loc='upper center', bbox_to_anchor=(.5, -.12), ncol=3)
+    for side in ('top', 'right'):
+        ax.spines[side].set_visible(False)
+    fig.tight_layout()
+    fig.savefig(path, dpi=dpi, facecolor='white')
+    plt.close(fig)
 
 
 def draw_both(p, R, dirpath, dpi=CHART_DPI):
