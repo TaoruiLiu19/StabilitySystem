@@ -11,6 +11,10 @@ def main():
     calc = sub.add_parser('calculate', help='读取模型并计算')
     calc.add_argument('model', help='.stab_model 或 JSON 文件')
     calc.add_argument('-o', '--output', help='结果 JSON 文件')
+    measures = sub.add_parser('measure',help='生成实测模板，或对照同工况实测表')
+    measures.add_argument('model')
+    measures.add_argument('--table',help='已填写的 UTF-8 实测 CSV')
+    measures.add_argument('-o','--output',help='模板 CSV 或对照结果 JSON')
     compare = sub.add_parser('compare', help='复算两个方案并输出并排比较结果')
     compare.add_argument('baseline', help='基准 .stab_model 或 JSON 文件')
     compare.add_argument('model', help='当前 .stab_model 或 JSON 文件')
@@ -101,7 +105,22 @@ def main():
                     raise ValueError('请在逐悬架编点模型中启用坡面力学校核')
             project.save({**model,'format':MODEL_FORMAT,'schema_version':MODEL_VERSION},output)
             return 0
-        if args.command == 'compare':
+        if args.command == 'measure':
+            from app.measurements import measure
+            inputs = [Path(args.model)] + ([Path(args.table)] if args.table else [])
+            if args.output and any(Path(args.output).resolve()==path.resolve() for path in inputs):
+                raise ValueError('请勿覆盖原模型或实测表')
+            request = dict(model=json.loads(inputs[0].read_text(encoding='utf-8-sig')))
+            if args.table:
+                request['table'] = inputs[1].read_text(encoding='utf-8-sig')
+            result = measure(request)
+            if not args.table:
+                if args.output:
+                    Path(args.output).write_bytes(result['template'].encode('utf-8-sig'))
+                else:
+                    print(result['template'],end='')
+                return 0
+        elif args.command == 'compare':
             from app.comparison import compare_models
             from app.project_file import ProjectFile
 

@@ -12,7 +12,6 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Mm, Pt, RGBColor
 
-from app.core.route_loads import SUPPORT_OK
 from app.service import CASE_DOCUMENT_FIELDS
 from .settled_trace import settled_cases, settled_supports
 
@@ -146,28 +145,6 @@ def _report_number(value, digits, unit, signed=False):
     return f"{value:{'+' if signed else ''}.{digits}f}{unit}"
 
 
-def _road_overview(hydraulic):
-    route = hydraulic['route_sections']
-    if route:
-        summary = route['summary']
-        geometry = summary['geometry']
-        pending = f"{summary['alert_count']} 段需复核，{summary['unchecked_count']} 段附着待核"
-        governing = f"{len(route['sections'])} 个路段，最小边线余量 {geometry['margin_m']*1000:+.1f} mm\n{geometry['section']} · {geometry['case']}"
-        return ['多路段力学筛查', governing, pending if summary['alert_count'] or summary['unchecked_count'] else '所列工况通过静力筛查']
-    road = hydraulic['road_loads']
-    if not road:
-        return None
-    cases = road['cases']
-    flagged = sum(case['support_state']!=SUPPORT_OK or case['adhesion_state']=='整体附着不足' for case in cases)
-    notes = []
-    if flagged:
-        notes.append(f'{flagged} 个工况需复核')
-    if road['adhesion'] is None:
-        notes.append('附着待核')
-    return ['给定坡面力学筛查', f"{len(cases)} 个工况，制动 {road['brake_mps2']:+.2f} m/s²，侧风 {road['wind_kN']:.2f} kN",
-            '，'.join(notes) or '所列工况通过静力筛查']
-
-
 def _rating_text(hydraulic):
     limits = hydraulic.get('circuit_limits_kN')
     if limits:
@@ -176,38 +153,9 @@ def _rating_text(hydraulic):
 
 
 def _overview(doc, params, results):
-    _h(doc, '校核摘要', 12)
-    rows = []
-    hydraulic = results.get('hydraulic')
-    if hydraulic:
-        rows.extend([
-            ['水平静载', f"额定单悬架 {_rating_text(hydraulic)}", hydraulic['states']['level']],
-            ['给定坡面静载', f"纵坡 {params['tan_gamma_pct']:+.2f}%，横坡 {params['tan_alpha_pct']:+.2f}%", hydraulic['states']['route']],
-        ])
-        if row := _road_overview(hydraulic):
-            rows.append(row)
-        overloads = [case['group'] for case in hydraulic['collapse']
-                     if (case['state'] == '载荷转移完成，未触限位'
-                         and case.get('remaining_state') == '剩余回路超载')
-                     or case.get('settled', {}).get('overloaded_circuits')
-                     or case.get('settled', {}).get('overloaded_stops')]
-        if overloads:
-            rows.append(['失压后静载', '、'.join(overloads)+' 回路失压', '存在超载'])
-    else:
-        status = {True: '满足', False: '不满足', None: '待核'}
-        cross = _report_number(results.get('alpha_deg'),2,'°',signed=True)
-        allowable = _report_number(results.get('ak_deg'),2,'°')
-        rows.extend([
-            ['给定横坡', f"给定 {params['tan_alpha_pct']:+.2f}%（{cross}），允许 {allowable}", status[results.get('lateral_ok')]],
-            ['教材稳定性等级', f"评价边界采用{params['switches']['eval_boundary']}", results['level']],
-            ['侧风校核', f"计算侧风 {results['Fw_kN']:.2f} kN，允许 {_report_number(results.get('Fw_allow_kN'),2,' kN')}", status[results.get('wind_ok')]],
-            ['塌点校核', f"重心高出稳定面 {results['H_mm']:.0f} mm，临界 {_report_number(results.get('Hp_mm'),0,' mm')}", status[results.get('collapse_ok')]],
-        ])
-    structural = results.get('structural')
-    if structural:
-        states = tuple(structural['checks'].values())
-        rows.append(['车架限值', f'{states.count(True)} 项满足，{states.count(None)} 项未校核',
-                     f'{states.count(False)} 项不满足' if False in states else '待核' if None in states else '满足'])
+    assessment = results['assessment']
+    _h(doc, '校核摘要 · '+assessment['state'], 12)
+    rows = [[r['label'], r['detail'], r['display']] for r in assessment['rows']]
     table = _table(doc, rows, header=['校核项','本次工况或控制值','判定'], widths=[1.15,3.45,1.65])
     for row in table.rows[1:]:
         cell = row.cells[-1]
@@ -253,6 +201,8 @@ def build_report(params, out, img1, img2, structural_charts=(), contact_path=Non
         _p(doc, '练习资料 · 用于熟悉计算与出图流程', 11, True).alignment = WD_ALIGN_PARAGRAPH.CENTER
     _p(doc, f"生成时间 {datetime.datetime.now():%Y-%m-%d %H:%M:%S}", 9).alignment = WD_ALIGN_PARAGRAPH.CENTER
     _overview(doc, params, R)
+    for advice in R['assessment']['advice']:
+        _p(doc,advice,10)
     _project_sources(doc, case)
 
     if 'hydraulic' in R:
@@ -323,15 +273,14 @@ def build_report(params, out, img1, img2, structural_charts=(), contact_path=Non
         ["制动惯性力 Fj", f"{R['Fj_kN']:.2f} kN", "式(3-16)"],
         ["侧向风力 Fw", f"{R['Fw_kN']:.2f} kN", "式(3-15)"],
         ["装载误差角 β0", f"{R['beta0_deg']:.2f}°", "式(3-21)"],
-        ["轮胎变形角 β1", f"{R['beta1_deg']:.2f}°", "式(3-12)"],
-        ["储能器角 β2", f"{R['beta2_deg']:.2f}°", "式(3-14)"],
+        ["倾覆临界轮胎角 β1", f"{R['beta1_deg']:.2f}°", "式(3-12)"],
+        ["倾覆临界储能器角 β2", f"{R['beta2_deg']:.2f}°", "式(3-14)"],
         ["倾覆允许横坡 αk1", f"{R['ak1_deg']:.2f}°", "式(3-25)"],
-        ["超载允许横坡 αk2", f"{R['ak2_deg']:.2f}°", "式(3-29)"],
+        ["超载允许横坡 αk2", f"{R['ak2_deg']:.2f}°" if R['lateral_overload_valid'] else "剩余反力为负，未采用", "式(3-29)"],
         ["允许横坡 αk", f"{R['ak_deg']:.2f}°", "式(3-30)"],
+        ["允许状态采用 β1 / β2", f"{R['psik_beta1_deg']:.5f}° / {R['psik_beta2_deg']:.5f}°", "式(3-31)"],
         ["车体允许横倾角 ψk", f"{R['psik_deg']:.2f}°", "式(3-31)"],
-        ["允许道路纵坡 γk",
-         (f"{R['gk_deg']:.2f}°" if R.get("gk_deg") == R.get("gk_deg")
-          else "—（纵向不控制）"), "式(3-36)(3-37)"],
+        ["双向控制纵坡 γk",f"{R['gk_deg']:.3f}°","式(3-23)双向包络"],
         ["允许风力 [Fw]", f"{R['Fw_allow_kN']:.2f} kN", "式(3-35)"],
         ["塌点临界重心高 Hp", f"{R['Hp_mm']:.1f} mm", "第三节"],
         ["稳定性级别", R["level"], "表3-5"],
@@ -339,6 +288,7 @@ def build_report(params, out, img1, img2, structural_charts=(), contact_path=Non
 
     # 六、结论与建议
     _h(doc, "六、结论与建议")
+    _p(doc, "综合校核 · "+R['assessment']['state'],12,True)
     _p(doc, f"稳定性级别：{R['level']}", 12, True)
     _p(doc, R["level_desc"], 11.5)
     _p(doc, "技术控制措施：", 11.5, True)
@@ -418,7 +368,15 @@ def _hydraulic_report(doc, params, out, img1, img2, contact_path, failure_path, 
     if h['collapse']:
         _h(doc, '塌点后首次机械接触', 12)
         limit = h['stop_limit_kN']
-        _p(doc, f'单处机械限位允许载荷 {limit:.2f} kN。' if limit is not None else '单处机械限位承载力未填写。', 11)
+        individual = h.get('stop_property_overrides')
+        if individual:
+            _p(doc, '分位置限位参数', 11, True)
+            _table(doc, [[f"{p['axle']} / {p['column']}",_report_number(p.get('limit_kN',limit),2,''),
+                          _report_number(p.get('stiffness_kN_mm',h['stop_stiffness_kN_mm']),2,'')]
+                         for p in individual],header=['轴线 / 纵列','采用允许载荷 / kN','采用等效刚度 / kN/mm'])
+            _p(doc, '其余位置沿用工程中填写的默认值。', 10.5)
+        else:
+            _p(doc, f'单处机械限位允许载荷 {limit:.2f} kN。' if limit is not None else '单处机械限位承载力未填写。', 11)
         if h['failure_cases']:
             _p(doc, '绕轴工况的本表反力按首触支承位置和完全失压估算。载荷转移工况记录首触时的液压反力。', 11)
         rows = []
@@ -431,15 +389,19 @@ def _hydraulic_report(doc, params, out, img1, img2, contact_path, failure_path, 
             if 'release_fraction' in case:
                 stage = '开始绕轴时' if case['pivot'] else '载荷转移阶段'
                 state += f"（{stage}已释放初始反力 {case['release_fraction']:.1%}）"
-            rows.append([case['group'],angle,contacts,margin,force,state])
-        _table(doc, rows, header=['失压回路','转角','限位轴线/纵列','边线余量 / mm','限位反力 / kN','判定'])
+            applied = case['contacts'][0].get('limit_kN',limit) if 'stop_kN' in case else None
+            rows.append([case['group'],angle,contacts,margin,force,*([_report_number(applied,2,'')] if individual else []),state])
+        header = ['失压回路','转角','限位轴线/纵列','边线余量 / mm','限位反力 / kN']
+        _table(doc, rows, header=[*header,*(['限位允许载荷 / kN'] if individual else []),'判定'])
         if contact_path is not None:
             _figure(doc, str(contact_path), '机械限位首触')
         settled = list(settled_cases(h))
         if settled:
             _h(doc, '完全失压后的静态承载', 12)
             _p(doc, '未触限位的工况沿用剩余三点静载。载荷转移时触限位采用运输姿态，绕轴触限位采用首触姿态。', 11)
-            if h['stop_stiffness_kN_mm'] is not None:
+            if individual:
+                _p(doc, '各处限位刚度和允许载荷见下方明细。', 11)
+            elif h['stop_stiffness_kN_mm'] is not None:
                 _p(doc, f"首触后的局部静载采用单处限位等效刚度 {h['stop_stiffness_kN_mm']:g} kN/mm。", 11)
             for group, static in settled:
                 _settled_report(doc,h,group,static)
@@ -468,11 +430,14 @@ def _settled_report(doc, hydraulic, group, result):
         return
     heading.paragraph_format.keep_with_next = True
     supports = list(settled_supports(hydraulic,result))
+    individual = hydraulic.get('stop_property_overrides')
     rows = [[row['name'],row['count'] if row['count'] is not None else '—',
              f"{row['unit_load_kN']:.2f}" if row['unit_load_kN'] is not None else '—',
              f"{row['force_kN']:.2f}", f"{row['compression_mm']:.2f}" if row['compression_mm'] is not None else '—',
+             *([_report_number(row.get('stiffness_kN_mm'),2,''),_report_number(row.get('limit_kN'),2,'')] if individual else []),
              row['status']] for row in supports]
-    _table(doc,rows,header=['支承位置','悬架数','单悬架 / kN','合力 / kN','限位压缩 / mm','状态'])
+    header = ['支承位置','悬架数','单悬架 / kN','合力 / kN','限位压缩 / mm']
+    _table(doc,rows,header=[*header,*(['限位刚度 / kN/mm','限位允许载荷 / kN'] if individual else []),'状态'])
     total = math.fsum(row['force_kN'] for row in supports)
     _p(doc, f"法向力合计 {total:.2f} kN，目标法向力 {hydraulic['normal_kN']:.2f} kN。", 11)
     if 'support_m' in result:

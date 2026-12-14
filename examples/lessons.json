@@ -160,6 +160,23 @@
       {"label": "目标法向力", "path": ["hydraulic", "normal_kN"], "value": 978.34, "unit": "kN", "digits": 2}
     ]
   },
+  "练习_四纵列_分位置机械限位": {
+    "title": "四纵列 · 分位置机械限位",
+    "category": "失压与限位",
+    "intro": "同一车组的限位刚度和允许载荷可以不同。按轴线及纵列核对影响。",
+    "steps": [
+      "在「支承与编点」查看默认限位刚度 12 kN/mm 和默认允许载荷 500 kN，展开「分位置填写限位参数」。第 1 轴第 2 列填 24 kN/mm、25 kN，第 4 轴第 4 列填 16 kN/mm、140 kN。",
+      "计算后展开 D 回路完全失压。第 4 轴第 4 列压缩约 9.78 mm，反力约 156.42 kN，超过该处 140 kN 的允许载荷。",
+      "查看 A 回路完全失压。第 1 轴第 1 列仍采用默认刚度与限值，第 1 轴第 2 列反力约 32.03 kN，超过该处 25 kN。导出静载明细核对两处采用的参数。"
+    ],
+    "basis": "单向线性接触。反力按各处刚度和实际压缩量复核，同时检查法向力与两个方向力矩平衡。限值为练习输入。",
+    "checks": [
+      {"label": "A 回路首次接触转角", "path": ["hydraulic", "collapse", 0, "angle_deg"], "value": 1.359, "unit": "°", "digits": 3},
+      {"label": "A 回路失压时第 1 轴第 2 列反力", "path": ["hydraulic", "collapse", 0, "settled", "contacts", 1, "force_kN"], "value": 32.03, "unit": "kN", "digits": 2},
+      {"label": "D 回路失压时第 4 轴第 4 列反力", "path": ["hydraulic", "collapse", 3, "settled", "contacts", 0, "force_kN"], "value": 156.42, "unit": "kN", "digits": 2},
+      {"label": "D 回路失压时该处允许载荷", "path": ["hydraulic", "collapse", 3, "settled", "contacts", 0, "limit_kN"], "value": 140, "unit": "kN", "digits": 0}
+    ]
+  },
   "例4-1_四托架与纵梁加强": {
     "title": "例 4-1 · 四托架与纵梁加强",
     "category": "挂车受力与变形",

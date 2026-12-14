@@ -68,7 +68,9 @@ def check_settled_table(package, hydraulic):
 
     cases = dict(settled_cases(hydraulic))
     ratings = hydraulic.get('circuit_limits_kN')
-    columns = (*SETTLED_COLUMNS,'采用单悬架额定载荷 / kN') if ratings else SETTLED_COLUMNS
+    individual = hydraulic.get('stop_property_overrides')
+    columns = (*SETTLED_COLUMNS,*(['采用单悬架额定载荷 / kN'] if ratings else []),
+               *(['采用限位刚度 / kN/mm','采用限位允许载荷 / kN'] if individual else []))
     require((SETTLED_FILENAME in package.namelist())==bool(cases), '失压静载明细与工况不一致')
     if not cases:
         return
@@ -88,11 +90,17 @@ def check_settled_table(package, hydraulic):
         require(total[3]=='合计' and float(total[15])==target, f'{group} 回路目标法向力有误')
         px, py = static['projection_m']
         fx, mx, my = [], [], []
+        stops = {f"限位 {p['axle']} 轴 / {p['column']} 列":p for p in static['contacts']}
         for row in supports:
             force, x, y = float(row[7]), float(row[9]), float(row[10])
             if ratings:
                 rating = ratings.get(row[3].removesuffix(' 回路')) if row[3].endswith(' 回路') else None
-                require((float(row[-1]) if row[-1] else None)==rating, '失压静载明细的回路额定值有误')
+                value = row[len(SETTLED_COLUMNS)]
+                require((float(value) if value else None)==rating, '失压静载明细的回路额定值有误')
+            if individual:
+                point = stops.get(row[3],{})
+                require((float(row[-2]) if row[-2] else None)==point.get('stiffness_kN_mm')
+                        and (float(row[-1]) if row[-1] else None)==point.get('limit_kN'), '失压静载明细的限位参数有误')
             fx.append(force)
             mx.append(force*(x-px))
             my.append(force*(y-py))

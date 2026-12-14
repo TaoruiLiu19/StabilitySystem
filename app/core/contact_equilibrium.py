@@ -109,12 +109,15 @@ def settled_contacts(config, eq, failed, initial, projection, normal, limit, *,
     if config.get('unknown'):
         return {'state':'限位资料不完整，无法计算完全失压后的承载'}
     stops = config['stops']
+    stop_stiffness = [p.get('stiffness_kN_mm',config.get('stiffness_kN_mm')) for p in stops]
+    if None in stop_stiffness:
+        return {'state':'限位刚度不完整，无法计算完全失压后的承载'}
     remaining = [key for key in eq.points if key!=failed]
     original = [eq.points[key] for key in remaining]+[(p['x_m'],p['y_m']) for p in stops]
     poses = [reference_pose(p) if reference_pose is not None else (*p,0.) for p in original]
     points = [p[:2] for p in poses]
     springs = [eq.springs[key].stiffness_kN_mm for key in remaining]
-    stiffness = springs+[config['stiffness_kN_mm']]*len(stops)
+    stiffness = springs+stop_stiffness
     unloaded = [-normal*initial[key]/k for key,k in zip(remaining,springs)]+[p['gap_mm'] for p in stops]
     clearance = [gap+1000*pose[2] for gap,pose in zip(unloaded,poses)]
     result = solve_contact_equilibrium(points,stiffness,clearance,projection,normal,[1000*v for v in plane])
@@ -129,16 +132,23 @@ def settled_contacts(config, eq, failed, initial, projection, normal, limit, *,
     failure_point = eq.points[failed]
     if reference_pose is not None:
         failure_point = reference_pose(failure_point)[:2]
-    contacts = [{**p,'projected_m':xy,'force_kN':f,'compression_mm':close}
-                for p,xy,f,close in zip(stops,points[count:],loads[count:],closures[count:])
-                if f>max(normal,1.)*1e-9]
+    individual = config.get('property_overrides')
+    contacts = []
+    for point, xy, force, closure, stiffness_value in zip(stops,points[count:],loads[count:],closures[count:],stop_stiffness):
+        if force<=max(normal,1.)*1e-9:
+            continue
+        contact = {**point,'projected_m':xy,'force_kN':force,'compression_mm':closure}
+        if individual:
+            contact.update(stiffness_kN_mm=stiffness_value,limit_kN=point.get('limit_kN',stop_limit))
+        contacts.append(contact)
     reengaged = [key for key,gap,load in zip(remaining,clearance[:count],loads[:count])
                  if gap>=-1e-6 and load>max(normal,1.)*1e-9]
     overloaded_circuits = [k for k,f in circuits.items() if f>suspension_rating(limit,k)+1e-8*normal]
-    overloaded_stops = [p for p in contacts if stop_limit is not None and p['force_kN']>stop_limit+1e-8*normal]
+    overloaded_stops = [p for p in contacts if (rating:=p.get('limit_kN',stop_limit)) is not None
+                        and p['force_kN']>rating+1e-8*normal]
     if overloaded_circuits or overloaded_stops:
         state = '完全失压后有支承超载'
-    elif contacts and stop_limit is None:
+    elif any(p.get('limit_kN',stop_limit) is None for p in contacts):
         state = '已求静载，限位承载力待核'
     else:
         state = '完全失压后静载满足'

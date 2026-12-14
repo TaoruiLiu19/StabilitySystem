@@ -52,8 +52,10 @@ def settled_supports(hydraulic, static):
                'position_m': static['circuit_points_m'][group]}
     for stop in static['contacts']:
         axle, column = stop['axle'], stop['column']
+        status = ('超载' if (axle,column) in overloads else
+                  '载荷待核' if 'limit_kN' in stop and stop['limit_kN'] is None else '承压')
         yield {'name': f'限位 {axle} 轴 / {column} 列',
-               'status': '超载' if (axle,column) in overloads else '承压',
+               'status': status,'stiffness_kN_mm':stop.get('stiffness_kN_mm'),'limit_kN':stop.get('limit_kN'),
                'count': None, 'unit_load_kN': None, 'force_kN': stop['force_kN'],
                'compression_mm': stop['compression_mm'], 'position_m': stop['projected_m']}
 
@@ -66,8 +68,10 @@ def export_settled_csv(hydraulic, circuit=None):
     output = StringIO(newline='')
     writer = csv.writer(output)
     limits = hydraulic.get('circuit_limits_kN')
-    columns = (*SETTLED_COLUMNS,'采用单悬架额定载荷 / kN') if limits else SETTLED_COLUMNS
-    blank_rating = [None] if limits else []
+    individual = hydraulic.get('stop_property_overrides')
+    columns = (*SETTLED_COLUMNS,*(['采用单悬架额定载荷 / kN'] if limits else []),
+               *(['采用限位刚度 / kN/mm','采用限位允许载荷 / kN'] if individual else []))
+    blank_properties = [None]*(len(columns)-len(SETTLED_COLUMNS))
     writer.writerow(columns)
     for group, static in cases:
         if 'per_suspension_kN' not in static:
@@ -83,9 +87,10 @@ def export_settled_csv(hydraulic, circuit=None):
         prefix = [group,reference,static['state']]
         target = hydraulic['normal_kN']
         writer.writerow([*prefix,'合计',None,None,None,force,None,None,None,px,py,
-                         moment_x,moment_y,target,force-target,hypot(moment_x,moment_y),*blank_rating])
+                         moment_x,moment_y,target,force-target,hypot(moment_x,moment_y),*blank_properties])
         for row, (mx,my) in zip(supports,moments):
             writer.writerow([*prefix,row['name'],row['status'],row['count'],row['unit_load_kN'],
                              row['force_kN'],row['compression_mm'],*row['position_m'],px,py,
-                             mx,my,None,None,None,*([limits.get(row.get('group'))] if limits else [])])
+                             mx,my,None,None,None,*([limits.get(row.get('group'))] if limits else []),
+                             *([row.get('stiffness_kN_mm'),row.get('limit_kN')] if individual else [])])
     return output.getvalue().encode('utf-8-sig')

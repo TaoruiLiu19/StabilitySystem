@@ -47,6 +47,21 @@
     <button id="route-import-apply" type="button" class="button primary" disabled>写入路段</button>
   </div>
 </dialog>
+<dialog id="library" aria-labelledby="library-title">
+ <header><div><h2 id="library-title"></h2><p id="library-note"></p></div><form method="dialog"><button class="button secondary">关闭</button></form></header>
+ <section class="library-actions">
+  <label><span id="library-label"></span><input id="library-name" maxlength="100" autocomplete="off"></label>
+  <button id="library-save" class="button primary">保存新版本</button>
+  <button id="library-import" class="button secondary">从工程提取</button>
+ </section>
+ <input type="search" id="library-query" placeholder="查找名称、版次、轴数或资料来源" aria-label="搜索记录">
+ <p id="library-status" role="status"></p>
+ <div id="library-list"></div>
+ <section id="library-confirm" hidden><strong id="library-question"></strong><p id="library-detail"></p>
+  <button id="library-cancel" class="button secondary">取消</button>
+  <button id="library-accept" class="button primary">确认</button>
+ </section>
+</dialog>
 <dialog id="project-unsaved" aria-labelledby="project-unsaved-title"><form method="dialog"><div class="project-dialog-content"><h2 id="project-unsaved-title">模型有未保存的修改</h2><p id="project-unsaved-message"></p></div><div class="project-dialog-actions"><button class="button secondary" type="submit" value="keep" autofocus>继续编辑</button><button class="button secondary" type="submit" value="discard">放弃修改</button><button class="button primary" type="submit" value="save">保存模型</button></div></form></dialog>
 <dialog id="project-recovery" aria-labelledby="project-recovery-title">
   <div class="project-dialog-content">
@@ -92,14 +107,37 @@
     <button class="button primary" id="practice-load" type="button" disabled>载入练习</button>
   </form>
 </dialog>
-<header class="top"><div class="brand"><span class="brand-icon">稳</span><div class="brand-detail"><strong>稳行</strong><small id="project-file-status" role="status"></small><small class="brand-description">大件运输稳定性校核</small></div></div><div class="top-actions"><button id="open-practice" class="button subtle" type="button">练习案例</button><button id="open-manual" class="button secondary" type="button">使用手册</button><button id="new-model" class="button secondary" type="button">新建模型</button><button class="button secondary" id="open-model" type="button" title="打开模型（Ctrl+O）">打开模型</button><input id="file" type="file" accept=".stab_model,.json" hidden><button id="save" class="button secondary" type="button" title="保存模型（Ctrl+S）">保存模型</button><button id="save-as" class="button secondary" type="button" title="另存为（Ctrl+Shift+S）" hidden>另存为</button><div class="settings-wrap"><button id="settings" class="button ghost" type="button" aria-haspopup="menu" aria-expanded="false">设置</button><div class="settings-menu" id="settings-menu" role="menu" hidden><button type="button" role="menuitem" data-menu="basis"><strong>参考依据</strong><small>教材第二、三、四章整理稿</small></button><button type="button" role="menuitem" data-menu="review" hidden><strong>核验复核资料</strong><small>核对 ZIP 文件并复算</small></button><button type="button" role="menuitem" data-menu="recovery" hidden><strong>恢复工程草稿</strong><small>继续填写上次的工程</small></button></div></div></div></header>
-<div class="layout"><aside><div class="aside-label">校核流程</div><nav id="nav" aria-label="参数填写步骤"></nav></aside>
-<main><section id="input-page"><div class="page-head"><div><div class="eyebrow">运输方案 / 稳定性校核</div><h1>运输稳定性校核</h1><p>依次填写货物、车辆和道路条件，查看计算结果与控制建议。</p></div><div class="page-head-actions"><div class="project-indicator"><span>当前项目</span><strong id="current-project">未命名项目</strong></div><button class="button secondary" id="toggle-view" type="button" title="一屏查看全部参数（老界面分组面板布局）">分组总览</button><button class="button primary" id="calculate" type="button">开始计算 <span>→</span></button></div></div>
+<header class="top"><div class="brand"><span class="brand-icon" aria-hidden="true"><svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
+ <path d="M4 25h32M9 21l11-15 11 15H9z"/><path d="M20 12v15M9 31h22" stroke="#55e2c3"/>
+ <circle cx="10" cy="31" r="3" fill="#122d48"/><circle cx="30" cy="31" r="3" fill="#122d48"/></svg></span><div class="brand-detail"><strong>稳行</strong><small id="project-file-status" role="status"></small><small class="brand-description">大件运输稳定性校核</small></div></div><div class="top-actions"><button id="open-practice" class="button subtle" type="button">练习案例</button><button id="open-manual" class="button secondary" type="button">使用手册</button><button id="new-model" class="button secondary" type="button">新建模型</button><button class="button secondary" id="open-model" type="button" title="打开模型（Ctrl+O）">打开模型</button><input id="file" type="file" accept=".stab_model,.json" hidden><button id="save" class="button secondary" type="button" title="保存模型（Ctrl+S）">保存模型</button><button id="save-as" class="button secondary" type="button" title="另存为（Ctrl+Shift+S）" hidden>另存为</button><div class="settings-wrap"><button id="settings" class="button ghost" type="button" aria-haspopup="menu" aria-expanded="false">设置</button><div class="settings-menu" id="settings-menu" role="menu" hidden><button type="button" role="menuitem" data-menu="basis"><strong>参考依据</strong><small>教材第二、三、四章整理稿</small></button><button type="button" role="menuitem" data-menu="review" hidden><strong>核验复核资料</strong><small>核对 ZIP 文件并复算</small></button><button type="button" role="menuitem" data-menu="recovery" hidden><strong>恢复工程草稿</strong><small>继续填写上次的工程</small></button></div></div></div></header>
+<div class="layout"><aside><div class="library-tools"><button type="button" id="open-projects">工程版本</button><button type="button" id="open-vehicles">车辆参数库</button></div><div class="aside-label">校核流程<span id="nav-total"></span></div><nav id="nav" aria-label="参数填写步骤"></nav></aside>
+<main><section id="input-page"><div class="page-head"><div class="workspace-title"><h1>运输稳定性校核</h1><strong id="current-project">未命名项目</strong></div><div class="page-head-actions"><button class="button secondary" id="toggle-view" type="button" title="一屏查看全部参数（老界面分组面板布局）">分组总览</button><button class="button primary" id="calculate" type="button">开始计算 <span>→</span></button></div></div>
 <div class="notice practice-notice" id="practice-notice" hidden><div><strong>正在练习</strong><p id="practice-notice-title"></p></div><button class="text-button" id="practice-input-help" type="button">查看案例步骤</button></div>
 <div id="input-error" class="input-error" role="alert" hidden></div>
-<div class="input-workspace"><section class="form-card"><div class="card-head"><div><div class="step-label" id="step-label"></div><h2 id="step-title"></h2><p id="step-desc"></p></div><span class="counter" id="counter"></span></div><div class="progress"><span id="progress"></span></div><div class="page-error" id="page-error" role="alert" tabindex="-1" hidden></div><form id="form" novalidate></form><div class="form-footer"><button class="button secondary" id="prev" type="button">上一步</button><span id="step-check-status" role="status"></span><button class="button primary" id="next" type="button">下一步 <b>→</b></button></div></section><div class="guide-column"><section class="guide-card"><div class="guide-kicker">填写指引</div><h3 id="guide-title"></h3><p id="guide-text"></p><div class="guide-required"><strong id="guide-req-title">本页必填</strong><ul id="guide-list"></ul></div></section><section class="guide-card guide-next"><div class="guide-kicker">接下来</div><p id="guide-next"></p></section></div>
+<div class="input-workspace"><section class="form-card"><div class="card-head"><div class="card-heading"><div class="step-label" id="step-label"></div><h2 id="step-title"></h2><p id="step-desc"></p></div><svg id="transport-art" viewBox="0 0 388 105" fill="none" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+ <defs>
+  <linearGradient id="shell" x2="0" y2="1"><stop stop-color="#b8ddea"/><stop offset=".35" stop-color="#f5fbff"/><stop offset=".85" stop-color="#b8d9e9"/><stop offset="1" stop-color="#9fc5dc"/></linearGradient>
+  <g id="wheel" stroke="#1d537b" stroke-width="1.6"><circle r="8" fill="#e7f4f9"/><circle r="4.8" fill="#a1cbdf"/><circle r="1.5" fill="#1d537b"/></g>
+  <g id="bogie"><path d="M-9 -5H60V0H-9Z" fill="#84aec4"/><use href="#wheel"/><use href="#wheel" x="17"/><use href="#wheel" x="34"/><use href="#wheel" x="51"/></g>
+ </defs>
+ <g stroke="#7caec7" stroke-width=".8"><path d="M5 91H380M99 14H349M99 8V52M349 8V52M363 26V89M355 26H370M355 89H370"/>
+ <path d="M102 11l-6 6m256-6-6 6m20 6-6 6m6 57-6 6"/></g>
+ <g stroke="#236282" stroke-width="1.4">
+ <path fill="#acd3e1" d="M19 72h53l17-6h21v9H19z"/><path d="M20 69V55l7-18h26v32z" fill="#d0ebf4"/>
+ <path d="M24 54l5-14h18v14z" fill="#558fad"/><path d="M34 55v13m-12-9h9m5-1h6m14 10V42h4V30m-7 20h7M18 70h11v5H18Z"/>
+ <path d="M64 60h13v10H64Z" fill="#67bdb8"/><path d="M36 77l4-7h12l4 7m12 0 4-7h8l4 7"/>
+ <use href="#wheel" x="32" y="82"/><use href="#wheel" x="61" y="82"/><use href="#wheel" x="78" y="82"/>
+ <use href="#bogie" x="112" y="82"/><use href="#bogie" x="198" y="82"/><use href="#bogie" x="284" y="82"/>
+ <path d="M94 67h257v9H94z" fill="#64bcb9"/><path d="M94 70h257m-240 3h222" stroke-dasharray="5 6"/>
+ <path d="M130 55h31v12h-31zM282 55h31v12h-31z" fill="#8ebfd3"/>
+ <path d="M127 26h191c41 0 41 34 0 34H127c-37 0-37-34 0-34Z" fill="url(#shell)"/>
+ <path d="M124 27v32m197-32v32m-99-33v34M150 25v36m142-36v36" stroke="#568eaa"/>
+ <path d="M146 25h7v36h-7zm143 0h7v36h-7z" fill="#5fc1ba"/>
+ <path d="M183 26v-6h14v6m-17-6h20m64 6v-4h9v4m-11-4h13M99 42h-6v8h7"/>
+ <path d="M84 43h276" stroke-width=".9" stroke-dasharray="12 4 2 4"/>
+ </g></svg><div class="card-options"><button id="pick-vehicle" type="button" class="button secondary" title="从车辆参数库或历史工程选取车辆配置" hidden>选择车型</button><span class="counter" id="counter"></span><button type="button" id="guide-toggle" class="button secondary" aria-expanded="false" aria-controls="guide-panel">填写指引</button></div></div><div class="progress"><span id="progress"></span></div><div class="page-error" id="page-error" role="alert" tabindex="-1" hidden></div><div id="live-check" aria-live="polite" hidden></div><form id="form" novalidate></form><div class="form-footer"><button class="button secondary" id="prev" type="button">上一步</button><span id="step-check-status" role="status"></span><button class="button primary" id="next" type="button">下一步 <b>→</b></button></div></section><div class="guide-column" id="guide-panel"><section class="guide-card"><div class="guide-kicker">填写指引<button type="button" class="text-button" id="close-guide">收起</button></div><h3 id="guide-title"></h3><p id="guide-text"></p><div class="guide-required"><strong id="guide-req-title">本页必填</strong><ul id="guide-list"></ul></div></section><section class="guide-card guide-next"><div class="guide-kicker">接下来</div><p id="guide-next"></p></section></div>
 </div></section>
-<section id="results-page" hidden><div class="results-heading"><div><div class="eyebrow">运输方案 / 校核结果</div><h1>运输方案校核结果</h1><p id="result-project-name"></p></div><div class="results-heading-tools" data-export-scope><div class="results-heading-buttons"><button class="button secondary" id="back-input" type="button">← 返回修改参数</button><button class="button primary" id="review-export" type="button" data-export="review_zip" title="下载输入模型、报告和图纸">导出复核资料</button></div><p class="review-export-status" id="review-export-status" role="status" data-export-status></p></div></div>
+<section id="results-page" hidden><div class="results-heading"><div><h1>方案校核结果</h1><p id="result-project-name"></p></div><div class="results-heading-tools" data-export-scope><div class="results-heading-buttons"><button class="button secondary" id="back-input" type="button">← 返回修改参数</button><button class="button primary" id="review-export" type="button" data-export="review_zip" title="下载输入模型、报告和图纸">导出复核资料</button></div><p class="review-export-status" id="review-export-status" role="status" data-export-status></p></div></div>
 <div class="result-tabs" id="result-tabs" role="tablist" aria-label="计算结果">
   <button type="button" role="tab" id="result-tab-overview" aria-controls="result-overview" aria-selected="true" data-result-tab="overview">结果与建议</button>
   <button type="button" role="tab" id="result-tab-drawings" aria-controls="drawing-card" aria-selected="false" tabindex="-1" data-result-tab="drawings">工程图纸</button>
@@ -108,8 +146,9 @@
   <button type="button" role="tab" id="result-tab-process" aria-controls="process-card" aria-selected="false" tabindex="-1" data-result-tab="process">计算过程</button>
 </div>
 <section id="result-overview" role="tabpanel" aria-labelledby="result-tab-overview" tabindex="0">
-<section id="practice-result" class="practice-result" aria-labelledby="practice-result-title" hidden><header><div><h2 id="practice-result-title">练习结果对照</h2><p id="practice-result-note"></p></div><button id="practice-result-help" type="button" class="button secondary">查看案例步骤</button></header><div id="practice-result-values"></div></section>
-<section class="result-card"><div class="result-head"><h2>结果与建议</h2><span class="status" id="status">待计算</span></div><div id="result" aria-live="polite"></div><p class="result-foot">计算结果应结合运输方案及现场条件进行专业复核。</p></section>
+<details class="practice-result" id="practice-result" hidden><summary>练习结果对照<span id="practice-result-note"></span></summary>
+<button id="practice-result-help" type="button" class="text-button">查看案例步骤</button><div id="practice-result-values"></div></details>
+<section class="result-card"><div class="result-head"><h2>综合校核</h2><span class="status" id="status">待计算</span></div><div id="result" aria-live="polite"></div><p class="result-foot">计算结果应结合运输方案及现场条件进行专业复核。</p></section>
 </section>
 <section class="engineering-card" id="engineering-card" role="tabpanel" aria-labelledby="result-tab-engineering" tabindex="0" hidden><div class="engineering-head"><h2>车架分析</h2></div><div id="engineering-content"></div></section>
 <section class="result-card comparison-card" id="comparison-card" role="tabpanel" aria-labelledby="result-tab-compare" tabindex="0" hidden>

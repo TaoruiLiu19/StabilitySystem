@@ -64,9 +64,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         from app.core.beam import convert_support_coordinates
+        from app.measurements import measure
         from backend.export import CAD_EXPORT_KINDS, EXPORT_KINDS
         target = urlparse(self.path)
-        calculations = {'/api/calculate': calculate, '/api/layout-preview': preview_hydraulic_layout,
+        calculations = {'/api/measure':measure, '/api/calculate': calculate, '/api/layout-preview': preview_hydraulic_layout,
                         '/api/manual-layout-check': check_manual_layout, '/api/beam-input-check': check_beam_input,
                         '/api/beam-support-conversion': convert_support_coordinates, '/api/compare': compare_models}
         allowed = calculations.keys() | {'/api/route-table'} | {f'/api/export/{kind}' for kind in EXPORT_KINDS}
@@ -86,7 +87,7 @@ class Handler(BaseHTTPRequestHandler):
                 table = parse_route_table(self.rfile.read(length))
                 self.json_response(200, {**table,'max_model_bytes':MAX_REQUEST_BYTES})
                 return
-            limit = 2*MAX_REQUEST_BYTES+80 if target.path == '/api/compare' else MAX_REQUEST_BYTES
+            limit = 2*MAX_REQUEST_BYTES+80 if target.path in ('/api/compare','/api/measure') else MAX_REQUEST_BYTES
             if not 0 < length <= limit: raise ValueError('请求大小无效')
             model = json.loads(self.rfile.read(length))
             if not isinstance(model, dict): raise ValueError('模型必须是 JSON 对象')

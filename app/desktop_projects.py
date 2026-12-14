@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 from .project_file import ProjectFile, staged_file
 from .project_recovery import ProjectRecovery
+from .library import Library
 
 
 _FILTERS = ('稳行模型 (*.stab_model;*.json)',)
@@ -35,6 +36,7 @@ class DesktopProjects:
         self._files = Lock()
         self._recovery = ProjectRecovery(recovery_directory)
         self._recovery_files = Lock()
+        self._library = Library(self._recovery.directory / 'Library')
         self._close_state = Lock()
         self._ready = self._closing_pending = self._close_allowed = False
 
@@ -57,6 +59,22 @@ class DesktopProjects:
     def _details(self):
         path = self._project.path
         return {'name':path.name,'path':str(path)}
+
+    def library_list(self):
+        self._check_origin()
+        return self._library.list()
+
+    def library_add(self, kind, title, model):
+        self._check_origin()
+        return self._library.add(kind,title,model)
+
+    def library_read(self, key):
+        self._check_origin()
+        return self._library.read(key)
+
+    def library_remove(self,key):
+        self._check_origin()
+        return self._library.remove(key)
 
     def open_project(self):
         self._check_origin()

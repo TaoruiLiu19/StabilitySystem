@@ -79,8 +79,10 @@ class CircuitRatingTests(unittest.TestCase):
         self.assertEqual(baseline,calculate({**model,'circuit_suspension_limits_kN':{'A':130,'C':' '}}))
         self.assertEqual(baseline,calculate({**model,'circuit_suspension_limits_kN':{'D':150}}))
         self.assertEqual(baseline,calculate({**model,'schema_version':4}))
+        from app.project_file import MODEL_VERSION
+        self.assertEqual(baseline,calculate({**model,'schema_version':MODEL_VERSION}))
         with self.assertRaisesRegex(ValueError,'更新版本'):
-            calculate({**model,'schema_version':6})
+            calculate({**model,'schema_version':MODEL_VERSION+1})
         for ratings in ({'B':0},{'B':True},{'B':'nan'},{'B':'1e1000'},{'X':130},[130]):
             with self.subTest(ratings=ratings), self.assertRaisesRegex(ValueError,'回路.*额定载荷'):
                 calculate({**model,'circuit_suspension_limits_kN':ratings})

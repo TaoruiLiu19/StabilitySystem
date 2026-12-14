@@ -187,6 +187,8 @@ def calculate_beam(p, model, log):
         if optional and (value is None or str(value).strip() == ''):
             return None
         try:
+            if isinstance(value,bool):
+                raise ValueError
             value = float(value)
         except (TypeError, ValueError):
             raise ValueError(f'{name}：请填写有效数字') from None

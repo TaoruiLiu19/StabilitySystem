@@ -6,7 +6,7 @@ fixed spatial axis for a gravity-driven, complete-loss contact check.
 """
 import math
 
-from .collapse_contact import contact_reactions
+from .collapse_contact import contact_reactions, requested_settled_analysis
 from .contact_equilibrium import settled_contacts
 from .plane import convex_hull, cross, difference, polygon_margin, triangle_shares
 
@@ -135,7 +135,7 @@ def _record_failure(eq, scenario, stops, grade, cg, height, normal, limit, initi
                       transfer_per_suspension_kN={key:normal*max(0.,share)/eq.counts[key]
                                                  for key,share in shares.items()})
         record['state'] = '限位数据不完整' if unknown_stops else '载荷转移阶段首触'
-        if stops.get('stiffness_kN_mm') is not None:
+        if requested_settled_analysis(stops):
             record['settled'] = settled_contacts(stops,eq,failed,initial,scenario['projection_m'],normal,limit,plane=plane)
         return record
 
@@ -200,7 +200,7 @@ def _record_failure(eq, scenario, stops, grade, cg, height, normal, limit, initi
         contact_reactions(record,eq,pivot,normal,limit,stops['limit_kN'])
     else:
         record['state'] = '限位支承退化'
-    if stops.get('stiffness_kN_mm') is not None:
+    if requested_settled_analysis(stops):
         def at_first_contact(point):
             return _on_curve(_rotation_curve(_tilted_point(point,plane),a,axis),angle)
 

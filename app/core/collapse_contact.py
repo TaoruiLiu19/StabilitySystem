@@ -19,11 +19,46 @@ def _optional_number(value, label, *, zero_allowed=False):
         if isinstance(value, bool):
             raise ValueError
         value = float(value)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         raise ValueError(f'{label}：请填写有效数字') from None
     if not math.isfinite(value) or value < 0 or (value == 0 and not zero_allowed):
         raise ValueError(f'{label}：数值超出范围')
     return value
+
+
+def _apply_stop_properties(rows, stops, *, allow_stiffness):
+    if rows is None:
+        return []
+    if not isinstance(rows,list):
+        raise ValueError('分位置限位参数须为列表')
+    by_position = {(stop['axle'],stop['column']):stop for stop in stops}
+    applied = []
+    seen = set()
+    for row in rows:
+        if not isinstance(row,dict):
+            raise ValueError('分位置限位参数格式无效')
+        axle, column = row.get('axle'), row.get('column')
+        if type(axle) is not int or type(column) is not int:
+            raise ValueError('分位置限位参数须选择轴线和纵列')
+        location = (axle,column)
+        label = f'第 {axle} 轴线第 {column} 纵列限位'
+        if location in seen:
+            raise ValueError(f'{label}重复填写')
+        if location not in by_position:
+            raise ValueError(f'{label}须位于启用悬架且已知下沉量的位置')
+        seen.add(location)
+        limit = _optional_number(row.get('limit_kN'),f'{label}允许载荷')
+        stiffness = (_optional_number(row.get('stiffness_kN_mm'),f'{label}等效刚度')
+                     if allow_stiffness else None)
+        properties = {key:value for key,value in (('limit_kN',limit),('stiffness_kN_mm',stiffness)) if value is not None}
+        if properties:
+            by_position[location].update(properties)
+            applied.append({'axle':axle,'column':column,**properties})
+    return applied
+
+
+def requested_settled_analysis(config):
+    return config.get('stiffness_kN_mm') is not None or any('stiffness_kN_mm' in stop for stop in config['stops'])
 
 
 def parse_mechanical_stops(model, layout):
@@ -63,7 +98,9 @@ def parse_mechanical_stops(model, layout):
                 stops.append({**point, 'gap_mm': gap})
     if not stops:
         raise ValueError('限位下沉量：请至少填写一处启用悬架的有效限位')
-    return {'stops': stops, 'unknown': unknown, 'limit_kN': limit, 'stiffness_kN_mm': stiffness}
+    properties = _apply_stop_properties(model.get('collapse_stop_properties'),stops,allow_stiffness=bool(layout.springs))
+    return {'stops':stops,'unknown':unknown,'limit_kN':limit,'stiffness_kN_mm':stiffness,
+            **({'property_overrides':properties} if properties else {})}
 
 
 def _height_range(polygon, at_zero, shift):
@@ -104,11 +141,12 @@ def contact_reactions(record,eq,pivot,normal,limit,stop_limit):
     stop_load = normal*shares[2]
     record['per_suspension_kN'] = loads
     record['stop_kN'] = stop_load
+    applied_limit = record['contacts'][0].get('limit_kN',stop_limit)
     if any(load>suspension_rating(limit,key) for key,load in loads.items()):
         record['state'] = '剩余回路超载'
-    elif stop_limit is None:
+    elif applied_limit is None:
         record['state'] = '限位承载待核'
-    elif stop_load > stop_limit:
+    elif stop_load > applied_limit:
         record['state'] = '机械限位超载'
     else:
         record['state'] = '静力条件满足'

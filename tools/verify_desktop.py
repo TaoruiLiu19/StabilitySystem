@@ -60,6 +60,11 @@ class DesktopAcceptance:
         self.wait_js(f'Boolean({button})',f'未找到练习 {title}')
         self.window.evaluate_js(f'{button}.click(); true')
         self.click('#practice-load')
+        self.wait_js("document.querySelector('#project-unsaved').open || "
+                     f"document.querySelector('#practice-notice-title').textContent.includes({json.dumps(title)})",
+                     '等待切换练习或保存确认超时')
+        if self.window.evaluate_js("document.querySelector('#project-unsaved').open"):
+            self.click('#project-unsaved button[value=save]')
         self.wait_js(f"document.querySelector('#practice-notice-title').textContent.includes({json.dumps(title)})",
                      f'未载入练习 {title}')
 
@@ -79,7 +84,8 @@ class DesktopAcceptance:
         self.load_lesson('平板挂车 · 两点在前')
         print('通过 · 免登录启动、空白录入拦截与算例载入', flush=True)
 
-        self.click('.case-documents summary')
+        if not js("document.querySelector('.case-documents').open"):
+            self.click('.case-documents summary')
         self.fill('#field-case_revision', 'QA-031 R1')
         self.fill('#field-case_vehicle_source', '练习车辆限值表 QA-01')
 
@@ -196,6 +202,92 @@ class DesktopAcceptance:
         self.wait_js("!document.querySelector('#drawing-card').hidden && "
                      "document.querySelector('#drawing-image').naturalWidth>0",'分回路额定载荷的力学工况图未生成')
         print('通过 · 回路额定载荷逐页校验、路段控制工况与 CSV',flush=True)
+
+        self.load_lesson('四纵列 · 分位置机械限位')
+        self.click('[data-page="3"]')
+        stiffness = '[data-stop-property-row="1"][data-stop-property-key="stiffness_kN_mm"]'
+        self.wait_js(f'Boolean(document.querySelector({json.dumps(stiffness)}))','编点页缺少分位置限位参数')
+        self.fill(stiffness,'0')
+        self.click('#next')
+        self.wait_js("!document.querySelector('#page-error').hidden && "
+                     "document.querySelector('#page-error').textContent.includes('第 2 行')",'无效限位刚度未在本页拦截')
+        self.fill(stiffness,'16')
+        self.click('#next')
+        self.wait_js("Boolean(document.querySelector('#field-beam_enabled'))",'已知限位参数未通过编点检查')
+        self.click('#calculate')
+        self.wait_js("document.querySelector('#settled-cases')?.textContent.includes('156.42') && "
+                     "document.querySelector('#settled-cases')?.textContent.includes('限位刚度')",'完全失压结果缺少分位置限位参数')
+        self.click('#settled-cases .settled-heading [data-export=settled_csv]')
+        with self.saved('失压静载明细.csv').open(encoding='utf-8-sig',newline='') as handle:
+            contact = next(row for row in csv.DictReader(handle)
+                           if row['失压回路']=='D' and row['支承位置']=='限位 4 轴 / 4 列')
+        require(float(contact['采用限位刚度 / kN/mm'])==16. and float(contact['采用限位允许载荷 / kN'])==140.
+                and contact['支承状态']=='超载','完全失压明细缺少实际采用的刚度、限值或判定')
+        print('通过 · 分位置限位刚度逐页校验、完全失压静载和 CSV',flush=True)
+
+        self.load_lesson('平板挂车 · 两点在前')
+        self.click('[data-page="5"]')
+        self.wait_js("!!document.querySelector('#field-acc_on')", '轮胎参数页未出现')
+        require(js("!document.querySelector('#field-p0_MPa')"),'关闭储能器仍显示初压')
+        self.fill('#field-acc_on','true')
+        self.wait_js("!!document.querySelector('#field-p0_MPa')", '启用储能器后没有显示初压')
+        self.fill('#field-acc_on','false')
+        self.click('#open-vehicles')
+        self.wait_js("!!document.querySelector('.library-empty')",'车辆库初次打开失败')
+        self.fill('#library-name','12轴试验车型')
+        self.click('#library-save')
+        self.wait_js("!!document.querySelector('#library-list [data-use]')",'未保存本地车型')
+        self.click('#library header button')
+        self.click('[data-page="2"]')
+        self.fill('#field-m2_t','42')
+        self.click('#pick-vehicle')
+        self.wait_js("!!document.querySelector('#library-list [data-use]')",'车型未持久化')
+        self.click('#library-list [data-use]')
+        self.wait_js("!document.querySelector('#library-confirm').hidden",'未显示套用预览')
+        self.click('#library-accept')
+        self.wait_js("!document.querySelector('#library').open && Number(document.querySelector('#field-m2_t').value)===40",'套用车型失败')
+        self.click('[data-page="3"]')
+        self.fill('#field-xg_mm','3500')
+        self.wait_js("document.querySelector('#live-check').textContent.includes('支承内部')",'未实时预警支承越界')
+        self.fill('#field-xg_mm','1000')
+        self.click('[data-page="1"]')
+        self.fill('#field-m1_t','100')
+        self.click('[data-page="6"]')
+        self.fill('#field-wind_level','12级')
+        self.click('[data-page="7"]')
+        self.fill('#field-tan_alpha_pct','-7')
+        self.wait_js("document.querySelector('#live-check').textContent.includes('侧风校核')",'实时预检遗漏侧风')
+        self.click('#open-projects')
+        self.wait_js("!!document.querySelector('.library-empty')",'工程版本库未打开')
+        self.fill('#library-name','侧风复查')
+        self.click('#library-save')
+        self.wait_js("!!document.querySelector('#library-list [data-use]')",'未保存工程版本')
+        self.click('#library header button')
+        self.fill('#field-tan_alpha_pct','0')
+        self.click('#open-projects')
+        self.wait_js("!!document.querySelector('#library-list [data-use]')",'找不到工程版本')
+        self.click('#library-list [data-use]')
+        self.wait_js("document.querySelector('#project-unsaved').open",'切换版本未保护未保存输入')
+        self.click('#project-unsaved button[value=discard]')
+        self.wait_js("document.querySelector('#project-file-status').textContent.includes('版本副本')",'副本状态错误')
+        self.click('#calculate')
+        self.wait_js("document.querySelector('[data-check=wind] .fail') && document.querySelector('#status').textContent.includes('不满足')",'综合判定遗漏侧风')
+        require(js("!document.querySelector('#result').textContent.includes('按常规运输组织即可')"),'仍有不适用建议')
+        print('通过 · 车型保存及套用、版本恢复、动态字段、实时支承预警与侧风汇总',flush=True)
+
+        self.click('.measure summary')
+        self.click('[data-measure=template]')
+        template = self.saved('-实测模板.csv').read_text(encoding='utf-8-sig').splitlines()
+        require('车货总质量' in template[1], '实测模板缺少总质量')
+        trial = template[0]+'\n'+template[1][:-1]+'139,验收模拟记录'
+        js("const item=new DataTransfer();item.items.add(new File(["+json.dumps(trial)+"],'trial.csv'));"
+           "const target=document.querySelector('#measured-file');target.files=item.files;"
+           "target.dispatchEvent(new Event('change',{bubbles:true}));true")
+        self.wait_js("document.querySelector('#measure-table').textContent.includes('验收模拟记录')",'实测对照未显示')
+        self.click('[data-measure=save]')
+        result = json.loads(self.saved('-实测对照.json').read_text(encoding='utf-8-sig'))
+        require(result['checks'][0]['delta']==1,'实测差值有误')
+        print('通过 · 实测模板下载、导入与偏差导出（模拟记录）',flush=True)
 
     def run(self):
         try:

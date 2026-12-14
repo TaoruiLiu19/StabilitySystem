@@ -1,0 +1,225 @@
+"""Cross-module regression tests for the December audit."""
+import csv
+import io
+import json
+import math
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from app.comparison import compare_models
+from app.core.stability import StabilitySolver
+from app.library import Library
+from app.measurements import measure
+from app.service import calculate, check_manual_layout, parse_model
+from tools.verify_observations import beam_records, trailer_records
+
+
+def example(name):
+    path = next((Path(__file__).resolve().parents[1]/'examples').glob('*'+name+'*.stab_model'))
+    return json.loads(path.read_text(encoding='utf-8-sig'))
+
+
+def result(model):
+    return calculate(model)['results']
+
+
+class StandardChecks(unittest.TestCase):
+    def setUp(self):
+        self.a = example('例3-1')
+        self.b = example('初算')
+        self.c = example('措施后')
+
+    def test_signed_support_distances_and_reactions(self):
+        for x,reason in [(3500,'范围外'),(3001,'范围外'),(3000,'边界'),(-6000,'边界'),(-6001,'范围外')]:
+            with self.subTest(x=x),self.assertRaisesRegex(ValueError,reason):
+                result(dict(self.a,m1_t=95,xg_mm=x))
+        r = result(dict(self.a,m1_t=95,xg_mm=2999))
+        self.assertAlmostEqual(r['initial_reactions_kN']['A'],135*9.8/9000)
+        self.assertEqual(r['critical_edge'],'BC')
+        self.assertAlmostEqual(r['minimum_angle_deg'],math.degrees(math.atan(1/r['H_mm'])),places=9)
+        self.assertAlmostEqual(sum(r['initial_reactions_kN'].values()),1323.)
+        self.assertFalse(r['longitudinal_ok'])
+
+    def test_both_sides_of_cross_slope_boundary(self):
+        for m in self.b,self.c:
+            for slope in (-5,5):
+                self.assertFalse(result(dict(m,tan_alpha_pct=slope))['lateral_ok'])
+            self.assertEqual(result(dict(m,tan_alpha_pct=-5))['Fw_allow_kN'],result(m)['Fw_allow_kN'])
+        limit = 100*math.tan(math.radians(result(self.c)['ak_deg']))
+        for direction in (-1,1):
+            for delta in (-1e-6,1e-6):
+                self.assertEqual(result(dict(self.c,tan_alpha_pct=direction*(limit+delta)))['lateral_ok'],delta<0)
+
+    def test_strict_matches_independent_scalar_root(self):
+        # Without the accumulator the implicit equation has one tyre term.
+        m = dict(self.c,Nmax_kN=300,beta1_mode='严格口径')
+        out = calculate(m)
+        r = out['results']
+        def residual(angle):
+            moment = 2352*3.33*math.tan(math.radians(angle+r['beta0_deg']))+r['Fw_kN']*3.89
+            theta = math.asin(1.25*(moment/.89)/(4*8*1780))
+            return angle-r['ak_deg']-math.degrees(theta)
+        lo,hi = 0.,1.
+        for _ in range(60):
+            mid = (lo+hi)/2
+            if residual(mid)>0:
+                hi = mid
+            else:
+                lo = mid
+        self.assertAlmostEqual(r['psik_deg'],mid,places=7)
+        self.assertLess(r['strict_state']['residual_deg'],1e-9)
+        self.assertEqual(r['strict_state']['branch'],'悬架超载')
+        self.assertEqual(r['level'],'不足')
+        step = next(s for s in out['steps'] if s['sid']=='3-31')
+        self.assertAlmostEqual(sum(map(float,step['substituted'].split(' + '))),step['value'],delta=2e-6)
+
+    def test_strict_rejects_nonconvergence(self):
+        with patch.object(StabilitySolver,'_beta1_quiet',side_effect=[.001,0.]*50):
+            with self.assertRaisesRegex(ValueError,'未收敛'):
+                result(dict(self.a,beta1_mode='严格口径'))
+
+    def test_independent_accumulator_and_strict_moments(self):
+        solver = StabilitySolver(parse_model(self.b))
+        solver._geometry()
+        angle = solver._beta2_for(180000*8,'例3-2')
+        self.assertAlmostEqual(math.degrees(angle),2.02,delta=.02)
+        r = result(dict(self.b,beta1_mode='严格口径'))
+        state = r['strict_state']
+        self.assertAlmostEqual(state['Rb_kN']+state['Rc_kN'],r['Rc1_kN'])
+        self.assertAlmostEqual((state['Rc_kN']-state['Rb_kN'])*.89,
+            2352*3.33*math.tan(math.radians(r['psik_deg']+r['beta0_deg']))+r['Fw_kN']*3.89,places=6)
+        self.assertFalse(r['lateral_overload_valid'])
+
+    def test_mirrored_c_loss_and_first_contact(self):
+        for mode,axle in [(self.a['mode'],1),(self.b['mode'],12)]:
+            m = dict(self.a,mode=mode,hg_m=3.2)
+            r = result(m)
+            grid = ['BC']*8+['AA']*4
+            if axle==12:
+                grid.reverse()
+            h = result(dict(m,explicit_layout=True,suspension_grid=grid,column_gaps_m='1.78',
+                         suspension_limit_kN=180,collapse_enabled=True,collapse_gap_mm=220))['hydraulic']
+            c = next(row for row in h['collapse'] if row['group']=='C')
+            self.assertEqual(r['collapse_axle'],axle)
+            self.assertAlmostEqual(r['theta_deg'],c['angle_deg'])
+            self.assertAlmostEqual(r['Hp_mm'],1000*c['height_range_m']['max_m'])
+            self.assertEqual(c['state'],'限位承载待核')
+
+    def test_manual_preflight_equals_calculation(self):
+        m = dict(self.a,manual=True,mp_xA=6000,mp_yA=0,mp_xB=-3000,mp_xC=-3000,mp_yB=-890,mp_yC=890)
+        for fn in check_manual_layout,result:
+            with self.assertRaisesRegex(ValueError,'前后方向'):
+                fn(m)
+        self.assertEqual(result(dict(m,mode=self.b['mode']))['level'],'Ⅰ2')
+
+    def test_wind_failure_reaches_report_and_comparison(self):
+        from backend.export import render
+        from docx import Document
+        m = dict(self.a,m1_t=100,xg_mm=1000,tan_alpha_pct=7,wind_level='12级')
+        r = result(m)
+        self.assertFalse(r['wind_ok'])
+        self.assertEqual(r['level'],'Ⅰ4')
+        self.assertEqual(r['assessment']['state'],'不满足')
+        self.assertIn('侧风校核',r['assessment']['failed'])
+        doc = Document(io.BytesIO(render(m,'report')))
+        self.assertNotIn('按常规运输组织即可',''.join(p.text for p in doc.paragraphs))
+        self.assertIn('综合校核 · 不满足',[p.text for p in doc.paragraphs])
+        table = {row.cells[0].text:row.cells[2].text for row in doc.tables[0].rows}
+        for row in r['assessment']['rows']:
+            self.assertEqual(table[row['label']],row['display'])
+        fields = {row['key']:row for group in compare_models(dict(baseline=self.a,current=m))['groups'] for row in group['rows']}
+        self.assertEqual(fields['wind_check']['current'],'不满足')
+        self.assertEqual(fields['verdict']['current'],'不满足')
+
+    def test_longitudinal_braking_and_eccentricity(self):
+        r = result(self.a)
+        expected = math.degrees(math.atan(3/(r['H_mm']/1000)-r['Fj_kN']/2156))/2
+        self.assertAlmostEqual(r['downhill_deg'],expected)
+        self.assertTrue(r['longitudinal_ok'])
+        self.assertFalse(result(dict(self.a,tan_gamma_pct=-25))['longitudinal_ok'])
+        for x in (-300,300):
+            m = dict(self.a,xg_mm=x)
+            r = result(m)
+            self.assertAlmostEqual(r['Rc1_kN'],2156*(6+x/1000)/9)
+            self.assertEqual(r['Fw_allow_kN'],min(r['wind_textbook_kN'],r['wind_balance_kN']))
+
+    def test_disabled_accumulator_and_numeric_types(self):
+        m = dict(self.a)
+        for k in 'p0_MPa V0_L D_mm hyd_c hyd_lambda i_acc'.split():
+            m.pop(k)
+        self.assertEqual(result(m),result(self.a))
+        with self.assertRaises(ValueError):
+            result(dict(m,acc_on=True))
+        for m in [dict(self.a,m1_t=True),dict(self.a,a_m=True),dict(self.a,k1=.2),
+                  dict(example('三纵列_三回路'),m2_t=True),dict(example('例4-1'),beam_e_mpa=True)]:
+            with self.assertRaises(ValueError):
+                result(m)
+
+
+class WorkflowChecks(unittest.TestCase):
+    def test_peak_transition_and_scope(self):
+        m = dict(example('坡面侧风'),suspension_limit_kN=160)
+        n = dict(m,route_wind_kN=65)
+        comparison = compare_models(dict(baseline=m,current=n))
+        rows = {r['key']:r for group in comparison['groups'] for r in group['rows']}
+        self.assertEqual(rows['verdict']['baseline'],'满足')
+        self.assertEqual(rows['road_check']['current'],'不满足')
+        self.assertAlmostEqual(rows['road_force']['current'],161.77323,places=4)
+        self.assertIn('C 回路',rows['road_force']['current_note'])
+        self.assertLess(rows['road_reserve']['current'],0)
+        self.assertTrue(comparison['notices'])
+        self.assertEqual(result(dict(m,route_adhesion=''))['assessment']['state'],'待核')
+        self.assertEqual(result(example('分位置机械限位'))['assessment']['state'],'不满足')
+        self.assertIn('车架 · 弹性变形',result(example('预拱与加载'))['assessment']['failed'])
+
+    def test_version_isolation_and_vehicle_whitelist(self):
+        with tempfile.TemporaryDirectory() as folder:
+            lib = Library(folder)
+            model = example('多路段')
+            project = lib.add('project','原版',model)
+            vehicle = lib.add('vehicle','三纵列',model)
+            model['m1_t'] = 333
+            other = Library(folder)
+            self.assertEqual(other.read(project)['model']['m1_t'],80)
+            preset = other.read(vehicle)
+            self.assertTrue(preset['training'])
+            for key in ['m1_t','case_name','xg_mm','route_sections','route_adhesion','case_author']:
+                self.assertNotIn(key,preset['model'])
+            self.assertEqual(preset['model']['suspension_grid'],model['suspension_grid'])
+            other.remove(vehicle)
+            self.assertEqual([r['id'] for r in lib.list()['records']],[project])
+            with self.assertRaises(ValueError):
+                lib.add('vehicle','未填',{})
+
+    def test_measured_data_requires_matching_source_units_and_model(self):
+        m = example('三纵列_三回路')
+        rows = list(csv.reader(io.StringIO(measure(dict(model=m))['template'])))
+        self.assertTrue(any('仅货物' in row[1] for row in rows))
+        self.assertTrue(any('水平车货合计' in row[1] for row in rows))
+        def check(model):
+            data = io.StringIO()
+            csv.writer(data).writerows(rows)
+            return measure(dict(model=model,table=data.getvalue()))
+        rows[1][3] = '0'
+        with self.assertRaises(ValueError):
+            check(m)
+        rows[1][4] = '模拟值'
+        self.assertIsNone(check(m)['checks'][0]['relative_pct'])
+        with self.assertRaises(ValueError):
+            check(dict(m,xg_mm=100))
+        rows[1][2]='kg'
+        with self.assertRaises(ValueError):
+            check(m)
+
+    def test_public_data_and_independent_beam_solution(self):
+        for _,ref,predicted in trailer_records():
+            self.assertAlmostEqual(ref,predicted)
+        observations = list(beam_records())
+        self.assertEqual(len(observations),12)
+        for count,force,measured,predicted in observations:
+            reference = force*1000**3/(48*201000*312.5)
+            self.assertAlmostEqual(predicted,reference*(1.375 if count==2 else 1.))
+        # Regression on observed error, not a design tolerance.
+        self.assertAlmostEqual(max(abs(p-m) for _,_,m,p in observations),.07567164,delta=1e-6)

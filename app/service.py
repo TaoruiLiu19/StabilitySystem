@@ -18,6 +18,7 @@ STANDARD_MODES = ('三点·一点在前两点在后', '三点·两点在前一�
 CASE_DOCUMENT_FIELDS = (
     ('case_revision', '方案编号与版次'),
     ('case_cargo_source', '货物资料'),
+    ('vehicle_name', '挂车型号与配置'),
     ('case_vehicle_source', '车辆与限值资料'),
     ('case_road_source', '道路勘测资料'),
 )
@@ -90,7 +91,11 @@ def parse_model(model):
         return parse_hydraulic_model(model, columns)
     p = {}
     for key in NUMBERS + INTEGERS:
+        if model.get('acc_on') is False and key in ('D_mm','hyd_c','hyd_lambda','p0_MPa','V0_L','i_acc'):
+            continue
         try:
+            if isinstance(model[key],bool):
+                raise ValueError
             value = float(model[key])
         except (KeyError, TypeError, ValueError):
             raise ValueError(f'{key}: 请填写有效数字') from None
@@ -101,9 +106,11 @@ def parse_model(model):
         p[key] = int(value) if key in INTEGERS else value
     if p['n1'] + p['n2'] != p['n']:
         raise ValueError('编点轴数 n1 + n2 必须等于总轴数 n')
+    if min(p['k1'],p['k2']) < 1:
+        raise ValueError('倾覆安全系数和悬架超载安全系数不得小于 1')
     if p['yg_mm'] != 0:
         raise ValueError('当前计算模型未计入横向重心偏移，yg 必须为 0')
-    if any(not p[k].is_integer() for k in ('q_tyre', 'i_acc')):
+    if any(not p[k].is_integer() for k in ('q_tyre', 'i_acc') if k in p):
         raise ValueError('单悬架轮胎数和共用储能器悬架数必须为整数')
     for key in ('mode', 'shape', 'terrain', 'acc_on'):
         if key not in model:
@@ -135,6 +142,8 @@ def parse_model(model):
 
 def _hydraulic_number(model, key, label):
     try:
+        if isinstance(model[key],bool):
+            raise ValueError
         value = float(model[key])
     except (KeyError, TypeError, ValueError):
         raise ValueError(f'{label}：请填写有效数字') from None
@@ -151,6 +160,8 @@ def _layout_dimensions(model):
 
 def _manual_support_points(model, spacing):
     try:
+        if any(isinstance(model.get('mp_'+k),bool) for k in ('xA','yA','xB','yB','xC','yC')):
+            raise ValueError
         points = {key: float(model['mp_'+key]) for key in ('xA','yA','xB','yB','xC','yC')}
     except (KeyError, ValueError, TypeError):
         raise ValueError('手工编点坐标必须为有限数字') from None
@@ -163,6 +174,9 @@ def _manual_support_points(model, spacing):
         raise ValueError('手工编点的 B、C 间距必须与挂车纵列距一致')
     if abs(points['xA']-points['xC'])<1e-6:
         raise ValueError('手工编点不能共线。A 点纵向位置须与 B、C 两点不同。')
+    expected = STANDARD_MODES[0 if points['xA']>points['xB'] else 1]
+    if model.get('mode',expected)!=expected:
+        raise ValueError(f'手工编点前后方向与编点方式不符，按当前坐标应选「{expected}」')
     return points
 
 def check_manual_layout(model):
@@ -254,6 +268,11 @@ def calculate_raw(model):
     if enabled:
         from app.core.beam import calculate_beam
         out['results']['structural'] = calculate_beam(p, model, out['steps'])
+    from app.core.assessment import assessment
+    r = out['results']
+    r['assessment'] = assessment(p,r,out['warns'])
+    if 'level' in r:
+        r['level_advice'] = r['assessment']['advice']
     return p, out
 
 def calculate(model):

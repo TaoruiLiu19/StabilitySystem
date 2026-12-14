@@ -62,21 +62,33 @@ def _panels(hydraulic, kind):
                       '恢复承压' if k in result['reengaged_circuits'] else '卸载' if v<=1e-8 else '')
                      for k,v in result['per_suspension_kN'].items()]
             limits = [(f"限位 {p['axle']}/{p['column']}",_force(p['force_kN']),
-                       f"压缩 {p['compression_mm']:.2f} mm"+(' · 超载' if p in result['overloaded_stops'] else ''))
+                       f"压缩 {p['compression_mm']:.2f} mm"+(' · 超载' if p in result['overloaded_stops'] else
+                       ' · 载荷待核' if 'limit_kN' in p and p['limit_kN'] is None else ''))
                       for p in result['contacts']]
             reference = '首触姿态' if result['reference']=='first_contact' else '运输姿态'
             total = math.fsum(row['force_kN'] for row in settled_supports(hydraulic,result))
+            parameters = []
+            for point in result['contacts']:
+                if 'stiffness_kN_mm' in point:
+                    limit = point['limit_kN']
+                    capacity = f'允许 {limit:g} kN' if limit is not None else '允许载荷待核'
+                    parameters.append(f"限位 {point['axle']}/{point['column']}  刚度 {point['stiffness_kN_mm']:g} kN/mm  {capacity}")
             yield FaultPanel(case['group'],result['state'],result['circuit_points_m'],result['support_m'],
                              result['projection_m'],stops=result['contacts'],rows=fixed+limits,
                              notes=[f"法向力合计 {total:.2f} kN",
                                     f"限位合计 {result['total_stops_kN']:.2f} kN",
                                     f"最小边线余量 {result['margin_m']*1000:.1f} mm",
-                                    f"相对{reference}转角 {result['tilt_deg']:.3f}°"],
+                                    f"相对{reference}转角 {result['tilt_deg']:.3f}°",*parameters],
                              alert=bool(result['overloaded_circuits'] or result['overloaded_stops']),
                              unloaded=tuple(k for k,v in result['per_suspension_kN'].items() if v<=1e-8))
             continue
         limits = [(f"限位 {p['axle']}/{p['column']}",_force(case.get('stop_kN')),f"间隙 {p['gap_mm']:g} mm")
                   for p in case['contacts']]
+        if hydraulic.get('stop_property_overrides') and 'stop_kN' in case:
+            adopted = case['contacts'][0].get('limit_kN',hydraulic['stop_limit_kN'])
+            term = ' · 载荷待核' if adopted is None else ' · 超载' if case['stop_kN']>adopted else ''
+            title, force, gap = limits[0]
+            limits[0] = title, force, gap+term
         notes = []
         if 'angle_deg' in case:
             notes.append(f"首触转角 {case['angle_deg']:.3f}°")

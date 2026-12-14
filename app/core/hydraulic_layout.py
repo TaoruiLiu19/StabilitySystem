@@ -8,7 +8,7 @@ from .calcstep import CalcLog
 from .collapse_contact import analyse_circuit_loss
 from .four_circuit import FourCircuitEquilibrium, failure_static_checks, parse_circuit_springs
 from .four_circuit_contact import analyse_four_circuit_contact
-from .plane import convex_hull, cross, difference, triangle_shares
+from .plane import convex_hull, cross, difference, triangle_shares, polygon_margin
 from .route_loads import SUPPORT_OK, calculate_route_loads, suspension_state
 from .route_sections import calculate_route_sections
 from .suspension_rating import suspension_rating
@@ -164,6 +164,8 @@ def calculate_hydraulic_layout(p):
     limit = p.get('circuit_limits_kN',default_limit)
     block = f'{len(eq.points)} 回路静力'
     footprint = convex_hull(eq.points.values())
+    minimum_margin = polygon_margin(footprint,(x,y))
+    minimum_angle = math.degrees(math.atan2(minimum_margin,height)) if minimum_margin>=0 else None
     circuits = []
     for key in eq.points:
         cx, cy = eq.points[key]
@@ -233,6 +235,15 @@ def calculate_hydraulic_layout(p):
                 '\n'.join(f'{key} 回路失压：{distance*1000:.1f} mm' for key, distance in failure.items()),
                 note='两点支承没有面积。提供机械限位数据后，可继续计算首次接触。', block='失压筛查')
     if collapse:
+        if properties := stop_config.get('property_overrides'):
+            lines = []
+            for point in properties:
+                parameters = [f"允许载荷 {point['limit_kN']:g} kN"] if 'limit_kN' in point else []
+                if 'stiffness_kN_mm' in point:
+                    parameters.append(f"等效刚度 {point['stiffness_kN_mm']:g} kN/mm")
+                lines.append(f"第 {point['axle']} 轴线第 {point['column']} 纵列："+'，'.join(parameters))
+            log.add('—','分位置限位参数', substituted='\n'.join(lines),
+                    note='未单独填写的项目沿用默认值。',block='塌点与机械限位')
         for case in collapse:
             values = [case['state']]
             if case.get('stage'):
@@ -274,8 +285,13 @@ def calculate_hydraulic_layout(p):
                 if 'per_suspension_kN' in settled:
                     detail.extend(f'{group} 回路单悬架 {load:.2f} kN'
                                   for group,load in settled['per_suspension_kN'].items())
-                    detail.extend(f"限位 {s['axle']} 轴 / {s['column']} 列：压缩 {s['compression_mm']:.2f} mm，静反力 {s['force_kN']:.2f} kN"
-                                  for s in settled['contacts'])
+                    for stop in settled['contacts']:
+                        line = f"限位 {stop['axle']} 轴 / {stop['column']} 列：压缩 {stop['compression_mm']:.2f} mm，静反力 {stop['force_kN']:.2f} kN"
+                        if 'stiffness_kN_mm' in stop:
+                            line += f"，刚度 {stop['stiffness_kN_mm']:g} kN/mm"
+                            rating = stop['limit_kN']
+                            line += f'，允许载荷 {rating:g} kN' if rating is not None else '，允许载荷待核'
+                        detail.append(line)
                     detail.append(f"平衡残差：法向力 {settled['vertical_residual_kN']:.2g} kN，力矩 {settled['moment_residual_kNm']:.2g} kN·m")
                     if settled['reengaged_circuits']:
                         detail.append('恢复承压：'+'、'.join(settled['reengaged_circuits'])+' 回路')
@@ -305,6 +321,7 @@ def calculate_hydraulic_layout(p):
         'hydraulic': {
             'columns': len(layout.column_y), 'circuits': circuits, 'axle_loads': axle_loads,
             'height_m': height, 'footprint_m': footprint,
+            'minimum_margin_m':minimum_margin,'minimum_angle_deg':minimum_angle,
             'projected_x_m': projected_x, 'projected_y_m': projected_y, 'normal_kN': normal,
             'limit_kN': default_limit, 'states': states, 'geometry': geometry, 'loss_distance_m': failure,
             **({'circuit_limits_kN':limit} if isinstance(limit,dict) else {}),
@@ -312,6 +329,8 @@ def calculate_hydraulic_layout(p):
             'collapse': collapse,
             'stop_limit_kN': stop_config['limit_kN'] if stop_config else None,
             'stop_stiffness_kN_mm': stop_config.get('stiffness_kN_mm') if stop_config else None,
+            **({'stop_property_overrides':stop_config['property_overrides']}
+               if stop_config and 'property_overrides' in stop_config else {}),
             'road_loads': road,
             'route_sections': sections,
         },
