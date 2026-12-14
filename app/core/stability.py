@@ -28,6 +28,7 @@ class StabilitySolver:
     # =================================================================
     def run(self):
         self._geometry()
+        self._initial_support()
         self._loads()
         self._beta()
         self._lateral()
@@ -68,8 +69,8 @@ class StabilitySolver:
 
         L.add("3-1", "车货组合重心距地面高度 Ha",
               "Ha = (m1·g·H1 + m2·g·H2) / (m1·g + m2·g)",
-              f"({p['m1_t']}×9.8×{H1:.3f} + {p['m2_t']}×9.8×{H2:.3f}) / "
-              f"({p['m1_t']}×9.8 + {p['m2_t']}×9.8)  [kN·m / kN]",
+              f"({p['m1_t']}×9.8×{H1:.12g} + {p['m2_t']}×9.8×{H2:.12g}) / "
+              f"({p['m1_t']}×9.8 + {p['m2_t']}×9.8) ≈ {Ha:.6f} m",
               round(Ha * 1000, 1), "mm", block="重心与几何")
         L.add("3-2", "组合重心距稳定面高 H",
               "H = Ha − H0",
@@ -83,6 +84,8 @@ class StabilitySolver:
             note = "默认取货物重心高度（与例3-3 口径一致：Hw = d + hg − H0）"
         else:
             note = "用户指定"
+        if Hw <= 0:
+            raise ValueError('风载作用点必须高于稳定面')
         self.Hw = Hw
 
         # 重心投影坐标
@@ -132,6 +135,32 @@ class StabilitySolver:
     # =================================================================
     # 2. 环境载荷：风（式3-15）、制动（式3-16、3-17）
     # =================================================================
+    def _initial_support(self):
+        from .plane import triangle_shares
+        fractions = triangle_shares(self.A, self.B, self.C, (self.xg, self.yg))
+        if min(fractions) <= 1e-9:
+            reason = '支承范围外' if min(fractions) < -1e-9 else '支承边界'
+            loads = '，'.join(f'{k} {v*self.mg/1000:.3f} kN' for k,v in zip('ABC',fractions))
+            raise ValueError(f'组合重心位于{reason}，水平平衡所需反力 {loads}。请核对重心纵向偏移和编点，不能分级。')
+        reactions = {k:v*self.mg/1000 for k,v in zip('ABC',fractions)}
+        units = {k:f/(2*self.n1 if k=='A' else self.n2) for k,f in reactions.items()}
+        limit = self.p['Nmax_kN']/2
+        edges = {}
+        for key,u,v in [('AB',self.A,self.B),('BC',self.B,self.C),('CA',self.C,self.A)]:
+            distance = abs((v[0]-u[0])*(self.yg-u[1])-(v[1]-u[1])*(self.xg-u[0]))/math.dist(u,v)
+            edges[key] = math.degrees(math.atan2(distance,self.H))
+        edge = min(edges,key=edges.get)
+        self.R.update(initial_reactions_kN=reactions, initial_unit_kN=units,
+                      initial_limit_kN=limit, initial_ok=max(units.values())<=limit,
+                      minimum_angle_deg=edges[edge], critical_edge=edge, edge_angles_deg=edges)
+        self.log.add('3-23','水平初始支承与静载','三点力和力矩平衡，车货合计，单悬架限值取允许轴载的一半',
+                     '，'.join(f'{k} 回路 {reactions[k]:.3f} kN，单悬架 {v:.3f} kN' for k,v in units.items()),
+                     round(max(units.values()),3),'kN',note=f'单悬架限值 {limit:g} kN',
+                     level='ok' if self.R['initial_ok'] else 'danger',block='重心与几何')
+        self.log.add('—','最小几何稳定角','逐边取 arctan(重心投影到边线的距离 / H)',
+                     '，'.join(f'{k} {v:.4f}°' for k,v in edges.items()),round(edges[edge],4),'°',
+                     note=f'{edge} 边控制，独立于教材横向分级',block='静态几何校核')
+
     def _loads(self):
         p = self.p
         L = self.log
@@ -179,7 +208,7 @@ class StabilitySolver:
               j_disp, "m/s²", block="环境载荷",
               note="按原书取两位小数参与后续计算")
         L.add("3-16", "制动惯性力 Fj", "Fj = m · j_max",
-              f"{self.m/1000:.0f} × {j_disp}",
+              f"{self.m/1000:.12g} t × {j_disp} m/s²",
               round(Fj / 1000.0, 2), "kN", block="环境载荷")
         self.R["Fj_kN"] = Fj / 1000.0
         self.R["Fw_kN"] = Fw
@@ -211,7 +240,8 @@ class StabilitySolver:
         Tr = Rc_N / (q * n2)          # 单胎荷载（N），另一侧为 0
         rated = U.kN2N(p.get("tyre_rated_kN", 45.0))
         arg = Kp * Tr / b
-        arg = max(-1.0, min(1.0, arg))
+        if abs(arg)>=1:
+            raise ValueError('轮胎下沉量超出倾角几何范围，请核对轮胎斜率、纵列距及荷载')
         beta1 = math.asin(arg)
         warn = ""
         if Tr > rated:
@@ -248,13 +278,16 @@ class StabilitySolver:
         A_cyl = math.pi * D ** 2 / 4.0      # mm²
         i_acc = max(1, int(p["i_acc"]))
         S = (V0 - V) * 1.0e6 / (i_acc * A_cyl)   # mm
-        arg = max(-1.0, min(1.0, S / (self.b_m * 1000.0)))
+        arg = S/(self.b_m*1000)
+        if abs(arg)>=1:
+            raise ValueError('储能器位移超过纵列距，请检查尺寸及容积')
         beta2 = math.asin(arg)
 
+        volume_text = f"V = {p0}×{V0}/{pp:.2f} = {V:.3f} L" if pp>p0 else f"p ≤ p0，V = V0 = {V:.3f} L"
         self.log.add("3-13", f"悬架液压缸位移量 S（{tag}）",
-                     "p = (Q − c)/λ ；V = p0·V0/p ；S = (V0 − V)/(i·A)",
+                     "p = (Q − c)/λ ；p > p0 时 V = p0·V0/p，否则 V = V0 ；S = (V0 − V)/(i·A)",
                      f"p = ({Q_kN:.2f} − {c})/{lam} = {pp:.2f} MPa；"
-                     f"V = {p0}×{V0}/{pp:.2f} = {V:.3f} L；"
+                     f"{volume_text}；"
                      f"S = ({V0}−{V:.3f})×10⁶/({i_acc}×{A_cyl:.0f})",
                      round(S, 2), "mm", block="附属倾角")
         self.log.add("3-14", f"储能器引起的车体倾斜角 β2（{tag}）",
@@ -304,6 +337,8 @@ class StabilitySolver:
         if abs(den) < 1e-9:
             raise ValueError("编点退化：xA − xC = 0，无法求解式(3-24)")
         Rc1 = (mg * (H * tg - self.xg + xA) - Fj_u * H) / den
+        if not 0 < Rc1 < mg:
+            raise ValueError('给定纵坡和制动下倾覆分支支承反力非正，已达支承边界或超出范围，不能分级')
         self.Rc1 = Rc1
         L.add("3-24", "倾覆临界状态 C 点合力 Rc",
               "Rc = [ m·g·(H·tanγ − xg + xA) − Fj·H ] / (xA − xC)",
@@ -378,32 +413,42 @@ class StabilitySolver:
         self.psi2, self.ak2 = psi2, ak2
 
         # ---------- 合成 ----------
-        ak = min(ak1, ak2)
-        main = "倾覆" if ak1 <= ak2 else "悬架超载"
-        L.add("3-30", "挂车允许横坡角 αk", "αk = min(αk1, αk2)",
-              f"min({math.degrees(ak1):.2f}, {math.degrees(ak2):.2f})",
-              round(math.degrees(ak), 2), "°", block="横向稳定性",
-              note=f"主要失效方式为「{main}」")
-
-        # ---------- 车体允许横倾角 ψk（式3-31） ----------
-        sw = p.get("switches", {})
-        if sw.get("beta1_mode") == "严格口径":
-            psik, note = self._psi_k_strict(ak, k1, k2)
+        valid2 = Rb2 >= -1e-6 and mg-Rb2-Rc2 >= -1e-6
+        if not valid2:
+            L.add("3-29", "超载分支不适用", "检查剩余反力",
+                  f"RA={((mg-Rb2-Rc2)/1000):.3f} kN，RB={Rb2/1000:.3f} kN",
+                  note="存在负反力，超载角只作诊断，不参与最小值。另查纵坡边界。",level="warn",block="横向稳定性")
+        ak = min(ak1, ak2) if valid2 else ak1
+        main = "倾覆" if ak == ak1 else "悬架超载"
+        L.add("3-30", "挂车允许横坡角 αk", "取有效分支最小值",
+              f"min({math.degrees(ak1):.2f}, {math.degrees(ak2):.2f})" if valid2 else f"αk1 = {math.degrees(ak1):.2f}°",
+              round(math.degrees(ak), 2), "°", block="横向稳定性",note=f"{main}控制")
+        self.R["lateral_overload_valid"] = valid2
+        strict = p.get("switches", {}).get("beta1_mode") == "严格口径"
+        if strict:
+            beta1, beta2, note = self._strict_angles(ak, Rc1 if main=="倾覆" else Rb2+Rc2, main)
         else:
-            psik = ak + beta1 + beta2
-            note = ("原书口径：β1、β2 取倾覆临界状态值（Rc = "
-                    f"{Rc1/1000:.2f} kN），大于 αk 状态值，ψk 偏大 → 式(3-32) 判定偏危险。"
-                    "可在「环境参数」页签切换为严格口径")
+            note = f"原书口径，使用倾覆临界反力 {Rc1/1000:.2f} kN 下的倾角，可能高估允许横倾角"
+        psik = ak + beta1 + beta2
+        self.R.update(psik_beta1_deg=math.degrees(beta1),psik_beta2_deg=math.degrees(beta2))
         L.add("3-31", "车体允许横倾角 ψk", "ψk = αk + β1 + β2",
-              f"{math.degrees(ak):.2f} + {math.degrees(beta1):.2f} + {math.degrees(beta2):.2f}",
-              round(math.degrees(psik), 2), "°", block="横向稳定性", note=note,
-              level="warn")
+              f"{math.degrees(ak):.6f} + {math.degrees(beta1):.6f} + {math.degrees(beta2):.6f}",
+              round(math.degrees(psik), 6), "°", block="横向稳定性", note=note,
+              level="info" if strict else "warn")
 
         # ---------- 校核 ----------
-        alpha = math.atan(U.pct2tan(p["tan_alpha_pct"]))
+        alpha = math.atan(abs(U.pct2tan(p["tan_alpha_pct"])))
         ok = alpha <= ak
-        L.add("3-30", "道路横坡校核", "α ≤ αk",
-              f"{math.degrees(alpha):.2f}° ≤ {math.degrees(ak):.2f}°",
+        given, allowed = math.degrees(alpha), math.degrees(ak)
+        if not ok and f"{given:.2f}" == f"{allowed:.2f}":
+            if given > allowed:
+                comparison = f"{given!r}° > {allowed!r}°"
+            else:
+                comparison = f"{given:.2f}° / {allowed:.2f}°（给定角 / 允许角）"
+        else:
+            comparison = f"{given:.2f}° {'≤' if ok else '>'} {allowed:.2f}°"
+        L.add("3-30", "道路横坡校核", "|α| ≤ αk（左右对称，按最不利幅值）",
+              comparison,
               None, "", block="校核与评价",
               note="合格" if ok else "不合格：道路横坡超过允许横坡，应进行横坡校正",
               level="ok" if ok else "danger")
@@ -415,43 +460,41 @@ class StabilitySolver:
             "alpha_deg": math.degrees(alpha),
             "psi1_deg": math.degrees(psi1), "psi2_deg": math.degrees(psi2),
             "beta0_deg": math.degrees(self.beta0),
-            "beta1_deg": math.degrees(beta1), "beta2_deg": math.degrees(beta2),
+            "beta1_deg": math.degrees(self.beta1), "beta2_deg": math.degrees(self.beta2),
             "Rc1_kN": Rc1 / 1000.0, "Rc2_kN": Rc2 / 1000.0, "Rb2_kN": Rb2 / 1000.0,
             "main_mode": main, "lateral_ok": ok,
         })
 
-    def _psi_k_strict(self, ak, k1, k2):
-        """严格口径：β1 按 αk 对应状态迭代重算（不动点迭代）。"""
-        mg, H = self.mg, self.H
-        Fw, Hw = self.Fw, self.Hw
-        yA, yC = self.yA, self.yC
-        cur = ak
-        for _ in range(20):
-            psi = k1 * (cur + self._beta_for_alpha(cur)[0] + self._beta_for_alpha(cur)[1]) \
-                + self.beta0
-            # 由 ψ 反解倾覆临界 Rc
-            Rc = (mg * H * math.tan(psi) - mg * yA + Fw * Hw) / (yC - yA) \
-                if abs(yC - yA) > 1e-9 else self.Rc1
-            b1 = self._beta1_quiet(Rc)
-            b2 = self._beta2_quiet(Rc)
-            new = (psi - self.beta0) / k1 - b1 - b2
-            if abs(new - cur) < math.radians(0.01):
-                cur = new
+    def _strict_angles(self, ak, pair, branch):
+        # At the allowable slope use actual (unfactored) equilibrium, eqs. 3-22/23.
+        # pair = RB + RC from longitudinal balance. The transverse moment fixes RC - RB.
+        tilt = ak
+        for step in range(1, 101):
+            if abs(tilt+self.beta0) >= math.pi/2:
                 break
-            cur = new
-        return cur + self._beta_for_alpha(cur)[0] + self._beta_for_alpha(cur)[1], \
-            "严格口径：β1、β2 按 αk 对应状态迭代重算（收敛判据 0.01°）"
-
-    def _beta_for_alpha(self, ak):
-        """（简化）返回 αk 状态下的 (β1, β2)：按倾覆临界 Rc 线性缩放。"""
-        scale = max(0.0, 1.0 - 0.0)
-        Rc = self.Rc1 * scale
-        return self._beta1_quiet(Rc), self._beta2_quiet(Rc)
+            diff = (self.mg*self.H*math.tan(tilt+self.beta0)+self.Fw*self.Hw)/self.yC
+            left, right = (pair-diff)/2, (pair+diff)/2
+            if min(left,right,self.mg-pair)<-1e-6:
+                raise ValueError('严格口径在允许横坡下出现负反力，无法确认分级，请核对装载与坡度')
+            b1 = self._beta1_quiet(diff)
+            travel = math.sin(self._beta2_quiet(right))-math.sin(self._beta2_quiet(left))
+            b2 = math.asin(travel)
+            updated = ak+b1+b2
+            residual = math.degrees(abs(updated-tilt))
+            if residual < 1e-9:
+                self.R['strict_state'] = dict(iterations=step,residual_deg=residual,
+                    Rb_kN=left/1000,Rc_kN=right/1000,branch=branch)
+                return b1,b2,(f'严格口径，{branch}控制。按式 3-22、3-23 迭代 {step} 次，残差 {residual:.3g}°，'
+                              f'RB={left/1000:.5f} kN，RC={right/1000:.5f} kN。按两侧位移差计算，待实测验证。')
+            tilt = updated
+        raise ValueError('严格口径未收敛或超出角度范围，无法分级')
 
     def _beta1_quiet(self, Rc_N):
         Kp = U.kp_mm_per_kN2SI(self.p["Kp_mm_per_kN"])
         Tr = Rc_N / (self.p["q_tyre"] * self.n2)
-        arg = max(-1.0, min(1.0, Kp * Tr / self.b_m))
+        arg = Kp * Tr / self.b_m
+        if abs(arg)>=1:
+            raise ValueError('轮胎变形角超出几何范围')
         return math.asin(arg)
 
     def _beta2_quiet(self, Rc_N):
@@ -463,7 +506,9 @@ class StabilitySolver:
         V = V0 if pp <= p0 else p0 * V0 / pp
         A_cyl = math.pi * self.p["D_mm"] ** 2 / 4.0
         S = (V0 - V) * 1.0e6 / (max(1, int(self.p["i_acc"])) * A_cyl)
-        return math.asin(max(-1.0, min(1.0, S / (self.b_m * 1000.0))))
+        if abs(S)>=self.b_m*1000:
+            raise ValueError('储能器位移超出几何范围')
+        return math.asin(S / (self.b_m * 1000.0))
 
     # =================================================================
     # 5. 纵向稳定性（式3-36、3-37）
@@ -519,22 +564,37 @@ class StabilitySolver:
                     f"结果不参与取值"),
               level="info" if valid2 else "warn")
 
-        cands = [v for v, ok in ((gk1, valid1), (gk2, valid2)) if ok]
-        if cands:
-            gk = min(cands)
-            L.add("—", "允许道路纵坡 γk", "γk = min(γk1, γk2)",
-                  f"min({'、'.join(f'{math.degrees(v):.2f}' for v in cands)})",
-                  round(math.degrees(gk), 2), "°", block="纵向稳定性")
-            self.gk = gk
-            self.R["gk_deg"] = math.degrees(gk)
-        else:
-            gk = None
-            L.add("—", "允许道路纵坡 γk", "γk = min(γk1, γk2)", "无有效分支",
-                  None, "", block="纵向稳定性",
-                  note="两个纵向失效分支在本工况下均不成立，纵向稳定性不控制设计",
-                  level="warn")
-            self.gk = float("inf")
-            self.R["gk_deg"] = float("nan")
+        # The textbook branches refer to the BC side only. Compute both edges
+        # for positive uphill grade using x_eff = xg + H*(Fj/mg - tan(gamma)).
+        left,right = sorted((xA,xB))
+        a_max = self.n1*p['kc']*p['Nmax_kN']*1000/mg
+        bc_max = 2*Rc2/mg
+        if a_max+bc_max < 1:
+            self._w("总荷载超过两组允许合力之和，纵坡没有可行区间")
+        def allowed(side, brake):
+            # side: -1 toward rear (uphill), +1 toward front (downhill)
+            start = self.xg + H*brake/mg
+            edge = right if side==1 else left
+            other = left if side==1 else right
+            cap = a_max if edge==xA else bc_max
+            limits = [(math.atan(side*(edge-start)/H)/k1, "倾覆")]
+            if cap<1:
+                bound = other+(edge-other)*cap
+                limits.append((math.atan(side*(bound-start)/H)/k2,"A组超载" if edge==xA else "BC组超载"))
+            value,mode = min(limits)
+            return math.degrees(value),mode
+        up,up_mode = allowed(-1,0.)
+        down,down_mode = allowed(1,Fj)
+        demand = math.degrees(math.atan(abs(p["tan_gamma_pct"])/100))
+        self.gk = math.radians(min(up,down))
+        ok = demand <= min(up,down) and min(up,down)>0 and a_max+bc_max>=1
+        self.R.update(gk_deg=min(up,down),uphill_deg=up,downhill_deg=down,
+                      gamma_deg=demand,longitudinal_ok=ok)
+        L.add("3-23","双向纵坡校核","X = xg + H·(Fj/mg − tanγ)，倾覆及组载临界角分别除以 k1、k2",
+              f"上坡无制动 {up:.4f}°（{up_mode}），下坡制动 {down:.4f}°（{down_mode}），给定幅值 {demand:.4f}°",
+              round(min(up,down),4),"°",block="纵向稳定性",
+              note="两端分别取不利制动状态。非正边界表示水平已无余量。" + ("满足" if ok else "不满足"),
+              level="ok" if ok else "danger")
 
         self.gk1, self.gk2 = gk1, gk2
         self.R.update({"gk1_deg": math.degrees(gk1), "gk2_deg": math.degrees(gk2),
@@ -551,15 +611,29 @@ class StabilitySolver:
         den = (xA - xC)
         if abs(den) < 1e-9:
             return
-        Rc = mg * (self.xg + xA) / den
+        # Keep both textbook and equilibrium readings visible until the source discrepancy is resolved.
+        textbook = mg * (self.xg + xA) / den
+        equilibrium = mg * (xA - self.xg) / den
+        Rc = equilibrium
         b1 = self._beta1_quiet(Rc)
         b2 = self._beta2_quiet(Rc)
-        inner = math.atan(U.pct2tan(p["tan_alpha_pct"])) + b1 + b2 + self.beta0
+        inner = math.atan(abs(U.pct2tan(p["tan_alpha_pct"]))) + b1 + b2 + self.beta0
+        if inner >= math.pi/2:
+            raise ValueError("横坡与倾角合计超出停车侧风模型范围")
         Fw_crit = (Rc * yC - mg * H * math.tan(inner)) / self.Hw
+        if 0 < textbook < mg:
+            old_angle = math.atan(abs(U.pct2tan(p["tan_alpha_pct"]))) + self._beta1_quiet(textbook) + self._beta2_quiet(textbook) + self.beta0
+            if old_angle >= math.pi/2:
+                raise ValueError("横坡与倾角合计超出停车侧风模型范围")
+            legacy = (textbook*yC - mg*H*math.tan(old_angle))/self.Hw
+            self.R["wind_textbook_kN"] = legacy/1000/p["k1"]
+            if legacy < Fw_crit:
+                Rc,Fw_crit = textbook,legacy
+        self.R["wind_balance_kN"] = (equilibrium*yC - mg*H*math.tan(inner))/self.Hw/1000/p["k1"]
         allow = Fw_crit / p["k1"]
         L.add("3-35", "失稳临界风力 Fw（停车抗风）",
-              "Rc = m·g·(xg + xA)/(xA − xC)；"
-              "Fw = [ Rc·yC − m·g·H·tan(α + β1 + β2 + β0) ] / Hw",
+              "Rc = m·g·(xA ± xg)/(xA − xC)，对照式 3-23 与停车原式，取有效较小风力；"
+              "Fw = [ Rc·yC − m·g·H·tan(|α| + β1 + β2 + β0) ] / Hw",
               f"Rc = {Rc/1000:.2f} kN",
               round(Fw_crit / 1000.0, 2), "kN", block="极限侧风")
         L.add("—", "允许风力 [Fw]", "[Fw] = Fw / k1",
@@ -581,9 +655,12 @@ class StabilitySolver:
         L = self.log
         n, a, b = self.n, self.a_m, self.b_m
         xbar = (n - 1) * a / 2.0
+        # Mirror into a local frame with A at the positive end. D is on the C circuit.
+        direction = 1 if self.xA > self.xB else -1
         xD, yD = -xbar, b / 2.0
-        xA, yA = self.xA, self.yA
-        xB, yB = self.xB, self.yB
+        xA, yA = direction*self.xA, self.yA
+        xB, yB = direction*self.xB, self.yB
+        self.R['collapse_axle'] = n if direction>0 else 1
 
         AB = math.hypot(xA - xB, yA - yB)
         BD = math.hypot(xB - xD, yB - yD)
@@ -602,7 +679,7 @@ class StabilitySolver:
         arg = HD / ED
         theta = math.asin(arg)
 
-        AM = xA - self.xg
+        AM = xA - direction*self.xg
         angBAM = math.atan(b / (2.0 * (xA - xB))) if abs(xA - xB) > 1e-9 else 0.0
         AF = AM * math.cos(angBAM)
         FM = AF * math.tan(angBAM)
@@ -612,7 +689,7 @@ class StabilitySolver:
 
         L.add("—", "塌点后车体最大倾斜角 θ",
               "ν = arccos[(AB²+AD²−BD²)/(2·AB·AD)]；ED = AD·sinν；θ = arcsin(HD/ED)",
-              f"HD = {p['d_m']*1000:.0f} − {p['dmin_m']*1000:.0f} + {p['s_tyre_m']*1000:.0f}"
+              f"按 C 回路外端第 {self.R['collapse_axle']} 轴右侧等间隙限位，局部坐标朝 A 为正。HD = {p['d_m']*1000:.0f} − {p['dmin_m']*1000:.0f} + {p['s_tyre_m']*1000:.0f}"
               f" = {HD*1000:.0f} mm",
               round(math.degrees(theta), 2), "°", block="塌点稳定性")
         L.add("—", "临界重心高度 Hp", "ME = FE − FM ；Hp = ME / tanθ",
@@ -662,12 +739,14 @@ class StabilitySolver:
         res = evaluate(self.R["ak_deg"], self.R["psik_deg"],
                        self.p.get("switches", {}).get("eval_boundary", "原书口径"))
         self.R["level"] = res["level"]
-        self.R["level_desc"] = res["desc"]
-        self.R["level_advice"] = res["advice"]
+        self.R["level_advice"] = ["请核对各分项校核、现场资料和计算假设后复核方案。"]
+        name = {"Ⅰ1":"精细横坡校正","Ⅰ2":"一般横坡校正","Ⅰ3":"平原道路横向稳定性",
+                "Ⅰ4":"山区道路横向稳定性","不足":"低于教材分级下限"}[res["level"]]
+        self.R["level_desc"] = f"{name} · 教材横向指标，须同时复核其他工况。"
         self.log.add("表3-5", "稳定性评价",
                      "按 αk、ψk 与表3-5 基准值判定级别",
                      f"αk = {self.R['ak_deg']:.2f}°；ψk = {self.R['psik_deg']:.2f}°",
                      None, "", block="校核与评价",
-                     note=res["desc"],
+                     note=self.R["level_desc"],
                      level="danger" if res["level"] == "不足" else "warn"
                      if res["level"].startswith("Ⅰ1") else "ok")

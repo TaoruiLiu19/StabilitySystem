@@ -3,6 +3,7 @@ import sys
 import threading
 from http.server import ThreadingHTTPServer
 from backend.server import Handler
+from app.desktop_projects import DesktopProjects
 
 def main():
     try:
@@ -15,8 +16,18 @@ def main():
     thread.start()
     try:
         webview.settings['ALLOW_DOWNLOADS'] = True
-        webview.create_window('稳行 · 大件运输稳定性工作台', f'http://127.0.0.1:{server.server_port}/', width=1440, height=900, min_size=(900, 650), maximized=True, text_select=True)
-        webview.start(gui='edgechromium')
+        webview.settings['ALLOW_FILE_URLS'] = False
+        origin = f'http://127.0.0.1:{server.server_port}'
+        dialogs = getattr(webview,'FileDialog',None)
+        api = DesktopProjects(origin,dialogs.OPEN if dialogs else webview.OPEN_DIALOG,
+                             dialogs.SAVE if dialogs else webview.SAVE_DIALOG)
+        window = webview.create_window('稳行 · 大件运输稳定性工作台', origin+'/', js_api=api,
+                                       width=1440,height=900,min_size=(900,650),maximized=True,text_select=True)
+        api._attach(window)
+        try:
+            webview.start(gui='edgechromium')
+        finally:
+            api._release_recovery()
     finally:
         server.shutdown()
         server.server_close()

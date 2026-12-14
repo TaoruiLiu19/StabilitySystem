@@ -1,4 +1,5 @@
 {
+  "training_case": "例3-1_平板挂车_两点在前",
   "schema_version": 1,
   "m1_t": "180.0",
   "cargo_L": "12.0",

@@ -1,4 +1,5 @@
 {
+  "training_case": "例3-3初算_一点在前_储能器开启",
   "schema_version": 1,
   "m1_t": "200.0",
   "cargo_L": "12.0",

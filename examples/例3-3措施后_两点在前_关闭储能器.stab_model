@@ -1,4 +1,5 @@
 {
+  "training_case": "例3-3措施后_两点在前_关闭储能器",
   "schema_version": 1,
   "m1_t": "200.0",
   "cargo_L": "12.0",

@@ -1,0 +1,52 @@
+{
+  "training_case": "练习_四纵列_四回路与支承高差",
+  "format": "wenxing-stability-model",
+  "schema_version": 3,
+  "case_name": "四纵列 · 四独立回路与支承高差",
+  "case_date": "2026-12-10",
+  "column_count": "4纵列",
+  "circuit_count": "4回路",
+  "m1_t": 80,
+  "m2_t": 20,
+  "d_m": 1.5,
+  "hg_m": 2,
+  "H2_m": 1,
+  "H0_m": 0.5,
+  "n": 4,
+  "a_m": 1.5,
+  "xg_mm": 0,
+  "yg_mm": 0,
+  "suspension_limit_kN": 120,
+  "column_gaps_m": "1.6，2.0，1.6",
+  "suspension_grid": [
+    "AABB",
+    "AABB",
+    "CCDD",
+    "CCDD"
+  ],
+  "circuit_springs": {
+    "A": {
+      "stiffness_kN_mm": 20,
+      "rest_offset_mm": 2
+    },
+    "B": {
+      "stiffness_kN_mm": 10
+    },
+    "C": {
+      "stiffness_kN_mm": 10
+    },
+    "D": {
+      "stiffness_kN_mm": 20,
+      "rest_offset_mm": 2
+    }
+  },
+  "tan_gamma_pct": 3,
+  "tan_alpha_pct": -5,
+  "route_loads_enabled": true,
+  "route_brake_mps2": 0.6,
+  "route_wind_mode": "输入侧向合力",
+  "route_wind_kN": 35,
+  "route_wind_height_m": 3.1,
+  "route_adhesion": 0.24,
+  "beam_enabled": false
+}
