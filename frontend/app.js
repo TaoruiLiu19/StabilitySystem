@@ -2890,7 +2890,11 @@ function renderPracticeDetail() {
         detail.innerHTML = `<h3>${esc(exampleTitle(item))}</h3><p>载入后可按填写步骤查看参数、计算和出图。</p>`;
     }
     else {
-        detail.innerHTML = `<h3>${esc(lesson.title)}</h3><p>${esc(lesson.intro)}</p>
+        const preview = lesson.preview;
+        const summary = preview ? `<section class="practice-preview" data-state="${esc(preview.state)}">
+    <strong>预期综合判定 · ${esc(preview.state)}</strong><b>${esc(preview.topic)}</b>
+    <p>${esc(preview.reason)}</p></section>` : '';
+        detail.innerHTML = `<h3>${esc(lesson.title)}</h3>${summary}<p>${esc(lesson.intro)}</p>
     <h4>操作步骤</h4><ol>${lesson.steps.map(step => `<li>${esc(step)}</li>`).join('')}</ol>
     <h4>结果对照</h4>${lessonValues(lesson)}
     <p class="practice-basis">依据 · ${esc(lesson.basis)}</p>`;
@@ -2899,11 +2903,14 @@ function renderPracticeDetail() {
 }
 function renderPractice() {
     const groups = new Map();
-    for (const [index, item] of examples.entries()) {
+    const ordered = Array.from(examples.entries()).sort(([, a], [, b]) => Number(b.lesson?.preview?.state === '满足') - Number(a.lesson?.preview?.state === '满足'));
+    for (const [index, item] of ordered) {
         const category = item.lesson?.category || '其他练习';
         if (!groups.has(category))
             groups.set(category, []);
-        groups.get(category).push(`<button type="button" data-practice="${index}" aria-pressed="false">${esc(exampleTitle(item))}</button>`);
+        const state = item.lesson?.preview?.state;
+        const badge = state ? `<small data-state="${esc(state)}">${esc(state)}</small>` : '';
+        groups.get(category).push(`<button type="button" data-practice="${index}" aria-pressed="false">${esc(exampleTitle(item))}${badge}</button>`);
     }
     $('#practice-list').innerHTML = [...groups].map(([category, items]) => `<h3>${esc(category)}</h3>${items.join('')}`).join('');
     renderPracticeDetail();
@@ -3067,7 +3074,10 @@ fetch('/api/examples').then(async (response) => {
     if (!response.ok || !Array.isArray(data) || !data.length)
         throw Error(data.error || '未找到练习案例，请检查项目文件是否齐全。');
     examples = data;
-    comparisonExample.append(...examples.map(example => new Option(example.lesson?.title || example.name, example.name)));
+    comparisonExample.append(...examples.map(example => {
+        const state = example.lesson?.preview?.state;
+        return new Option((example.lesson?.title || example.name) + (state ? ' · 预期' + state : ''), example.name);
+    }));
     comparisonExample.hidden = false;
     renderPracticeNotice();
     if (practiceDialog.open)

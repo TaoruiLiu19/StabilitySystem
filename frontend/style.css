@@ -178,17 +178,23 @@ body:not(.results-mode) .input-workspace{flex:1;min-height:0}
 .page-hint strong{display:block;font-size:12.5px;color:#22456f;margin-bottom:4px}
 .page-hint p{margin:0}
 .page-hint ul{margin:6px 0 0;padding-left:16px}
-#practice-dialog{width:min(880px,calc(100vw - 36px));height:min(650px,calc(100vh - 40px));padding:0;border:1px solid #dbe7f6;border-radius:12px;color:#254362;box-shadow:0 22px 72px #10284058;overflow:hidden}
+#practice-dialog{width:min(960px,calc(100vw - 36px));height:min(730px,calc(100vh - 40px));padding:0;border:1px solid #dbe7f6;border-radius:12px;color:#254362;box-shadow:0 22px 72px #10284058;overflow:hidden}
 #practice-dialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
 #practice-dialog::backdrop{background:#132f5066}
 .practice-head{padding:16px 21px 13px;border-bottom:1px solid #e0eaf5}
 .practice-head h2,.practice-result h2{margin:0 0 4px}
 .practice-head p,.practice-result p{margin:0;color:#526c8e;font-size:12px;line-height:1.55}
-.practice-layout{display:grid;grid-template-columns:minmax(195px,30%) minmax(0,1fr);min-height:0}
+.practice-layout{display:grid;grid-template-columns:minmax(245px,32%) minmax(0,1fr);min-height:0}
 #practice-list{overflow:auto;background:#f6f9fd;border-right:1px solid #e0eaf5;padding:8px 10px 12px;min-width:0;display:block}
-#practice-list h3{margin:8px 8px 5px;color:#526c8e;font-size:12px}
-#practice-list button{padding:7px 8px;margin:0 0 1px;color:#324d70;line-height:1.45;font-size:12px;border:1px solid transparent;min-height:31px}
-#practice-list button[aria-pressed="true"]{background:#e6effd;color:#1d54a0;border-color:#cddffc;font-weight:700}
+#practice-list h3{margin:7px 8px 4px;color:#526c8e;font-size:12px}
+#practice-list button{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 8px;margin:0 0 1px;color:#324d70;line-height:1.45;font-size:12px;border:1px solid transparent;min-height:31px}
+#practice-list button[aria-pressed="true"]{background:#e5f4f1;color:#05675f;border-color:#b4dcd4;font-weight:700}
+#practice-dialog [data-state="满足"]{--ink:#096558;--tint:#ddf4ed}
+#practice-dialog [data-state="不满足"]{--ink:#9a3828;--tint:#ffebe6}
+#practice-list small{flex:none;text-align:center;min-width:45px;border-radius:5px;font-size:11px;line-height:20px;font-weight:600;color:var(--ink);background:var(--tint)}
+.practice-preview{background:var(--tint);color:var(--ink);padding:11px 14px;margin:12px 0;border-radius:8px;font-size:13px;line-height:1.6}
+.practice-preview b{margin-left:12px;font-weight:500;display:inline-block}
+#practice-detail .practice-preview p{margin-top:4px;color:#304659;font-size:13px}
 #practice-list button:focus-visible{outline:2px solid #2b6cb9;outline-offset:-2px}
 #practice-detail{padding:18px 20px 14px;overflow:auto;min-width:0}
 #practice-detail h3{font-size:17px;margin:0 0 7px}

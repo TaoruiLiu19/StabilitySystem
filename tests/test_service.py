@@ -97,11 +97,14 @@ class ServiceTests(unittest.TestCase):
 
         lessons = read_lessons(ROOT/'examples')
         paths = {path.stem:path for path in EXAMPLES}
+        self.assertEqual(set(lessons), set(paths))
         for name, lesson in lessons.items():
             with self.subTest(name=name):
                 model = json.loads(paths[name].read_text(encoding='utf-8-sig'))
                 self.assertEqual(model['training_case'],name)
                 self.assertTrue(lesson['steps'] and lesson['checks'] and lesson['basis'])
+                self.assertTrue(lesson['preview']['topic'].strip() and lesson['preview']['reason'].strip())
+                self.assertIn(lesson['preview']['state'], ('满足', '不满足'))
                 verify_lesson(lesson,calculate(model)['results'])
 
     def test_structural_calculation_is_part_of_shared_service(self):

@@ -59,8 +59,7 @@
       "longitudinal_pct": -3,
       "cross_pct": -8.5,
       "brake_mps2": 0,
-      "wind_kN": 0,
-      "adhesion": "-"
+      "wind_kN": 0
     }
   ]
 }
