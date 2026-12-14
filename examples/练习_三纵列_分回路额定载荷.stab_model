@@ -30,6 +30,6 @@
   "route_adhesion": 0.24,
   "route_sections": [
     {"name": "桥头坡段", "longitudinal_pct": 4, "cross_pct": 5},
-    {"name": "临河横坡", "longitudinal_pct": -3, "cross_pct": -8.5, "brake_mps2": 0, "wind_kN": 0, "adhesion": "-"}
+    {"name": "临河横坡", "longitudinal_pct": -3, "cross_pct": -8.5, "brake_mps2": 0, "wind_kN": 0}
   ]
 }

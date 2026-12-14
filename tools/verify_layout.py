@@ -29,6 +29,30 @@ def capture(page):
         page.wait_for_selector('#practice-notice:not([hidden])')
     resize(1440,900)
     shot('project')
+    page.click('#open-practice')
+    cases = page.locator('#practice-list button')
+    cases.first.wait_for()
+    preview = page.locator('#practice-detail .practice-preview')
+    for width,height in [(1440,900),(900,650)]:
+        resize(width,height)
+        for item in cases.all():
+            item.click()
+            state = item.locator('small').inner_text()
+            assert state in ('满足', '不满足')
+            assert state == preview.get_attribute('data-state')
+            assert preview.locator('p').inner_text().strip()
+            assert preview.evaluate("""el => {
+                const box = el.getBoundingClientRect(), parent = el.parentElement.getBoundingClientRect();
+                return box.top >= parent.top && box.bottom <= parent.bottom && el.scrollWidth <= el.clientWidth;
+            }"""), item.inner_text()
+        cases.filter(has_text='四纵列 · 分位置机械限位').click()
+        assert '静载均满足' in preview.inner_text() and '失压' in preview.inner_text()
+        cases.filter(has_text='三纵列 · 三回路编点').click()
+        assert preview.get_attribute('data-state') == '满足'
+        shot(f'practice-{width}')
+    page.click('#practice-dialog [type=submit]')
+    assert not page.locator('#practice-notice').is_visible()
+    resize(1440,900)
     lesson('平板挂车 · 两点在前')
     page.click('[data-page="2"]')
     shot('trailer')
@@ -76,6 +100,22 @@ def capture(page):
     page.click('#toggle-view')
     page.click('[data-page="7"]')
     assert page.locator('#group-7').evaluate('el=>el.getBoundingClientRect().top<innerHeight')
+
+    # Confirm the reordered list loads the intended model and preserves its verdict.
+    page.click('#open-practice')
+    for index in range(cases.count()):
+        if index:
+            page.click('#open-practice')
+        cases.nth(index).click()
+        title = page.locator('#practice-detail h3').inner_text()
+        expected = preview.get_attribute('data-state')
+        page.click('#practice-load')
+        page.wait_for_selector('#practice-notice:not([hidden])')
+        assert page.locator('#practice-notice-title').inner_text() == title
+        page.click('#calculate')
+        page.wait_for_selector('#results-page:not([hidden])')
+        assert page.locator('#status').inner_text() == '已核项目 · ' + expected, title
+        print(title,expected,flush=True)
 
 if __name__=='__main__':
     with ThreadingHTTPServer(('127.0.0.1',0),Handler) as server, sync_playwright() as pw:

@@ -11,7 +11,9 @@ def read_lessons(example_dir):
 
 
 def verify_lesson(lesson, results):
-    """Check the reference numbers to the precision shown in the lesson."""
+    """Check the pre-load verdict and the displayed reference numbers."""
+    if lesson['preview']['state'] != results['assessment']['state']:
+        raise ValueError('练习综合判定已变化，请复核载入前的说明')
     for check in lesson['checks']:
         actual = results
         try:

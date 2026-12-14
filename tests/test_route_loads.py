@@ -73,7 +73,7 @@ class RouteLoadTests(unittest.TestCase):
         route = out['route_sections']
         summary = route['summary']
         self.assertEqual(summary['alert_count'],3)
-        self.assertEqual(summary['unchecked_count'],1)
+        self.assertEqual(summary['unchecked_count'],0)
         self.assertEqual(summary['geometry']['section'],'桥头坡段')
         self.assertEqual(summary['geometry']['case'],'制动与向右侧风')
         self.assertAlmostEqual(summary['geometry']['margin_m'],
@@ -88,8 +88,15 @@ class RouteLoadTests(unittest.TestCase):
         self.assertEqual(summary['adhesion']['section'],'湿滑下坡')
         normal = 980/math.hypot(1.,.08,.02)
         self.assertAlmostEqual(summary['adhesion']['ratio'],math.hypot(.08+60/normal,-.02)/.1)
-        self.assertIsNone(route['sections'][-1]['adhesion'])
+        self.assertEqual(route['sections'][-1]['adhesion'],0.24)
         self.assertEqual(out['road_loads']['cases'][0]['projection_m'],[0.,0.])
+
+    def test_unmeasured_section_does_not_inherit_default_adhesion(self):
+        model = section_model()
+        model['route_sections'][-1]['adhesion'] = '-'
+        route = calculate(model)['results']['hydraulic']['route_sections']
+        self.assertEqual(route['summary']['unchecked_count'],1)
+        self.assertIsNone(route['sections'][-1]['adhesion'])
 
     def test_route_validation_and_csv_keeps_the_case_scope(self):
         model = section_model()
@@ -195,6 +202,7 @@ class RouteLoadTests(unittest.TestCase):
     @unittest.skipUnless(all(importlib.util.find_spec(n) for n in ('ezdxf','docx','matplotlib')), 'export dependencies not installed')
     def test_route_section_control_points_are_exported_to_the_report(self):
         model = section_model()
+        model['route_sections'][-1]['adhesion'] = '-'
         names = ('桥头坡段', '湿滑下坡', '临河横坡')
         with ZipFile(io.BytesIO(render(model,'review_zip'))) as archive:
             images = [archive.read(f'图纸/路段{number:02d}-力学工况图.png') for number in range(2,5)]

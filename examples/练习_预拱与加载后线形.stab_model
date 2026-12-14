@@ -28,5 +28,9 @@
   "beam_e_mpa": 200000,
   "beam_i_mm4": 100000000,
   "beam_camber_mm": -3,
+  "beam_positive_limit": 100,
+  "beam_negative_limit": 100,
+  "beam_shear_limit": 60,
+  "case_vehicle_source": "车架限值为教学假设，仅供练习",
   "beam_deflection_limit": 2.5
 }
