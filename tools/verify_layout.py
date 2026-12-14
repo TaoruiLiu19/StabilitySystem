@@ -12,7 +12,7 @@ from playwright.sync_api import sync_playwright
 
 def capture(page):
     output = ROOT/'preview'/'布局验收'
-    output.mkdir(exist_ok=True)
+    output.mkdir(parents=True, exist_ok=True)
     page.set_default_timeout(8000)
     def resize(w,h):
         page.set_viewport_size({'width':w,'height':h})
