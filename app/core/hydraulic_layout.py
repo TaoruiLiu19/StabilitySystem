@@ -8,7 +8,10 @@ from .calcstep import CalcLog
 from .collapse_contact import analyse_circuit_loss
 from .four_circuit import FourCircuitEquilibrium, failure_static_checks, parse_circuit_springs
 from .four_circuit_contact import analyse_four_circuit_contact
+from .multicircuit import MultiCircuitEquilibrium, parse_interconnects, parse_coupling
 from .plane import convex_hull, cross, difference, triangle_shares, polygon_margin
+from . import lateral as LAT
+from . import calibration as CAL
 from .route_loads import SUPPORT_OK, calculate_route_loads, suspension_state
 from .route_sections import calculate_route_sections
 from .suspension_rating import suspension_rating
@@ -24,16 +27,50 @@ class HydraulicLayout:
     column_y: tuple
     grid: tuple
     springs: dict | None = None
+    pressure_groups: tuple | None = None
+    trailer_of: dict | None = None
+    coupling: dict | None = None
+    coupling_points: tuple | None = None
+    twinned: bool = False
 
     @classmethod
     def from_model(cls, model, count, n, pitch):
         if not 2 <= n <= 80:
             raise ValueError('逐悬架编点支持 2 至 80 条轴线')
         groups = circuit_groups(model)
-        try:
-            gaps = [float(value) for value in re.split(r'[,，\s]+', str(model.get('column_gaps_m', '')).strip())]
-        except ValueError:
-            gaps = []
+        twinned = model.get('twin_trailer_enabled') is True
+        if twinned:
+            if count != 4 or len(groups) != 6:
+                raise ValueError('横向拼车须采用 4 纵列、6 回路（每台两纵列车各 3 个独立回路）')
+            def twin_value(key, label):
+                raw = model.get(key)
+                if raw is None or raw == '' or isinstance(raw, bool):
+                    raise ValueError(f'{label}：请填写有效正数，单位 m')
+                try:
+                    value = float(raw)
+                except (TypeError, ValueError, OverflowError):
+                    raise ValueError(f'{label}：请填写有效正数，单位 m') from None
+                if not math.isfinite(value) or value <= 0:
+                    raise ValueError(f'{label}：请填写有效正数，单位 m')
+                return value
+            gaps = [twin_value('twin_left_track_m', '左车纵列距'),
+                    twin_value('twin_clear_gap_m', '两车之间净距'),
+                    twin_value('twin_right_track_m', '右车纵列距')]
+            model_gaps = model.get('column_gaps_m')
+            if model_gaps not in (None, ''):
+                try:
+                    listed = [float(value) for value in re.split(r'[,，\s]+', str(model_gaps).strip()) if value]
+                except ValueError:
+                    listed = []
+                if len(listed) == 3 and all(math.isfinite(abs(a - b)) and abs(a-b) < 1e-6 for a, b in zip(listed, gaps)):
+                    pass
+                elif len(listed) == 3:
+                    raise ValueError('横向拼车：column_gaps_m 与左车纵列距、两车净距、右车纵列距不一致')
+        else:
+            try:
+                gaps = [float(value) for value in re.split(r'[,，\s]+', str(model.get('column_gaps_m', '')).strip())]
+            except ValueError:
+                gaps = []
         if len(gaps) != count - 1 or any(not math.isfinite(gap) or gap <= 0 for gap in gaps):
             raise ValueError(f'相邻纵列间距：请填写 {count - 1} 个正数，单位 m')
         width = math.fsum(gaps)
@@ -49,7 +86,14 @@ class HydraulicLayout:
             raise ValueError(f'悬架布置：{"、".join(groups)} 每个回路至少启用一个悬架')
         x = tuple(((n - 1) / 2 - station) * pitch for station in range(n))
         y = tuple(math.fsum(gaps[:column]) - width / 2 for column in range(count))
-        return cls(x, y, tuple(raw), parse_circuit_springs(model,groups))
+        springs = parse_circuit_springs(model, groups)
+        pressure_groups = parse_interconnects(model.get('hydraulic_interconnects'), groups)
+        coupling_info = parse_coupling(model, cls(x, y, tuple(raw), springs), groups)
+        if coupling_info:
+            return cls(x, y, tuple(raw), springs, pressure_groups,
+                       coupling_info['trailer_of'], coupling_info['coupling'],
+                       coupling_info['coupling_points'], coupling_info['twinned'])
+        return cls(x, y, tuple(raw), springs, pressure_groups)
 
     def positions(self):
         for i, row in enumerate(self.grid):
@@ -57,23 +101,37 @@ class HydraulicLayout:
                 yield self.station_x[i], self.column_y[j], group
 
     def equilibrium(self):
-        groups = {key: [] for key in ('ABCD' if self.springs else 'ABC')}
+        if self.springs:
+            keys = 'ABCDEF' if len(self.springs) == 6 else 'ABCD'
+        else:
+            keys = 'ABCDEF' if self.pressure_groups and len(self.pressure_groups) > 4 else 'ABC'
+            if self.pressure_groups and len(self.pressure_groups) != 3:
+                keys = ''.join(key for group in self.pressure_groups for key in group)
+        group_map = {key: [] for key in keys}
+        # Determine keys from enabled cells if springs present and 6 circuits.
+        if self.springs and len(self.springs) == 6:
+            group_map = {key: [] for key in 'ABCDEF'}
         for x, y, group in self.positions():
             if group != OFF:
-                groups[group].append((x, y))
-        counts = {key: len(points) for key, points in groups.items()}
+                group_map[group].append((x, y))
+        counts = {key: len(points) for key, points in group_map.items()}
         points = {key: tuple(math.fsum(values) / counts[key] for values in zip(*group))
-                  for key, group in groups.items()}
+                  for key, group in group_map.items()}
         if self.springs:
+            merged_groups = self.pressure_groups and any(len(group) > 1 for group in self.pressure_groups)
+            if len(self.springs) == 6 or merged_groups:
+                return MultiCircuitEquilibrium(
+                    points, counts, self.springs, self.pressure_groups,
+                    self.trailer_of, self.coupling, self.coupling_points)
             return FourCircuitEquilibrium.from_supports(points,counts,self.springs)
         return ThreeCircuitEquilibrium(points, counts)
 
 
 def circuit_groups(model):
-    count = str(model.get('circuit_count', 3)).removesuffix('回路')
-    if count not in ('3','4'):
-        raise ValueError('液压回路数须为 3 或 4')
-    return 'ABCD' if count=='4' else 'ABC'
+    count = str(model.get('circuit_count', 3)).removesuffix('回路').strip()
+    if count not in ('3','4','6'):
+        raise ValueError('液压回路数须为 3、4 或 6')
+    return {'3': 'ABC', '4': 'ABCD', '6': 'ABCDEF'}[count]
 
 
 @dataclass(frozen=True)
@@ -87,7 +145,8 @@ class ThreeCircuitEquilibrium:
         area = cross(ab, ac)
         span = max(math.hypot(*d) for d in (ab, ac, difference(c, b)))
         if abs(area) <= 1e-8 * span * span:
-            raise ValueError('悬架布置：三个回路的合力点共线或接近共线')
+            pts = '，'.join(f"{key}({self.points[key][0]:.3f}, {self.points[key][1]:.3f}) m，{self.counts[key]} 架" for key in 'ABC')
+            raise ValueError(f'悬架布置：三个回路的合力点共线或重合（{pts}）。请检查三纵列中间列分配：可把中间列全部固定给 B 或 C、停用部分悬架，或使 A 与 B/C 纵向错开后再计算')
 
     def shares(self, x, y, normal=None, *, compression_only=True):
         """Signed normal-force fractions; negative marks a lost support."""
@@ -145,6 +204,111 @@ def _circuit_statement(circuit, states):
             f"给定坡面 {_force_label(route)}，坡面单悬架 {_force_label(unit)}")
 
 
+def _failure_static_multi(eq, point, force_kN, limit):
+    """Single-circuit loss screening for 6-circuit spring models."""
+    result = []
+    from .route_loads import suspension_state
+    from .plane import polygon_margin, convex_hull
+    for failed in eq.points:
+        remaining = [key for key in eq.points if key != failed]
+        case = {'group': failed, 'remaining': remaining, 'projection_m': point,
+                'per_suspension_kN': {}, 'circuits_kN': {}}
+        result.append(case)
+        try:
+            fractions = eq.shares_without(failed, point[0], point[1], force_kN)
+        except ValueError as exc:
+            case['state'] = f'剩余支承退化：{exc}'
+            continue
+        if min(fractions.values()) < -1e-9:
+            case['state'] = '超出剩余支承范围'
+            continue
+        loads = {key: max(0.0, value) * force_kN for key, value in fractions.items()}
+        case['circuits_kN'] = {key: value for key, value in loads.items() if key != failed}
+        case['per_suspension_kN'] = {key: value / eq.counts[key]
+                                     for key, value in case['circuits_kN'].items()}
+        if any(load > (limit[key] if isinstance(limit, dict) else limit) + 1e-9
+               for key, load in case['per_suspension_kN'].items()):
+            case['state'] = '剩余回路超载'
+            case['unloaded'] = [key for key, value in fractions.items() if key != failed and value <= 1e-9]
+        else:
+            unloaded = [key for key, value in fractions.items() if key != failed and value <= 1e-9]
+            if unloaded:
+                case['unloaded'] = unloaded
+                case['state'] = '剩余回路卸载（' + '、'.join(unloaded) + '）'
+            else:
+                case['state'] = '剩余回路静载满足'
+    return result
+
+
+def _grade_explicit(p, layout, eq, height, weight_kN, xg, yg):
+    """Lateral grading for explicit three-, four- and six-circuit layouts."""
+    if not p.get('_grading_enabled', True):
+        return None
+    points = dict(eq.points)
+    counts = dict(eq.counts)
+    keys = tuple(points)
+    if len(keys) == 3:
+        right = max(('B', 'C'), key=lambda key: points[key][1])
+        left = 'B' if right == 'C' else 'C'
+        if abs(points[right][1] - points[left][1]) < 1e-9:
+            raise ValueError('三纵列交叉编点：B、C 回路等效横向位置重合，无法形成横向支承跨度，请检查中间列分配或停用部分悬架')
+        side = LAT.side_from_triangle(points, counts, right, left)
+    else:
+        side = LAT.side_from_layout(layout, eq)
+    mg_N = weight_kN * 1000.0
+    Fw, Hw, Fj, env_notes = LAT.environment_loads(p, height)
+    base_limit = float(p.get('suspension_limit_kN', p.get('Nmax_kN', 0.0) / 2.0))
+    kc = float(p.get('kc', 1.0))
+    ratings = p.get('circuit_limits_kN')
+    limits = {}
+    for key, count in counts.items():
+        per_susp = ((ratings.get(key, base_limit) if isinstance(ratings, dict) else base_limit)
+                    * kc)
+        limits[key] = count * per_susp * 1000.0
+    beta0 = LAT.compute_beta0(p, side.b_eff_m, height)
+    if len(keys) == 3:
+        front_single = points['A'][0] > (points['B'][0] + points['C'][0]) / 2.0
+        grading = LAT.compute_grading(
+            p, points, counts, side, mg_N, height, xg, yg,
+            Fw, Hw, Fj, beta0=beta0, front_single=front_single,
+            overload_limits=limits)
+        grading['slope_direction_basis'] = ('A 回路在 B/C 回路前方' if front_single
+                                            else 'A 回路在 B/C 回路后方')
+    else:
+        def factory(gamma_tan, Fj_use):
+            return LAT.multi_reactions_fn(eq, mg_N, height, xg, yg, gamma_tan, Fj_use, Fw, Hw)
+        def finder(rfn, keys_, mode, limits_, gamma_tan, Fj_use):
+            return LAT._critical_generic(rfn, keys_, mode, limits_)
+        candidates = []
+        for front_single in (True, False):
+            candidate = LAT.compute_grading(
+                p, points, counts, side, mg_N, height, xg, yg,
+                Fw, Hw, Fj, beta0=beta0, front_single=front_single,
+                reactions_fn_factory=factory, critical_finder=finder,
+                overload_limits=limits)
+            candidates.append(candidate)
+        grading = min(candidates, key=lambda item: item['ak_deg'])
+        grading['slope_direction_basis'] = '多回路布置无单一前/后顶点：按上下坡两种制动方向取允许横坡较小者'
+    grading['environment_notes'] = env_notes
+    grading['calibration'] = CAL.calibration_summary(p)
+    grading['interconnects'] = ['-'.join(group) for group in (layout.pressure_groups or [])]
+    active_twinned = bool(getattr(eq, 'twinned', False))
+    grading['twin'] = {
+        'enabled': active_twinned,
+        'vertical_kN_mm': layout.coupling.get('vertical_kN_mm') if layout.coupling else None,
+        'roll_kNm_per_deg': layout.coupling.get('roll_kNm_per_deg') if layout.coupling else None,
+        'height_offset_mm': layout.coupling.get('height_offset_mm') if layout.coupling else None,
+        'traction_kN': layout.coupling.get('traction_kN') if layout.coupling else None,
+        'assumptions': [
+            '两台车各视为刚体，车板内竖向位移为平面；车组连接以竖向剪切弹簧和相对扭转弹簧等效。',
+            '回路互联按理想均压合并为压力组，不计阀口压降、管路容积和阀滞。',
+            '牵引连接力仅作记录，不计入横坡准静态横向倾覆；牵引钩高度、连接销间隙和瞬态冲击需另行校核。',
+            '未计入轮胎非线性瞬时刚度变化、车架扭转、悬架摩擦和主动调平。',
+        ] if active_twinned else [],
+    }
+    return grading
+
+
 def calculate_hydraulic_layout(p):
     layout = p['hydraulic_layout']
     eq = layout.equilibrium()
@@ -159,7 +323,9 @@ def calculate_hydraulic_layout(p):
     projected_x, projected_y = x + height * plan_x, y + height * plan_y
     normal = weight / math.sqrt(1 + plan_x**2 + plan_y**2)
     level = eq.shares(x,y,weight)
+    level_twin = dict(eq.last_state) if getattr(eq, 'last_state', None) else None
     route = eq.shares(projected_x,projected_y,normal)
+    route_twin = dict(eq.last_state) if getattr(eq, 'last_state', None) else None
     default_limit = p['suspension_limit_kN']
     limit = p.get('circuit_limits_kN',default_limit)
     block = f'{len(eq.points)} 回路静力'
@@ -186,15 +352,20 @@ def calculate_hydraulic_layout(p):
                                   (projected_x,projected_y),limit) if p.get('route_loads') else None)
     sections = (calculate_route_sections(p['route_sections'],eq,mass,weight,height,(x,y),footprint,limit)
                 if p.get('route_sections') else None)
+    multi_circuit = len(eq.points) > 4 or hasattr(eq, 'shares_without')
     failure = {} if layout.springs else eq.loss_distances(projected_x, projected_y)
-    failure_cases = failure_static_checks(eq,(projected_x,projected_y),normal,limit) if layout.springs else []
+    if layout.springs and multi_circuit:
+        failure_cases = _failure_static_multi(eq, (projected_x, projected_y), normal, limit)
+    else:
+        failure_cases = failure_static_checks(eq,(projected_x,projected_y),normal,limit) if layout.springs else []
     stop_config = p.get('mechanical_stops')
     collapse = []
-    if stop_config:
+    if stop_config and not multi_circuit:
         if failure_cases:
             collapse = analyse_four_circuit_contact(stop_config,eq,failure_cases,(x,y),height,(plan_x,plan_y),normal,limit)
         else:
             collapse = analyse_circuit_loss(stop_config,eq,(x,y),height,(plan_x,plan_y),normal,limit)
+    grading = _grade_explicit(p, layout, eq, height, weight, x, y)
     log = CalcLog()
     log.add('—', '编点与回路合力位置', '同回路启用悬架的坐标取算术平均',
             '\n'.join(f"{c['group']} 回路：{c['count']} 个悬架，纵向 {c['x_m']:+.3f} m，横向 {c['y_m']:+.3f} m" for c in circuits),
@@ -300,19 +471,91 @@ def calculate_hydraulic_layout(p):
                 log.add('—',f"{case['group']} 回路完全失压后的静态承载",
                         '支承反力 = 等效刚度 × max(0, 附加下沉量 − 剩余间隙)。回路有预压时，剩余间隙为负。联立法向力与两个方向的力矩平衡。',
                         '\n'.join(detail),note=reference+'按小变形求完全失压后的平衡。',block='完全失压静态承载')
+    if getattr(eq, 'twinned', False) and route_twin and level_twin:
+        log.add('—', '车组连接响应（相对变形）',
+                '由两台车竖向位移平面求解相对竖向错动、相对俯仰和相对扭转；相对扭转刚度参与平衡',
+                f"水平：相对竖向 {level_twin['relative_vertical_mm']:+.3f} mm，"
+                f"相对俯仰 {level_twin['relative_pitch_deg']:+.4f}°，相对扭转 {level_twin['relative_roll_deg']:+.4f}°；"
+                f"坡面：相对竖向 {route_twin['relative_vertical_mm']:+.3f} mm，"
+                f"相对俯仰 {route_twin['relative_pitch_deg']:+.4f}°，相对扭转 {route_twin['relative_roll_deg']:+.4f}°",
+                None, '', block='悬架布局',
+                note='相对扭转角为两台车车板平面绕纵向轴的相对转角，受连接扭转刚度约束；牵引连接力未计入。')
+    if grading:
+        actual = grading.get('actual') or {}
+        log.add('—', '多纵列横坡分级（αk / ψk）',
+                '平面临界反力 + 严格口径迭代：αk = (ψcrit − β0)/k − β1(R(αk)) − β2(R(αk))；ψk = αk + β1 + β2',
+                f"倾覆 αk1={grading['ak1_deg']:.3f}°，超载 αk2={grading['ak2_deg']:.3f}°，"
+                f"控制 {grading['main_mode']}，αk={grading['ak_deg']:.3f}°，ψk={grading['psik_deg']:.3f}°，"
+                f"β1={grading['beta1_deg']:.3f}°，β2={grading['beta2_deg']:.3f}°，β0={grading['beta0_deg']:.3f}°",
+                round(grading['ak_deg'], 3), '°', block='横向稳定性分级',
+                note=f"等效左右受力点：左 {grading['side']['left_point_m']} m（{grading['side']['left_count']:g} 架），"
+                     f"右 {grading['side']['right_point_m']} m（{grading['side']['right_count']:g} 架），"
+                     f"等效 b={grading['side']['b_eff_mm']:.1f} mm；{grading['slope_direction_basis']}")
+        if actual.get('psi_deg') is not None:
+            log.add('—', '给定横坡下的实际车板倾角',
+                    'ψ实际 = α + β1(α) + β2(α) + β0',
+                    f"α={actual['alpha_deg']:+.3f}°，β1={actual['beta1_deg']:+.3f}°，"
+                    f"β2={actual['beta2_deg']:+.3f}°，β0={grading['beta0_deg']:+.3f}°",
+                    round(actual['psi_deg'], 4), '°', block='横向稳定性分级',
+                    note=f"实际车板倾角（不含 β0 等效项）{actual.get('deck_tilt_deg',0):+.4f}°；"
+                         f"迭代 {actual.get('iterations')} 次，残差 {actual.get('residual_deg',0):.2e}°")
+        else:
+            log.add('—', '给定横坡下的实际车板倾角', 'ψ实际 = α + β1(α) + β2(α) + β0',
+                    actual.get('state', '未求得'), None, '', block='横向稳定性分级',
+                    note='给定横坡状态下未收敛或超出支承范围，请核对参数。', level='warn')
+        low = grading.get('low_side') or {}
+        log.add('—', '低侧与承载较大回路判定',
+                '横坡正方向为几何低侧；多回路按实际反力大小比较承载回路',
+                f"几何低侧：{low.get('slope_low_side','—')}；实际重载侧：{low.get('acting_low_side','—')}；"
+                f"承载最大回路：{low.get('heaviest_circuit','—')}；"
+                + '，'.join(f"{r['group']} {r['force_kN']:.1f} kN" for r in low.get('loaded_circuits', [])),
+                None, '', block='横向稳定性分级', note=low.get('rule',''))
+        if grading.get('twin',{}).get('enabled'):
+            log.add('—', '横向拼车连接与均压假设',
+                    '两台车分体平面刚体 + 竖向剪切/相对扭转弹簧 + 理想均压压力组',
+                    f"竖向连接刚度 {grading['twin'].get('vertical_kN_mm')} kN/mm，"
+                    f"相对扭转刚度 {grading['twin'].get('roll_kNm_per_deg')} kN·m/deg，"
+                    f"车板高差 {grading['twin'].get('height_offset_mm')} mm，"
+                    f"牵引连接力 {grading['twin'].get('traction_kN')} kN（仅记录）；"
+                    f"压力组：{'；'.join(grading.get('interconnects') or [])}",
+                    None, '', block='横向稳定性分级',
+                    note='；'.join(grading['twin'].get('assumptions', [])))
     warnings = ['逐悬架模型采用刚体，未计入轮胎变形、储能器、车架扭转及牵引连接力。']
+    if mult_circuit_warning := (len(eq.points) >= 4):
+        if len(eq.points) >= 6:
+            warnings.append('六回路/横向拼车：两台车分别按平面刚体计算，车组连接采用等效竖向与扭转刚度；未计入车架扭转、轮胎非线性、悬架摩擦、主动调平及牵引连接冲击。')
+            active_twinned = bool(getattr(eq, 'twinned', False))
+            if active_twinned:
+                warnings.append('横向拼车：牵引连接力仅记录，未作为横向倾覆荷载；车板高差按连接预变形处理。')
+                if layout.coupling and (layout.coupling.get('vertical_kN_mm',0) <= 0 or layout.coupling.get('roll_kNm_per_deg',0) <= 0):
+                    warnings.append('横向拼车：连接竖向刚度或相对扭转刚度未填写（按零计），两车接近独立承载，结果仅供筛查，须补实测连接刚度。')
+            elif layout.twinned:
+                warnings.append('阀组跨车互联均压后按等效压力组单刚体求解，车组相对扭转和连接刚度不再单独起作用；如需保留分体拼车模型，请仅在同一台车内互联或取消跨车互联。')
+            if layout.pressure_groups and any(len(group) > 1 for group in layout.pressure_groups):
+                warnings.append('阀组互联/交叉接管按理想均压合并为压力组，未计阀口压降、管路容积及阀滞。')
+        else:
+            warnings.append('四回路静载按等效线性刚度和支承高差计算，未计入轮胎变形、储能器及车架扭转。')
+    if len(eq.points) == 3 and grading is not None:
+        warnings.append('三纵列交叉编点的横坡分级按 B/C 回路等效左右受力点求 β1、β2；中间列分配与停用悬架须与实车油路一致。')
+    if layout.pressure_groups and any(len(group) > 1 for group in layout.pressure_groups) and len(eq.points) <= 4:
+        warnings.append('阀组互联/交叉接管按理想均压合并为压力组，未计阀口压降和管路容积。')
+    if (stop_config and multi_circuit):
+        warnings.append('六回路拼车暂不支持机械限位首触与完全失压接触计算，仅提供逐回路失压静载筛查。')
     if road:
         warnings.append('抗滑结果为整车合力筛查。各轴轮胎附着、制动力分配和偏航需另行校核。')
         if road['wind_estimate'] and road['wind_estimate']['above_table']:
             warnings.append('风力作用高度超过教材查表范围，估算沿用最高档，请复核输入风力。')
     else:
         warnings.append('本次坡面结果为静载。可开启坡面力学校核以计入侧风、制动和整体附着。')
-    if layout.springs:
+    if layout.springs and len(eq.points) <= 4:
         warnings.append('四回路按彼此独立的线性等效刚度计算。主动调平、跨回路均压与行程限位需另行核对。')
         if collapse:
             warnings.append('四回路塌点按缓慢卸载和剩余两点转动求首触。完全失压静载按小变形计算，绕轴工况以首触姿态为基准。冲击及风制动叠加需另行校核。')
         else:
             warnings.append('本次四回路失压项仅筛查剩余三点静载。开启机械限位后可继续计算首触。')
+    elif layout.springs and len(eq.points) > 4:
+        warnings.append('六回路静载按各回路等效线性刚度、支承高差及车组连接刚度计算；未计入轮胎变形、储能器、车架扭转及牵引连接冲击（横坡分级另按 β1、β2 等效曲线计算）。')
+        warnings.append('六回路未输入机械限位数据，失压项仅进行逐回路静载筛查；首触和完全失压接触需另行建模。')
     elif collapse:
         warnings.append('塌点按坡面静载计算首次机械接触。侧风与制动、接触冲击及后续支承变化需另行校核。')
     else:
@@ -333,9 +576,29 @@ def calculate_hydraulic_layout(p):
                if stop_config and 'property_overrides' in stop_config else {}),
             'road_loads': road,
             'route_sections': sections,
+            'pressure_groups': ['-'.join(group) for group in (layout.pressure_groups or [])],
+            'twinned': bool(getattr(eq, 'twinned', False)),
+            'twin_coupling': layout.coupling if getattr(eq, 'twinned', False) else None,
+            'twin_response': ({'level': level_twin, 'route': route_twin}
+                              if getattr(eq, 'twinned', False) and level_twin else None),
+            'stability': grading,
+            **({'level': grading['level'], 'level_desc': grading['level_desc'],
+                'level_advice': grading['level_advice'], 'lateral_ok': grading['lateral_ok'],
+                'ak_deg': grading['ak_deg'], 'psik_deg': grading['psik_deg'],
+                'beta1_deg': grading['beta1_deg'], 'beta2_deg': grading['beta2_deg'],
+                'beta0_deg': grading['beta0_deg'], 'actual_psi_deg': grading['actual'].get('psi_deg'),
+                'actual_lateral': grading['actual'], 'low_side': grading.get('low_side'),
+                'calibration': grading.get('calibration')} if grading else {}),
         },
         **{f'{axis}{key}_mm': eq.points[key][i] * 1000 for key in eq.points for i, axis in enumerate('xy')},
         'xg_mm': p['xg_mm'], 'yg_mm': p['yg_mm'],
+        **({'stability': grading, 'level': grading['level'], 'level_desc': grading['level_desc'],
+            'level_advice': grading['level_advice'], 'lateral_ok': grading['lateral_ok'],
+            'ak_deg': grading['ak_deg'], 'psik_deg': grading['psik_deg'],
+            'beta1_deg': grading['beta1_deg'], 'beta2_deg': grading['beta2_deg'],
+            'beta0_deg': grading['beta0_deg'], 'actual_psi_deg': grading['actual'].get('psi_deg'),
+            'actual_lateral': grading['actual'], 'low_side': grading.get('low_side'),
+            'calibration': grading.get('calibration')} if grading else {}),
     }, 'steps': log, 'warns': warnings}
 
 

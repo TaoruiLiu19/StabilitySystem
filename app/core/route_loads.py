@@ -73,17 +73,17 @@ def parse_route_loads(model, stability_height):
 
 
 def suspension_state(eq, point, shares, normal, limit):
-    four = len(eq.counts)==4
-    margin = polygon_margin(eq.points.values(),point) if four else None
-    if min(shares.values()) < -1e-9 or (four and margin < -1e-9):
+    multi = len(eq.counts) >= 4
+    margin = polygon_margin(eq.points.values(),point) if multi else None
+    if min(shares.values()) < -1e-9 or (multi and margin < -1e-9):
         return '支承范围外'
-    if (not four and min(shares.values()) <= 1e-9) or (four and margin <= 1e-9):
+    if (not multi and min(shares.values()) <= 1e-9) or (multi and margin <= 1e-9):
         return '支承边界'
     if any(share * normal / eq.counts[key] > suspension_rating(limit,key) + 1e-9 * normal for key,share in shares.items()):
         if min(shares.values()) <= 1e-9:
             return '回路卸载并超载'
         return '超过额定载荷'
-    if four and min(shares.values()) <= 1e-9:
+    if multi and min(shares.values()) <= 1e-9:
         return '有回路卸载'
     return SUPPORT_OK
 

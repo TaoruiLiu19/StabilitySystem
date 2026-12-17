@@ -5,8 +5,8 @@ import math
 def parse_suspension_ratings(value, groups, default):
     if value is None:
         return default
-    if not isinstance(value, dict) or set(value)-set('ABCD'):
-        raise ValueError('回路额定载荷须对应 A 至 D 回路')
+    if not isinstance(value, dict) or set(value)-set('ABCDEF'):
+        raise ValueError(f"回路额定载荷须对应 {'、'.join(groups)} 回路")
     limits = {}
     for group in groups:
         raw = value.get(group)

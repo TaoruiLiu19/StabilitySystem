@@ -8,6 +8,10 @@
 
 左侧「工程版本」「车辆参数库」可保存独立版本及复用挂车配置。结果页、方案对比与 Word 使用同一份综合校核。实测对照支持桌面模板或命令行，详见[计算与验证记录](docs/四阶段验证记录.md)。
 
+横坡分级默认推荐「严格口径」：β1、β2 不再取倾覆临界反力，而按允许横坡下两侧实际反力差/位移差迭代求解；仍可切换「原书口径」对照。可在「轮胎与储能器」选填实测轮胎负荷—下沉曲线、悬架荷载—油压曲线和储能器 p-V 曲线；结果同时给出给定横坡下的实际车板倾角 ψ实际 = α + β1(α) + β2(α) + β0。
+
+三纵列逐悬架交叉编点可进入横坡分级，按 B/C 回路等效左右受力点、等效 b 和支持三角形输出 β1、β2、ψk、αk，并标明低侧与承载最大回路。两台两纵列挂车可横向拼成 4 纵列、6 个独立回路（支持不等纵列距、两车净距、实测外廓、阀组互联均压及车组连接刚度、车板高差和相对扭转）；内置「横向拼车 · 两台两纵列六回路」练习模板。
+
 ~~~powershell
 python -B -X utf8 tools/verify_observations.py
 python cli.py measure "模型.stab_model" -o "实测模板.csv"
@@ -35,6 +39,8 @@ python cli.py measure "模型.stab_model" --table "已填实测.csv" -o "实测�
 | `start.bat build` | 开发者编译 TypeScript，需 Node.js 和 npm。 |
 
 桌面运行依赖包含出图组件。仅使用命令行导出时，也可单独安装 `requirements-export.txt`。
+
+**免安装绿色文件夹**：`python tools/build_green.py` 以 PyInstaller onedir 方式生成 `dist/稳行绿色版/`（exe + 运行时 + resources，约 126 MB），整体复制到任意位置、双击 exe 即用，目标机无需安装 Python。详见 [docs/绿色版打包说明.md](docs/绿色版打包说明.md)。
 
 ## 命令行
 

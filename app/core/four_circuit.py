@@ -18,7 +18,7 @@ def parse_circuit_springs(model, groups):
         return {}
     source = model.get('circuit_springs')
     if not isinstance(source, dict):
-        raise ValueError('回路刚度：四回路须填写每组等效竖向刚度')
+        raise ValueError('回路刚度：四回路或六回路须填写每组等效竖向刚度')
     springs = {}
     for key in groups:
         row = source.get(key)

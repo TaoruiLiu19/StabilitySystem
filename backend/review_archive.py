@@ -8,6 +8,7 @@ import re
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 from zlib import error as DeflateError
 
+from app.paths import resource_root
 from app.project_file import MODEL_FORMAT, MODEL_VERSION, check_project
 from app.rendering.axle_csv import AXLE_FILENAME
 from app.rendering.beam_csv import SECTION_FILENAME
@@ -15,7 +16,7 @@ from app.rendering.settled_trace import SETTLED_FILENAME, settled_cases
 from app.service import calculate_raw, serialize_result
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = resource_root()
 ARCHIVE_VERSION = 1
 MANIFEST = '文件清单.json'
 INPUT_MODEL = '输入模型.stab_model'

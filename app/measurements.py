@@ -23,9 +23,28 @@ def quantities(model):
                 points[(f"{label}车货合计第{row['axle']}轴线",'kN')] = row[phase]['force_kN']
             for c in h['circuits']:
                 points[(f"{label}车货合计{c['group']}回路",'kN')] = c[phase+'_kN']
+        g = h.get('stability')
+        if g:
+            for label,value,unit in (
+                ('实际车体横倾角ψ实际', (g.get('actual') or {}).get('psi_deg'), '°'),
+                ('实际车板倾角（不含β0）', (g.get('actual') or {}).get('deck_tilt_deg'), '°'),
+                ('等效左右受力点间距b', g.get('side',{}).get('b_eff_mm'), 'mm'),
+            ):
+                if isinstance(value,(int,float)) and math.isfinite(value):
+                    points[(label,unit)] = value
+        for case in h.get('failure_cases',[]):
+            for key,load in case.get('per_suspension_kN',{}).items():
+                points[(f"失压序列 {case['group']}回路失压后 {key}回路单悬架",'kN')] = load
     else:
         for key,v in r['initial_reactions_kN'].items():
             points[('水平车货合计'+key+'回路','kN')] = v
+        actual = r.get('actual_lateral') or {}
+        for label,value,unit in (
+            ('实际车体横倾角ψ实际', actual.get('psi_deg'), '°'),
+            ('实际车板倾角（不含β0）', actual.get('deck_tilt_deg'), '°'),
+        ):
+            if isinstance(value,(int,float)) and math.isfinite(value):
+                points[(label,unit)] = value
     if (beam:=r.get('structural')):
         for i,v in enumerate(beam['axle_loads_kN'],1):
             points[(f'仅货物第{i}轴线','kN')] = v

@@ -510,6 +510,11 @@ class HttpTests(unittest.TestCase):
             expected.append(width)
             if len(gaps)>1:
                 expected.extend(gaps)
+            if model.get('trailer_outline_enabled') is True:
+                span_mm = (int(model['n']) - 1) * float(model['a_m']) * 1000
+                expected.append(span_mm + float(model['trailer_front_overhang_m']) * 1000
+                                + float(model['trailer_rear_overhang_m']) * 1000)
+                expected.append(float(model['trailer_outline_width_m']) * 1000)
             for actual, want in zip(dims, expected): self.assertAlmostEqual(actual, want)
             self.assertEqual(len(dims), len(expected))
             self.assertTrue(all(d.override().get('dimlfac') == 1 for d in drawing.modelspace().query('DIMENSION')))

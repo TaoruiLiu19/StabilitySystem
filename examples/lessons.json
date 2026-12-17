@@ -239,5 +239,100 @@
       {"label": "最大正弯矩", "path": ["structural", "positive_moment_kNm"], "value": 8375, "unit": "kN·m", "digits": 0},
       {"label": "跨中竖向变形", "path": ["structural", "deflection_mm"], "value": -309.12, "unit": "mm", "digits": 2}
     ]
+  },
+  "练习_横向拼车_两台两纵列六回路": {
+    "title": "横向拼车 · 两台两纵列六回路",
+    "preview": {
+      "state": "不满足",
+      "topic": "横向拼车 · 失压筛查",
+      "reason": "六回路严格口径横坡分级给出 αk≈7.14°、ψk≈7.34°，给定 3% 横坡（1.72°）满足；但单回路失压筛查中 A 或 D 回路失压后剩余回路出现超载，其余失压工况伴随相邻回路卸载，需复核连接刚度与额定载荷。"
+    },
+    "category": "多纵列与拼车",
+    "intro": "把两台两纵列挂车拼成 4 纵列并保留 6 个独立回路，检查不等纵列距、两车净距、连接刚度及拼车后的横坡分级。",
+    "steps": [
+      "在「挂车参数」确认两台两纵列横向拼车已开启：左/右车纵列距 1.8 m、两车净距 0.6 m、实测外廓宽 4.6 m。",
+      "在「支承与编点」核对 6 回路布置 AADD / AADD / BCEF / BCEF，以及 6 组整组刚度均为 12 kN/mm。",
+      "计算后查看「横坡附加倾斜分级」，核对 β1、β2、允许横坡 αk、给定横坡下实际 ψ实际，以及几何低侧与承载最大回路。",
+      "展开逐回路失压筛查，对比 A/D 回路失压后的剩余回路超载与相邻回路卸载提示；再与四回路单刚体练习对照。"
+    ],
+    "basis": "两台两纵列车分体平面刚体、等效连接刚度与理想均压压力组；横坡分级按严格口径两侧反力差迭代。参数为教学假设。",
+    "checks": [
+      {
+        "label": "A 回路水平反力",
+        "path": [
+          "hydraulic",
+          "circuits",
+          0,
+          "level_kN"
+        ],
+        "value": 294.0,
+        "unit": "kN",
+        "digits": 0
+      },
+      {
+        "label": "拼车 6 回路标记",
+        "path": [
+          "hydraulic",
+          "twinned"
+        ],
+        "value": true
+      },
+      {
+        "label": "等效左右受力点间距",
+        "path": [
+          "hydraulic",
+          "stability",
+          "side",
+          "b_eff_mm"
+        ],
+        "value": 2400,
+        "unit": "mm",
+        "digits": 0
+      },
+      {
+        "label": "严格口径允许横坡 αk",
+        "path": [
+          "hydraulic",
+          "stability",
+          "ak_deg"
+        ],
+        "value": 7.14,
+        "unit": "°",
+        "digits": 2
+      },
+      {
+        "label": "允许横倾角 ψk",
+        "path": [
+          "hydraulic",
+          "stability",
+          "psik_deg"
+        ],
+        "value": 7.34,
+        "unit": "°",
+        "digits": 2
+      },
+      {
+        "label": "给定横坡下实际 ψ",
+        "path": [
+          "hydraulic",
+          "stability",
+          "actual",
+          "psi_deg"
+        ],
+        "value": 2.79,
+        "unit": "°",
+        "digits": 2
+      },
+      {
+        "label": "A 回路失压筛查",
+        "path": [
+          "hydraulic",
+          "failure_cases",
+          0,
+          "state"
+        ],
+        "value": "剩余回路超载"
+      }
+    ]
   }
 }

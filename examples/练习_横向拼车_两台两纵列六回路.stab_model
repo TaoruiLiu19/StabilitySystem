@@ -1,0 +1,85 @@
+{
+  "training_case": "练习_横向拼车_两台两纵列六回路",
+  "format": "wenxing-stability-model",
+  "schema_version": 6,
+  "case_name": "横向拼车 · 两台两纵列六回路",
+  "case_vehicle_source": "教学假设：两台 20 t 两纵列挂车横向拼车，连接刚度、悬架刚度与额定载荷均为练习值，仅供计算核对",
+  "case_date": "2026-12-16",
+  "m1_t": 80,
+  "m2_t": 40,
+  "cargo_L": 12,
+  "cargo_W": 6,
+  "cargo_H": 4,
+  "shape": "矩形（箱体、变压器等）",
+  "q_tyre": 4,
+  "Kp_mm_per_kN": 1.25,
+  "tyre_rated_kN": 45,
+  "acc_on": false,
+  "d_m": 1.5,
+  "hg_m": 2,
+  "H2_m": 1,
+  "H0_m": 0.5,
+  "n": 4,
+  "a_m": 1.5,
+  "xg_mm": 0,
+  "yg_mm": 0,
+  "column_count": "4纵列",
+  "explicit_layout": true,
+  "circuit_count": "6回路",
+  "twin_trailer_enabled": true,
+  "twin_left_track_m": 1.8,
+  "twin_right_track_m": 1.8,
+  "twin_clear_gap_m": 0.6,
+  "column_gaps_m": "1.8，0.6，1.8",
+  "trailer_outline_enabled": true,
+  "trailer_front_overhang_m": 1.0,
+  "trailer_rear_overhang_m": 1.0,
+  "trailer_outline_width_m": 4.6,
+  "suspension_grid": [
+    "AADD",
+    "AADD",
+    "BCEF",
+    "BCEF"
+  ],
+  "suspension_limit_kN": 150,
+  "circuit_springs": {
+    "A": {
+      "stiffness_kN_mm": 12,
+      "rest_offset_mm": 0
+    },
+    "B": {
+      "stiffness_kN_mm": 12,
+      "rest_offset_mm": 0
+    },
+    "C": {
+      "stiffness_kN_mm": 12,
+      "rest_offset_mm": 0
+    },
+    "D": {
+      "stiffness_kN_mm": 12,
+      "rest_offset_mm": 0
+    },
+    "E": {
+      "stiffness_kN_mm": 12,
+      "rest_offset_mm": 0
+    },
+    "F": {
+      "stiffness_kN_mm": 12,
+      "rest_offset_mm": 0
+    }
+  },
+  "hydraulic_interconnects": "",
+  "eps_pct": 10,
+  "k1": 2,
+  "k2": 1,
+  "kc": 1.15,
+  "beta1_mode": "严格口径",
+  "eval_boundary": "原书口径",
+  "tan_gamma_pct": 3,
+  "tan_alpha_pct": 3,
+  "twin_coupling_vertical_kN_mm": 200,
+  "twin_coupling_roll_kNm_per_deg": 5000,
+  "twin_deck_height_mm": 0,
+  "twin_load_share_left": 0.5,
+  "twin_traction_force_kN": 12
+}

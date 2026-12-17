@@ -8,6 +8,7 @@ from app.core.plane import convex_hull
 from app.core.route_loads import parse_route_loads
 from app.core.route_sections import parse_route_sections
 from app.core.suspension_rating import parse_suspension_ratings
+from app.core import calibration as CAL
 from app.project_file import check_project
 from config import TABLE_3_2_MU_S, TABLE_3_4_WIND, TERRAIN_DESC
 
@@ -23,6 +24,20 @@ CASE_DOCUMENT_FIELDS = (
     ('case_road_source', '道路勘测资料'),
 )
 MAX_CASE_DOCUMENT_LENGTH = 160
+
+CURVE_REPLACES = {
+    'Kp_mm_per_kN': ('tyre_curve', 1.0),
+    'hyd_c': ('hydraulic_pressure_curve', 0.0),
+    'hyd_lambda': ('hydraulic_pressure_curve', 1.0),
+    'p0_MPa': ('accumulator_pv_curve', 1.0),
+}
+
+
+def _has_curve(model, key):
+    value = model.get(key)
+    if isinstance(value, str):
+        return bool(value.strip())
+    return isinstance(value, (list, tuple)) and len(value) > 0
 
 def _case_metadata(model):
     case = {key: str(model.get(key, '—')) for key in ('case_name', 'case_section', 'case_date', 'case_author')}
@@ -50,7 +65,7 @@ def _explicit_columns(model):
     explicit = model.get('explicit_layout', False)
     if not isinstance(explicit, bool):
         raise ValueError('逐悬架编点设置无效')
-    if columns != '2' or explicit or circuit_groups(model)=='ABCD':
+    if columns != '2' or explicit or len(circuit_groups(model))>3:
         return int(columns)
     return None
 
@@ -98,6 +113,9 @@ def parse_model(model):
                 raise ValueError
             value = float(model[key])
         except (KeyError, TypeError, ValueError):
+            if key in CURVE_REPLACES and _has_curve(model, CURVE_REPLACES[key][0]):
+                p[key] = CURVE_REPLACES[key][1]
+                continue
             raise ValueError(f'{key}: 请填写有效数字') from None
         if not math.isfinite(value) or (key not in NONPOSITIVE_ALLOWED and value <= 0):
             raise ValueError(f'{key}: 数值必须有限且符合正数要求')
@@ -133,11 +151,12 @@ def parse_model(model):
     if p['wind_level'] not in TABLE_3_4_WIND:
         raise ValueError('风力等级不在支持范围内')
     p['manual_points'] = _manual_support_points(model, p['b_m']) if model.get('manual') else None
-    p['switches'] = {'beta1_mode': model.get('beta1_mode', '原书口径'), 'eval_boundary': model.get('eval_boundary', '原书口径')}
+    p['switches'] = {'beta1_mode': model.get('beta1_mode', '严格口径'), 'eval_boundary': model.get('eval_boundary', '原书口径')}
     if any(v not in ('原书口径', '严格口径') for v in p['switches'].values()):
         raise ValueError('计算口径无效')
     p['trailer_outline_mm'] = _trailer_outline(model, p['n'], p['a_m'], p['b_m'])
     p['case'] = _case_metadata(model)
+    p['calibration'] = CAL.parse_calibration(model)
     return p
 
 def _hydraulic_number(model, key, label):
@@ -246,8 +265,9 @@ def parse_hydraulic_model(model, columns):
         raise ValueError('稳定面离地高度不能为负数')
     p['n'], p['a_m'] = _layout_dimensions(model)
     p['hydraulic_layout'] = HydraulicLayout.from_model(model, columns, p['n'], p['a_m'])
+    groups = circuit_groups(model)
     ratings = parse_suspension_ratings(model.get('circuit_suspension_limits_kN'),
-                                       circuit_groups(model),p['suspension_limit_kN'])
+                                       groups,p['suspension_limit_kN'])
     if isinstance(ratings,dict):
         p['circuit_limits_kN'] = ratings
     y = p['hydraulic_layout'].column_y
@@ -255,6 +275,84 @@ def parse_hydraulic_model(model, columns):
     p['mechanical_stops'] = parse_mechanical_stops(model,p['hydraulic_layout'])
     p['route_loads'] = parse_route_loads(model, p['H0_m'])
     p['route_sections'] = parse_route_sections(model,p['route_loads'],p['H0_m'])
+    # Optional stability-grading parameters for explicit layouts.  Old models
+    # without these fields retain textbook-common defaults so they still run.
+    defaults = {'eps_pct': 20.0, 'k1': 2.0, 'k2': 1.0, 'kc': 1.15}
+    for key, fallback in defaults.items():
+        raw = model.get(key, fallback)
+        try:
+            if isinstance(raw, bool) or raw is None or raw == '':
+                raise ValueError
+            value = float(raw)
+        except (TypeError, ValueError):
+            raise ValueError(f'{key}：请填写有效数字') from None
+        if not math.isfinite(value) or value < 0 or (key in ('k1','k2') and value < 1):
+            raise ValueError(f'{key}：数值无效')
+        p[key] = value
+    beta_mode = model.get('beta1_mode', '严格口径')
+    eval_mode = model.get('eval_boundary', '原书口径')
+    if beta_mode not in ('原书口径', '严格口径') or eval_mode not in ('原书口径', '严格口径'):
+        raise ValueError('计算口径无效')
+    p['switches'] = {'beta1_mode': beta_mode, 'eval_boundary': eval_mode}
+    p['calibration'] = CAL.parse_calibration(model)
+    # Tyre/accumulator characteristics used by beta1/beta2 in grading.
+    p.setdefault('q_tyre', 4)
+    p.setdefault('Kp_mm_per_kN', 1.25)
+    p.setdefault('tyre_rated_kN', 45.0)
+    p['acc_on'] = bool(model.get('acc_on', False))
+    if p['acc_on']:
+        needed = {'p0_MPa': '气囊初内压', 'V0_L': '储能器容积', 'D_mm': '液压缸柱塞直径',
+                  'hyd_c': '油压常数项', 'hyd_lambda': '油压系数', 'i_acc': '共用储能器悬架数'}
+        for key, label in needed.items():
+            raw = model.get(key)
+            if raw is None or raw == '' or isinstance(raw, bool):
+                if key in CURVE_REPLACES and _has_curve(model, CURVE_REPLACES[key][0]):
+                    p[key] = CURVE_REPLACES[key][1]
+                    continue
+                raise ValueError(f'{label}：启用储能器参与横坡分级时请填写')
+            try:
+                value = float(raw)
+            except (TypeError, ValueError):
+                raise ValueError(f'{label}：请填写有效数字') from None
+            if not math.isfinite(value) or (key != 'hyd_c' and value <= 0):
+                raise ValueError(f'{label}：请填写有效数值')
+            p[key] = int(value) if key == 'i_acc' else value
+    # Optional environment inputs for explicit grading.
+    for key in ('q_tyre', 'Kp_mm_per_kN', 'tyre_rated_kN'):
+        if model.get(key) not in (None, ''):
+            raw = model[key]
+            try:
+                if isinstance(raw, bool): raise ValueError
+                value = float(raw)
+            except (TypeError, ValueError):
+                raise ValueError(f'{key}：请填写有效数字') from None
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError(f'{key}：须为正数')
+            p[key] = int(value) if key == 'q_tyre' else value
+    optional_text = ('shape',)
+    for key in optional_text:
+        if isinstance(model.get(key), str) and model[key].strip():
+            p[key] = model[key].strip()
+    optional_numbers = {
+        'cargo_L': '货物长度', 'cargo_W': '货物宽度', 'cargo_H': '货物高度',
+        'wind_level': '风力等级', 'Mj_kNm': '车轮制动力矩', 'r_m': '车轮动力半径',
+        'mu_road': '道路附着系数',
+    }
+    for key, label in optional_numbers.items():
+        raw = model.get(key)
+        if raw in (None, ''):
+            continue
+        try:
+            if isinstance(raw, bool): raise ValueError
+            value = float(str(raw).replace('级', '')) if key == 'wind_level' else float(raw)
+        except (TypeError, ValueError):
+            raise ValueError(f'{label}：请填写有效数字') from None
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(f'{label}：须为正数')
+        p[key] = int(value) if key == 'wind_level' else value
+    if isinstance(model.get('terrain'), str) and model['terrain'].strip():
+        p['terrain'] = model['terrain'].strip()
+    p['_grading_enabled'] = True
     p['case'] = _case_metadata(model)
     return p
 

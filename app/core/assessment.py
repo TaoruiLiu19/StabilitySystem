@@ -66,10 +66,25 @@ def assessment(p, r, warnings):
                 add('route_wind_table','路段查表高度','有路段超过教材最高档',REVIEW)
             if count and pending:
                 add('routes_pending','路段附着资料',f"{pending} 段未填写附着系数",REVIEW)
+        st = h.get('stability')
+        if st:
+            actual = st.get('actual') or {}
+            psi_txt = (f"{actual['psi_deg']:+.2f}°" if actual.get('psi_deg') is not None
+                       else str(actual.get('state','未求得')))
+            low = st.get('low_side') or {}
+            heavy = low.get('heaviest_circuit')
+            detail = (f"αk={st['ak_deg']:.2f}°，ψk={st['psik_deg']:.2f}°，β1={st['beta1_deg']:.2f}°，"
+                      f"β2={st['beta2_deg']:.2f}°，给定横坡下 ψ实际={psi_txt}，等级 {st['level']}")
+            if low.get('slope_low_side'):
+                detail += f"；低侧 {low['slope_low_side']}"
+            if heavy:
+                detail += f"，承载最大回路 {heavy}"
+            add('lateral', '横坡附加倾斜分级', detail, bool(st.get('lateral_ok')))
         for case in h['failure_cases']:
             state = case['state']
+            ok_state = state in ('剩余三点静载满足', '剩余回路静载满足')
             add('loss_'+case['group'],case['group']+' 失压 · 无限位筛查',state,
-                PASS if state=='剩余三点静载满足' else REVIEW if h['collapse'] else FAIL)
+                PASS if ok_state else REVIEW if h['collapse'] else FAIL)
         if not h['collapse']:
             add('contact','失压限位接触','未核对首触及接触后承载',OFF)
         for case in h['collapse']:

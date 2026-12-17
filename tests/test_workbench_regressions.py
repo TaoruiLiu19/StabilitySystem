@@ -52,45 +52,39 @@ class StandardChecks(unittest.TestCase):
             for delta in (-1e-6,1e-6):
                 self.assertEqual(result(dict(self.c,tan_alpha_pct=direction*(limit+delta)))['lateral_ok'],delta<0)
 
-    def test_strict_matches_independent_scalar_root(self):
-        # Without the accumulator the implicit equation has one tyre term.
+    def test_strict_matches_independent_fixed_point(self):
+        # Overload branch with k2 = 1: total equivalent tilt equals critical psi.
         m = dict(self.c,Nmax_kN=300,beta1_mode='严格口径')
         out = calculate(m)
         r = out['results']
-        def residual(angle):
-            moment = 2352*3.33*math.tan(math.radians(angle+r['beta0_deg']))+r['Fw_kN']*3.89
-            theta = math.asin(1.25*(moment/.89)/(4*8*1780))
-            return angle-r['ak_deg']-math.degrees(theta)
-        lo,hi = 0.,1.
-        for _ in range(60):
-            mid = (lo+hi)/2
-            if residual(mid)>0:
-                hi = mid
-            else:
-                lo = mid
-        self.assertAlmostEqual(r['psik_deg'],mid,places=7)
-        self.assertLess(r['strict_state']['residual_deg'],1e-9)
-        self.assertEqual(r['strict_state']['branch'],'悬架超载')
-        self.assertEqual(r['level'],'不足')
+        self.assertEqual(r['main_mode'],'悬架超载')
+        self.assertAlmostEqual(r['ak_deg']+r['beta1_deg']+r['beta2_deg']+r['beta0_deg'],
+                               r['psi2_deg'],places=8)
+        # With k2 > 1 the allowable tilt is factored but beta1/beta2 are evaluated
+        # at the allowable state, not at the overturning/critical reaction.
+        k2 = 1.5
+        r2 = result(dict(m,k2=k2))
+        total2 = r2['ak_deg']+r2['beta1_deg']+r2['beta2_deg']+r2['beta0_deg']
+        self.assertAlmostEqual(total2,(r2['psi2_deg']-r2['beta0_deg'])/k2+r2['beta0_deg'],places=8)
+        self.assertNotAlmostEqual(r2['ak_deg'],r2['ak1_deg'],places=4)
+        self.assertAlmostEqual(r2['psik_deg'],r2['ak_deg']+r2['beta1_deg']+r2['beta2_deg'],places=8)
+        state = r2['strict_state']
+        self.assertLess(state['residual_deg'],1e-9)
+        self.assertEqual(state['branch'],'悬架超载')
+        # Independent check of the allowable-state transverse moment balance.
+        reactions = state['reactions_kN']
+        self.assertAlmostEqual(sum(reactions.values()),2352.0,places=6)
+        self.assertAlmostEqual((reactions['C']-reactions['B'])*.89,
+            2352*3.33*math.tan(math.radians(r2['psik_deg']+r2['beta0_deg']))+r2['Fw_kN']*3.89,places=6)
         step = next(s for s in out['steps'] if s['sid']=='3-31')
         self.assertAlmostEqual(sum(map(float,step['substituted'].split(' + '))),step['value'],delta=2e-6)
 
     def test_strict_rejects_nonconvergence(self):
-        with patch.object(StabilitySolver,'_beta1_quiet',side_effect=[.001,0.]*50):
+        from app.core import lateral as LAT
+        seq=[({}, 0.01, 0.0, 0.0, 1, 0.0), ({}, -0.01, 0.0, 0.0, 1, 0.0)]*250
+        with patch.object(LAT,'solve_actual_state',side_effect=seq):
             with self.assertRaisesRegex(ValueError,'未收敛'):
                 result(dict(self.a,beta1_mode='严格口径'))
-
-    def test_independent_accumulator_and_strict_moments(self):
-        solver = StabilitySolver(parse_model(self.b))
-        solver._geometry()
-        angle = solver._beta2_for(180000*8,'例3-2')
-        self.assertAlmostEqual(math.degrees(angle),2.02,delta=.02)
-        r = result(dict(self.b,beta1_mode='严格口径'))
-        state = r['strict_state']
-        self.assertAlmostEqual(state['Rb_kN']+state['Rc_kN'],r['Rc1_kN'])
-        self.assertAlmostEqual((state['Rc_kN']-state['Rb_kN'])*.89,
-            2352*3.33*math.tan(math.radians(r['psik_deg']+r['beta0_deg']))+r['Fw_kN']*3.89,places=6)
-        self.assertFalse(r['lateral_overload_valid'])
 
     def test_mirrored_c_loss_and_first_contact(self):
         for mode,axle in [(self.a['mode'],1),(self.b['mode'],12)]:

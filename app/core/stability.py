@@ -8,6 +8,8 @@ import math
 
 from config import g, DEFAULT_MU_ROAD
 from .calcstep import CalcLog
+from . import calibration as CAL
+from . import lateral as LAT
 from . import units as U
 from . import tables as T
 from .support import (auto_layout, MODE_3P_FRONT, MODE_3P_REAR,
@@ -22,6 +24,8 @@ class StabilitySolver:
         self.log = CalcLog()
         self.R = {}          # 结果字典
         self.warns = []
+        if not p.get('calibration'):
+            p['calibration'] = CAL.parse_calibration({})
 
     # =================================================================
     # 主入口
@@ -239,20 +243,32 @@ class StabilitySolver:
         n2 = self.n2
         Tr = Rc_N / (q * n2)          # 单胎荷载（N），另一侧为 0
         rated = U.kN2N(p.get("tyre_rated_kN", 45.0))
-        arg = Kp * Tr / b
+        calibration = p.get('calibration', {})
+        curve_notes = []
+        if calibration.get('tyre_curve'):
+            sink = CAL.tyre_sinkage_mm(Tr/1000.0, p, warn=lambda m: curve_notes.append(m))
+            arg = (sink/1000.0) / b
+            curve_note = '实测轮胎负荷—下沉曲线'
+        else:
+            sink = None
+            arg = Kp * Tr / b
+            curve_note = '线性 Kp'
+        for message in curve_notes:
+            self._w(message)
         if abs(arg)>=1:
-            raise ValueError('轮胎下沉量超出倾角几何范围，请核对轮胎斜率、纵列距及荷载')
+            raise ValueError('轮胎下沉量超出倾角几何范围，请核对轮胎曲线、纵列距及荷载')
         beta1 = math.asin(arg)
         warn = ""
         if Tr > rated:
             warn = (f"单胎荷载 {Tr/1000:.1f} kN 已超过轮胎额定值 {rated/1000:.0f} kN，"
-                    f"仍按线性 Kp 外推，β1 偏小 → 结果偏危险")
+                    f"β1 按{curve_note}外推 → 结果偏危险")
             self._w(warn)
         self.log.add("3-12", f"轮胎变形引起的车体倾斜角 β1（{tag}）",
-                     "β1 = arcsin[ Kp·(TR − TL) / b ]",
-                     f"arcsin[ {p['Kp_mm_per_kN']}×({Tr/1000:.2f} − 0) / {b*1000:.0f} ]",
+                     "β1 = arcsin[ (s(TR) − s(TL)) / b ]",
+                     (f"arcsin[ ({sink:.3f} − 0) / {b*1000:.0f} ]" if curve_note.startswith('实测')
+                      else f"arcsin[ {p['Kp_mm_per_kN']}×({Tr/1000:.2f} − 0) / {b*1000:.0f} ]"),
                      round(math.degrees(beta1), 2), "°",
-                     block="附属倾角", note=warn or f"TR = Rc/(q·n2) = {Tr/1000:.2f} kN",
+                     block="附属倾角", note=warn or f"TR = Rc/(q·n2) = {Tr/1000:.2f} kN；{curve_note}",
                      level="danger" if warn else "info")
         return beta1
 
@@ -264,6 +280,28 @@ class StabilitySolver:
                          "已关闭液压储能器", "β2 = 0", 0.0, "°",
                          block="附属倾角", note="关闭储能器，液压回路容积不可压缩")
             return 0.0
+
+        calibration = p.get('calibration', {})
+        if calibration.get('hydraulic_pressure_curve') or calibration.get('accumulator_pv_curve'):
+            Q_kN = Rc_N / self.n2 / 1000.0
+            notes = []
+            S = CAL.suspension_displacement_mm(Q_kN, p, warn=lambda m: notes.append(m))
+            for message in notes:
+                self._w(message)
+            arg = S / (self.b_m * 1000.0)
+            if abs(arg) >= 1:
+                raise ValueError('储能器实测曲线位移超过纵列距，请检查曲线及容积')
+            beta2 = math.asin(arg)
+            self.log.add("3-13", f"悬架液压缸位移量 S（{tag}，实测曲线）",
+                         "p = p(Q)；V = V(p)；S = (V0 − V)/(i·A)（按实测曲线插值）",
+                         f"Q={Q_kN:.2f} kN → S_R={S:.2f} mm，S_L=0",
+                         round(S, 2), "mm", block="附属倾角",
+                         note="采用实测悬架荷载—油压曲线和/或储能器 p-V 曲线")
+            self.log.add("3-14", f"储能器引起的车体倾斜角 β2（{tag}）",
+                         "β2 = arcsin[ (SR − SL) / b ]",
+                         f"arcsin[ ({S:.2f} − 0) / {self.b_m*1000:.0f} ]",
+                         round(math.degrees(beta2), 2), "°", block="附属倾角")
+            return beta2
 
         n2 = self.n2
         Q = Rc_N / n2                       # N，C 点单悬架负荷
@@ -423,13 +461,47 @@ class StabilitySolver:
         L.add("3-30", "挂车允许横坡角 αk", "取有效分支最小值",
               f"min({math.degrees(ak1):.2f}, {math.degrees(ak2):.2f})" if valid2 else f"αk1 = {math.degrees(ak1):.2f}°",
               round(math.degrees(ak), 2), "°", block="横向稳定性",note=f"{main}控制")
-        self.R["lateral_overload_valid"] = valid2
         strict = p.get("switches", {}).get("beta1_mode") == "严格口径"
+        generic = None
         if strict:
-            beta1, beta2, note = self._strict_angles(ak, Rc1 if main=="倾覆" else Rb2+Rc2, main)
+            generic = self._generic_lateral(Fw, Hw, Fj)
+            ak1 = math.radians(generic['ak1_deg'])
+            ak2 = math.radians(generic['ak2_deg'])
+            ak = math.radians(generic['ak_deg'])
+            beta1 = math.radians(generic['beta1_deg'])
+            beta2 = math.radians(generic['beta2_deg'])
+            psi1 = math.radians(generic['psi1_deg'])
+            psi2 = math.radians(generic['psi2_deg'])
+            main = generic['main_mode']
+            valid2 = min(generic['branches']['overload']['reactions'].values()) >= -1e-6
+            self.beta1, self.beta2 = beta1, beta2
+            self.psi1, self.ak1, self.psi2, self.ak2 = psi1, ak1, psi2, ak2
+            # Keep the visible calculation record consistent with the strict result.
+            for step in L.steps:
+                if step.title == '倾覆失稳允许道路横坡角 αk1':
+                    step.value = round(math.degrees(ak1), 2)
+                    step.substituted = f"严格口径迭代：αk1 = {math.degrees(ak1):.4f}°"
+                    step.note = f"β1、β2 按允许横坡 αk1 下实际两侧反力差迭代求解；{generic['mode']}"
+                elif step.title == '悬架超载失效允许道路横坡角 αk2':
+                    step.value = round(math.degrees(ak2), 2)
+                    step.substituted = f"严格口径迭代：αk2 = {math.degrees(ak2):.4f}°"
+                    step.note = f"β1、β2 按允许横坡 αk2 下实际两侧反力差迭代求解；{generic['mode']}"
+                elif step.title == '挂车允许横坡角 αk':
+                    step.value = round(math.degrees(ak), 2)
+                    step.note = f"{main}控制（严格口径）"
+            L.add("3-25/3-29", "严格口径：β1、β2 与允许横坡联立迭代",
+                  "αk = (ψcrit − β0)/k − β1(R(αk)) − β2(R(αk))；ψ = αk + β1 + β2 + β0",
+                  f"倾覆分支 αk1={math.degrees(ak1):.4f}°（迭代 {generic['branches']['overturn']['iterations']} 次，残差 {generic['branches']['overturn']['residual_deg']:.2e}°）；"
+                  f"超载分支 αk2={math.degrees(ak2):.4f}°（迭代 {generic['branches']['overload']['iterations']} 次，残差 {generic['branches']['overload']['residual_deg']:.2e}°）",
+                  round(math.degrees(ak), 4), "°", block="横向稳定性",
+                  note="β1、β2 不再取倾覆临界反力，而按允许横坡下两侧实际反力差/位移差求解。",
+                  level="info")
+            note = (f"严格口径：{main}控制，β1、β2 按允许横坡下实际两侧反力差迭代求解；"
+                    f"β1={math.degrees(beta1):.4f}°，β2={math.degrees(beta2):.4f}°")
         else:
             note = f"原书口径，使用倾覆临界反力 {Rc1/1000:.2f} kN 下的倾角，可能高估允许横倾角"
         psik = ak + beta1 + beta2
+        self.R["lateral_overload_valid"] = valid2
         self.R.update(psik_beta1_deg=math.degrees(beta1),psik_beta2_deg=math.degrees(beta2))
         L.add("3-31", "车体允许横倾角 ψk", "ψk = αk + β1 + β2",
               f"{math.degrees(ak):.6f} + {math.degrees(beta1):.6f} + {math.degrees(beta2):.6f}",
@@ -454,6 +526,11 @@ class StabilitySolver:
               level="ok" if ok else "danger")
 
         self.ak, self.psik, self.alpha = ak, psik, alpha
+        if generic is None:
+            actual = self._actual_tilt(Fw, Hw, Fj, main)
+        else:
+            actual = generic['actual']
+        calibration = CAL.calibration_summary(p)
         self.R.update({
             "ak1_deg": math.degrees(ak1), "ak2_deg": math.degrees(ak2),
             "ak_deg": math.degrees(ak), "psik_deg": math.degrees(psik),
@@ -463,49 +540,125 @@ class StabilitySolver:
             "beta1_deg": math.degrees(self.beta1), "beta2_deg": math.degrees(self.beta2),
             "Rc1_kN": Rc1 / 1000.0, "Rc2_kN": Rc2 / 1000.0, "Rb2_kN": Rb2 / 1000.0,
             "main_mode": main, "lateral_ok": ok,
+            "actual_psi_deg": actual.get('psi_deg'),
+            "actual_deck_tilt_deg": actual.get('deck_tilt_deg'),
+            "actual_beta1_deg": actual.get('beta1_deg'),
+            "actual_beta2_deg": actual.get('beta2_deg'),
+            "actual_alpha_deg": actual.get('alpha_deg'),
+            "actual_lateral": actual,
+            "calibration": calibration,
+            "beta_calibration_note": '；'.join(calibration['notes']),
+            "lateral_beta_mode": '严格口径' if strict else '原书口径',
+            "low_side": LAT.low_side_info(p, generic, actual),
         })
+        if strict and generic is not None:
+            self.R.update({
+                "level": generic['level'], "level_desc": generic['level_desc'],
+                "level_advice": generic['level_advice'],
+                "strict_state": generic.get('strict_state'),
+                "lateral_general": {k: generic[k] for k in (
+                    'side', 'triangle_points_m', 'triangle_counts', 'beta0_deg',
+                    'alpha_given_deg', 'main_mode', 'main_branch_key', 'mode')},
+            })
+            for message in generic.get('beta_warnings', []):
+                self._w(message)
+        if actual.get('state', '').startswith('未求得'):
+            self._w(f"给定横坡下的实际车板倾角{actual['state']}")
+        L.add("—", "给定横坡下的实际车板倾角",
+              "ψ实际 = α + β1(α) + β2(α) + β0；β1、β2 按给定横坡下两侧实际反力差求解",
+              (f"α={actual.get('alpha_deg', math.degrees(alpha)):+.3f}°，"
+               f"β1={actual.get('beta1_deg', float('nan')):+.3f}°，"
+               f"β2={actual.get('beta2_deg', float('nan')):+.3f}°，"
+               f"β0={math.degrees(self.beta0):+.3f}°"
+               if actual.get('psi_deg') is not None else actual.get('state', '未求得')),
+              round(actual['psi_deg'], 4) if actual.get('psi_deg') is not None else None, "°",
+              block="横向稳定性",
+              note=(f"实际车板倾角（不含 β0 等效项）{actual['deck_tilt_deg']:+.4f}°；"
+                    f"迭代 {actual.get('iterations','—')} 次，残差 {actual.get('residual_deg',0):.2e}°"
+                    if actual.get('deck_tilt_deg') is not None else actual.get('state','')),
+              level="info" if actual.get('psi_deg') is not None else "warn")
 
-    def _strict_angles(self, ak, pair, branch):
-        # At the allowable slope use actual (unfactored) equilibrium, eqs. 3-22/23.
-        # pair = RB + RC from longitudinal balance. The transverse moment fixes RC - RB.
-        tilt = ak
-        for step in range(1, 101):
-            if abs(tilt+self.beta0) >= math.pi/2:
-                break
-            diff = (self.mg*self.H*math.tan(tilt+self.beta0)+self.Fw*self.Hw)/self.yC
-            left, right = (pair-diff)/2, (pair+diff)/2
-            if min(left,right,self.mg-pair)<-1e-6:
-                raise ValueError('严格口径在允许横坡下出现负反力，无法确认分级，请核对装载与坡度')
-            b1 = self._beta1_quiet(diff)
-            travel = math.sin(self._beta2_quiet(right))-math.sin(self._beta2_quiet(left))
-            b2 = math.asin(travel)
-            updated = ak+b1+b2
-            residual = math.degrees(abs(updated-tilt))
-            if residual < 1e-9:
-                self.R['strict_state'] = dict(iterations=step,residual_deg=residual,
-                    Rb_kN=left/1000,Rc_kN=right/1000,branch=branch)
-                return b1,b2,(f'严格口径，{branch}控制。按式 3-22、3-23 迭代 {step} 次，残差 {residual:.3g}°，'
-                              f'RB={left/1000:.5f} kN，RC={right/1000:.5f} kN。按两侧位移差计算，待实测验证。')
-            tilt = updated
-        raise ValueError('严格口径未收敛或超出角度范围，无法分级')
+    # =================================================================
+    # 通用三角形横坡分级
+    # =================================================================
+    def _generic_lateral(self, Fw, Hw, Fj):
+        p = self.p
+        points = {'A': self.A, 'B': self.B, 'C': self.C}
+        counts = {'A': 2 * self.n1, 'B': self.n2, 'C': self.n2}
+        right = 'C' if self.C[1] >= self.B[1] else 'B'
+        left = 'B' if right == 'C' else 'C'
+        side = LAT.side_from_triangle(points, counts, right, left)
+        front_single = self.mode == MODE_3P_FRONT
+        kc = float(p.get('kc', 1.0))
+        cap = self.n2 * kc * float(p['Nmax_kN']) / 2.0 * 1000.0
+        limits = {'B': cap, 'C': cap}
+        beta0 = LAT.compute_beta0(p, side.b_eff_m, self.H)
+        return LAT.compute_grading(
+            p, points, counts, side, self.mg, self.H, self.xg, self.yg,
+            Fw, Hw, Fj, beta0=beta0, front_single=front_single,
+            overload_limits=limits)
+
+    def _actual_tilt(self, Fw, Hw, Fj, main):
+        p = self.p
+        points = {'A': self.A, 'B': self.B, 'C': self.C}
+        counts = {'A': 2 * self.n1, 'B': self.n2, 'C': self.n2}
+        right = 'C' if self.C[1] >= self.B[1] else 'B'
+        left = 'B' if right == 'C' else 'C'
+        side = LAT.side_from_triangle(points, counts, right, left)
+        # Actual road longitudinal slope and braking load for the given condition.
+        gamma_tan = -float(p.get('tan_gamma_pct', 0.0)) / 100.0
+        rfn = LAT.triangle_reactions_fn(points, self.mg, self.H, self.xg, self.yg,
+                                        gamma_tan, Fj, Fw, Hw)
+        alpha_given = math.atan(float(p.get('tan_alpha_pct', 0.0)) / 100.0)
+        notes = []
+        def warn(message):
+            if message not in notes:
+                notes.append(message)
+        try:
+            reactions, b1, b2, total, iterations, residual = LAT.solve_actual_state(
+                alpha_given, rfn, lambda r: LAT.beta_from_reactions(r, side, p, warn=warn),
+                self.beta0)
+            return {
+                'alpha_deg': math.degrees(alpha_given),
+                'beta1_deg': math.degrees(b1), 'beta2_deg': math.degrees(b2),
+                'psi_deg': math.degrees(total), 'deck_tilt_deg': math.degrees(total - self.beta0),
+                'reactions_kN': {key: value / 1000.0 for key, value in reactions.items()},
+                'iterations': iterations, 'residual_deg': math.degrees(residual),
+                'notes': notes, 'state': '已按给定横坡迭代求解',
+            }
+        except ValueError as exc:
+            return {'alpha_deg': math.degrees(alpha_given), 'state': f'未求得：{exc}'}
 
     def _beta1_quiet(self, Rc_N):
-        Kp = U.kp_mm_per_kN2SI(self.p["Kp_mm_per_kN"])
-        Tr = Rc_N / (self.p["q_tyre"] * self.n2)
-        arg = Kp * Tr / self.b_m
+        p = self.p
+        Tr_kN = Rc_N / (self.p["q_tyre"] * self.n2) / 1000.0
+        curve = (p.get('calibration') or {}).get('tyre_curve')
+        if curve:
+            sink = CAL.tyre_sinkage_mm(Tr_kN, p)
+            arg = (sink / 1000.0) / self.b_m
+        else:
+            Kp = U.kp_mm_per_kN2SI(p["Kp_mm_per_kN"])
+            arg = Kp * (Tr_kN * 1000.0) / self.b_m
         if abs(arg)>=1:
             raise ValueError('轮胎变形角超出几何范围')
         return math.asin(arg)
 
     def _beta2_quiet(self, Rc_N):
-        if not self.p.get("acc_on", False):
+        p = self.p
+        if not p.get("acc_on", False):
             return 0.0
+        curve_info = p.get('calibration') or {}
+        if curve_info.get('hydraulic_pressure_curve') or curve_info.get('accumulator_pv_curve'):
+            S = CAL.suspension_displacement_mm(Rc_N / self.n2 / 1000.0, p)
+            if abs(S) >= self.b_m * 1000.0:
+                raise ValueError('储能器位移超出几何范围')
+            return math.asin(S / (self.b_m * 1000.0))
         Q_kN = Rc_N / self.n2 / 1000.0
-        pp = (Q_kN - self.p["hyd_c"]) / self.p["hyd_lambda"]
-        p0, V0 = self.p["p0_MPa"], self.p["V0_L"]
+        pp = (Q_kN - p["hyd_c"]) / p["hyd_lambda"]
+        p0, V0 = p["p0_MPa"], p["V0_L"]
         V = V0 if pp <= p0 else p0 * V0 / pp
-        A_cyl = math.pi * self.p["D_mm"] ** 2 / 4.0
-        S = (V0 - V) * 1.0e6 / (max(1, int(self.p["i_acc"])) * A_cyl)
+        A_cyl = math.pi * p["D_mm"] ** 2 / 4.0
+        S = (V0 - V) * 1.0e6 / (max(1, int(p["i_acc"])) * A_cyl)
         if abs(S)>=self.b_m*1000:
             raise ValueError('储能器位移超出几何范围')
         return math.asin(S / (self.b_m * 1000.0))

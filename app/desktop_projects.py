@@ -7,6 +7,7 @@ import re
 from threading import Lock, Thread
 from urllib.parse import urlsplit
 
+from .paths import resource_root
 from .project_file import ProjectFile, staged_file
 from .project_recovery import ProjectRecovery
 from .library import Library
@@ -14,7 +15,7 @@ from .library import Library
 
 _FILTERS = ('稳行模型 (*.stab_model;*.json)',)
 _ARCHIVE_FILTERS = ('稳行复核资料 (*.zip)',)
-_BUNDLED_MODELS = Path(__file__).resolve().parents[1] / 'examples'
+_BUNDLED_MODELS = resource_root() / 'examples'
 _EXPORT_FILTERS = {
     '.png': 'PNG 图片 (*.png)',
     '.dxf': 'CAD 图纸 (*.dxf)',

@@ -5,11 +5,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from app.comparison import compare_models
+from app.paths import resource_root
 from app.route_table import parse_route_table, route_table_template
 from app.service import calculate, check_beam_input, check_manual_layout, preview_hydraulic_layout
 from app.training import read_lessons
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = resource_root()
 FRONTEND = ROOT / 'frontend'
 EXAMPLE_DIR = ROOT / 'examples'
 EXAMPLES = sorted(EXAMPLE_DIR.glob('*.stab_model'))

@@ -68,7 +68,7 @@ class CadSheet:
 def build_support_dxf(p, r):
     """Return an R2010 drawing. Real axle/point positions use mm; symbols are schematic."""
     doc = metric_dxf()
-    for name, color in [('FRAME',7), ('TRAILER_OUTLINE',7), ('AXLES',8), ('GROUP_A',1), ('GROUP_B',5), ('GROUP_C',4), ('GROUP_D',6), ('GROUP_OFF',8), ('SUPPORT',7), ('CENTER',1), ('PROJECTION',6), ('DIMENSIONS',5), ('NOTES',7)]:
+    for name, color in [('FRAME',7), ('TRAILER_OUTLINE',7), ('AXLES',8), ('GROUP_A',1), ('GROUP_B',5), ('GROUP_C',4), ('GROUP_D',6), ('GROUP_E',2), ('GROUP_F',3), ('GROUP_OFF',8), ('SUPPORT',7), ('CENTER',1), ('PROJECTION',6), ('DIMENSIONS',5), ('NOTES',7)]:
         doc.layers.new(name, dxfattribs={'color': color})
     doc.layers.get('GROUP_C').rgb = (30, 110, 134)
     doc.layers.get('GROUP_D').rgb = (83, 66, 145)
@@ -188,6 +188,8 @@ def build_support_dxf(p, r):
     line((split_x,y0+15*unit),(x1-2*unit,y0+15*unit),'FRAME')
     if explicit and len(groups)==4:
         legend='圆点 A   十字 B   斜十字 C   菱形 D   方框 停用'
+    elif explicit and len(groups)==6:
+        legend='圆点 A/D   十字 B/E   斜十字 C/F   菱形   方框 停用'
     elif explicit:
         legend='圆点：A 回路   十字：B 回路   斜十字：C 回路   方框：停用'
     elif p.get('manual_points'):

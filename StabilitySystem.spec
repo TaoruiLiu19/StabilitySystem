@@ -1,34 +1,39 @@
 # -*- mode: python ; coding: utf-8 -*-
-# PyInstaller 打包配置：桌面工作台入口为 desktop.py（pywebview + 本地服务）。
-# 说明：仓库的正式启动方式是 start.bat（免安装、按 mtime 编译 TS）。
-# 若要冻结成单exe，需同时打包 frontend 静态资源、docs 图片与 examples 算例，
-# 使 backend/server.py 中的 ROOT 相对路径在 _MEIPASS 下仍可定位。
+# PyInstaller onedir build for the portable (green) folder.
+# The exe and its Python runtime land in dist/稳行绿色版/; static assets and
+# algorithm sources are copied next to the exe under resources/ by
+# tools/build_green.py after this build finishes (see app/paths.py::resource_root).
 import os
 from PyInstaller.utils.hooks import collect_data_files
 
 root = os.path.dirname(os.path.abspath(SPEC))
 
-datas = []
-for folder in ('frontend', 'docs/images', 'examples'):
-    src = os.path.join(root, folder)
-    # 保持相对目录结构：frontend/*, docs/images/*, examples/*
-    datas.append((src, folder))
+# Runtime data shipped inside _internal (webview js/lib, matplotlib mpl-data, etc.)
+# are handled by PyInstaller hooks. We only need to make sure the hidden imports
+# for the WebView2 (pythonnet/clr) backend are present.
+hidden = [
+    'webview',
+    'webview.platforms.edgechromium',
+    'webview.platforms.winforms',
+    'clr',
+    'clr_loader',
+    'docx',
+    'ezdxf',
+    'matplotlib.backends.backend_agg',
+    'packaging',
+    'packaging.requirements',
+]
 
 a = Analysis(
     ['desktop.py'],
     pathex=[root],
     binaries=[],
-    datas=datas,
-    hiddenimports=[
-        'docx',
-        'matplotlib.backends.backend_agg',
-        'webview',
-        'webview.platforms.edgechromium',
-    ],
+    datas=[],
+    hiddenimports=hidden,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=['PyQt5', 'PySide6'],
+    excludes=['PyQt5', 'PySide6', 'tkinter'],
     noarchive=False,
     optimize=0,
 )
@@ -37,20 +42,26 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
-    name='StabilitySystem',
+    exclude_binaries=True,
+    name='稳行稳定性工作台',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
-    upx_exclude=[],
-    runtime_tmpdir=None,
+    upx=False,
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    name='稳行绿色版',
 )
