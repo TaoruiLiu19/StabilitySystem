@@ -15,6 +15,7 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch, Polygon as MplPolygon
 
 from config import CHART_DPI, EXPORT_DPI, g
+from ..drawing_catalog import DRAWINGS_BY_KIND
 from ..core.suspension_rating import hydraulic_ratings, suspension_rating
 from ..core.support import suspension_markers, GROUP_COLOR, GROUP_LABEL, GROUP_MARKER, \
     MODE_3P_FRONT, MODE_3P_REAR, MODE_4P, MODE_LONG
@@ -263,7 +264,7 @@ def draw_stability_3d(p, R, save_path="stability_3d.png", dpi=CHART_DPI):
         ax.text(ox + dx * L * 1.25, oy + dy * L * 1.25, lab,
                 transform=ax.transAxes, fontsize=9, fontweight="bold")
 
-    ax.set_title("图2  稳定性计算三维受力示意图", fontsize=12,
+    ax.set_title("受力与载荷图 · 三维受力", fontsize=12,
                  fontweight="bold", pad=10)
     ax.margins(0.18)
     return _save(fig, save_path, dpi)
@@ -284,7 +285,7 @@ def draw_route_loads(result, path, dpi=CHART_DPI, *, section=None):
     limits = hydraulic_ratings(hydraulic)
     mixed = isinstance(limits,dict)
     fig,(ax,plan) = plt.subplots(1,2,figsize=(12,4.7),dpi=dpi,gridspec_kw={'width_ratios':[2.15,1]})
-    colors = ('#153f77','#4c83bd','#a1bedf','#725bab')
+    colors = ('#153f77','#4c83bd','#a1bedf','#725bab','#3d8273','#9b6944')
     width = .72/len(circuits)
     series = [(circuit['group'],(i-(len(circuits)-1)/2)*width,colors[i]) for i,circuit in enumerate(circuits)]
     supported = [(i, case) for i, case in enumerate(cases) if case['support_state'] != '支承范围外']
@@ -292,18 +293,19 @@ def draw_route_loads(result, path, dpi=CHART_DPI, *, section=None):
         rating = suspension_rating(limits,group)
         loads = [case['per_suspension_kN'][group] for _,case in supported]
         bars = ax.bar([i+offset for i, _ in supported],
-                      [100*load/rating for load in loads] if mixed else loads,
+                      loads,
                       width=width*.9,color=color,label=f'{group} 回路',zorder=3)
         for bar,load in zip(bars,loads):
             if load > rating + 1e-7 or load < -1e-7:
                 bar.set_edgecolor('#ad4435')
                 bar.set_linewidth(1.4)
-    ax.set_title('各工况单悬架载荷利用率' if mixed else '各工况单悬架载荷',loc='left',color='#173b68',fontweight='bold')
-    ax.set_ylabel('额定载荷利用率 / %' if mixed else '单悬架法向载荷 / kN')
+    ax.set_title('各工况单悬架载荷',loc='left',color='#173b68',fontweight='bold')
+    ax.set_ylabel('单悬架法向载荷 / kN')
     ax.set_xlim(-.6, len(cases)-.4)
     ax.set_xticks(range(len(cases)), [f"{i}  {case['name']}" for i,case in enumerate(cases,1)],
                   rotation=22,ha='right')
-    rating = ax.axhline(100 if mixed else limits,color='#ad4435',linestyle='--',label='额定值 100%' if mixed else '单悬架额定载荷')
+    rating = (Patch(facecolor='none',edgecolor='#ad4435',label='红边：超限或负反力') if mixed else
+              ax.axhline(limits,color='#ad4435',linestyle='--',label='单悬架额定载荷'))
     ax.axhline(0,color='#70839a',linewidth=.8)
     ax.grid(axis='y',color='#e2eaf3',zorder=0)
     legend = [Patch(facecolor=color,label=f'{group} · {limits[group]:g} kN' if mixed else f'{group} 回路')
@@ -344,12 +346,69 @@ def draw_route_loads(result, path, dpi=CHART_DPI, *, section=None):
         for side in ('top','right'):
             panel.spines[side].set_visible(False)
         panel.tick_params(colors='#506782')
-    visible_title = title if len(title)<=48 else title[:47]+'…'
+    visible_title = '道路工况图 · '+(title if len(title)<=38 else title[:37]+'…')
     fig.suptitle(visible_title, x=.024, ha='left', color='#173b68', fontweight='bold', parse_math=False)
     if subtitle:
         fig.text(.024,.918,subtitle,color='#506782',ha='left')
     fig.tight_layout(rect=(0,0,1,.92 if subtitle else .98))
     fig.savefig(path,dpi=dpi,facecolor='white',metadata={'Title':title})
+    plt.close(fig)
+
+
+
+# A shared engineering output, independent of the choice of solver.
+BASE_FORCES_CAPTION = DRAWINGS_BY_KIND['forces'].word_caption
+
+
+def _base_circuit_loads(result):
+    hydraulic = result.get('hydraulic')
+    if hydraulic is None:
+        loads = result.get('initial_unit_kN', {})
+        return [(group, load, result.get('initial_limit_kN'))
+                for group, load in loads.items()], '按本次允许最大轴载的一半换算'
+    rated = hydraulic.get('circuit_limits_kN', hydraulic.get('limit_kN'))
+    valid = hydraulic['states']['level'] != '支承范围外'
+    return [(c['group'], c.get('level_per_suspension_kN') if valid else None,
+             rated.get(c['group']) if isinstance(rated,dict) else rated)
+            for c in hydraulic['circuits']], '采用本次输入的单悬架额定载荷'
+
+
+@matplotlib.rc_context({'font.sans-serif': ['Microsoft YaHei','SimHei','SimSun'],
+                        'axes.unicode_minus': False, 'font.size': 10})
+def draw_base_forces(result, path, dpi=CHART_DPI):
+    """Render the same horizontal-initial-load graph for every supported vehicle."""
+    fig, ax = plt.subplots(figsize=(9,4.5),dpi=dpi)
+    rows, limit_source = _base_circuit_loads(result)
+    valid = [(i,load) for i,(_,load,_) in enumerate(rows)
+             if load is not None and math.isfinite(load) and load >= 0]
+    ratings = [(i,limit) for i,(_,_,limit) in enumerate(rows)
+               if limit is not None and math.isfinite(limit) and limit > 0]
+    if valid:
+        bars = ax.bar([i for i,_ in valid],[load for _,load in valid],width=.52,
+                      color='#245fa8',label='水平初始静载',zorder=3)
+        ax.bar_label(bars,fmt='%.1f',padding=3,color='#263f60')
+    for j,(i,limit) in enumerate(ratings):
+        ax.hlines(limit,i-.34,i+.34,color='#a34639',linestyle='--',
+                  label='单悬架校核限值' if j==0 else None,zorder=4)
+    ax.set_xticks(range(len(rows)), [f'{group} 回路' for group,_,_ in rows])
+    if len(valid)!=len(rows) or not rows:
+        ax.set_title('部分或全部回路无有效水平反力；未补零',loc='right',color='#a34639',fontsize=9)
+        for i in set(range(len(rows)))-{i for i,_ in valid}:
+            ax.text(i,.26,'无有效结果',transform=ax.get_xaxis_transform(),ha='center',color='#a34639')
+    if rows and len(ratings)!=len(rows):
+        limit_source += '；缺失的限值不画虚线'
+    ax.set_ylabel('单悬架法向荷载 / kN')
+    ax.set_title(BASE_FORCES_CAPTION,loc='left',fontweight='bold',color='#173b68')
+    ax.grid(axis='y',color='#d9e4f0',zorder=0)
+    ax.margins(y=.2)
+    ax.set_ylim(bottom=0)
+    if valid or ratings:
+        ax.legend(frameon=False,loc='upper center',bbox_to_anchor=(.5,-.11),ncol=2)
+    fig.text(.04,.022,limit_source if ratings else '未提供可用校核限值',color='#506782')
+    for side in ('top','right'):
+        ax.spines[side].set_visible(False)
+    fig.tight_layout(rect=(0,.055,1,1))
+    fig.savefig(path,dpi=dpi,facecolor='white',metadata={'Title':BASE_FORCES_CAPTION})
     plt.close(fig)
 
 
@@ -384,7 +443,7 @@ def draw_hydraulic_loads(result, path, dpi=CHART_DPI):
         ax.axhline(limits, color='#a34639', linestyle='--', label='单悬架额定载荷')
     ax.axhline(0, color='#687c99', linewidth=.8)
     ax.set_ylabel('单悬架法向荷载 / kN')
-    ax.set_title('液压回路静载', loc='left', fontweight='bold', color='#173b68')
+    ax.set_title('受力与载荷图 · 回路静载', loc='left', fontweight='bold', color='#173b68')
     if unavailable:
         ax.set_title('、'.join(unavailable)+'工况支承范围外', loc='right', color='#a34639', fontsize=9)
     ax.grid(axis='y', color='#d9e4f0', zorder=0)

@@ -558,6 +558,23 @@ body:not(.results-mode) .input-workspace{flex:1;min-height:0}
 .route-preview-table tbody tr:nth-child(even){background:#f7faff}
 @media(max-width:580px){.route-import-inputs{grid-template-columns:minmax(0,1fr)}}
 
+.input-checklist{margin:0 0 12px;padding:11px 14px;background:#fff7e9;border:1px solid #e8c68d;border-radius:8px}
+.input-checklist[hidden]{display:none}
+.input-checklist summary{cursor:pointer;color:#793e11;font-weight:700}
+.input-checklist p{margin:7px 0;color:#6a5748;font-size:13px}
+#input-checklist-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:10px;max-height:31vh;overflow:auto}
+#input-checklist-list ul{margin:4px 0 0;padding-left:16px}
+#input-checklist-list button{text-align:left}
+.vehicle-reference{border:1px solid #cde3e9;border-radius:8px;background:#f1f8fa;padding:11px 13px}
+.vehicle-reference header{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.vehicle-reference header .button{margin-left:auto}
+.vehicle-reference header span,.vehicle-kind{display:inline-block;color:#29606e;background:#e1f0f2;border-radius:6px;padding:3px 7px;font-size:12px}
+.vehicle-reference p{margin:4px 0;color:#466073;font-size:13px}
+.vehicle-reference p:last-child{margin-bottom:0}
+.vehicle-kind[data-kind="legacy_reference"]{color:#79521c;background:#f8eacb}
+.library-filter{display:flex;gap:6px;flex-wrap:wrap;margin:9px 0}
+.library-filter [aria-pressed="true"]{background:#dcecef;border-color:#91bbc3;color:#204d58}
+input[readonly]{color:#405c6b;background:#eef4f6}
 .library-tools{display:flex;flex-wrap:wrap;gap:6px;margin:1px 0 15px}
 .library-tools button{border:1px solid #cedcf0;background:#fff;color:#245491;font:inherit;font-size:12px;padding:7px 6px;border-radius:6px;cursor:pointer;flex:auto}
 .library-tools button:hover{background:#edf5ff;border-color:#78a6d5}
@@ -751,6 +768,12 @@ body:not(.results-mode) main{padding:0 var(--gutter) 12px}
 .assessment .status{font-size:12px;line-height:1.4;padding:4px 9px;border-radius:5px}
 .assessment td,.assessment th{padding:8px 14px}
 .assessment .measure{background:white}
+.assessment-followup{margin:16px 0;padding:12px 16px;border:1px solid #dbe5ef;border-radius:8px;background:#f8fafc}
+.assessment-followup h3{margin:0 0 8px;font-size:14px;color:#203c60}
+.assessment-followup ul{margin:0;padding-left:19px}
+.assessment-followup li{padding:7px 0;line-height:1.45;overflow-wrap:anywhere}
+.assessment-followup li+li{border-top:1px solid #dbe5ef}
+.assessment-followup p{margin:2px 0}
 #result .result-level{padding:15px 18px}
 .results-mode .drawing-head{padding:12px 17px;gap:14px}
 .results-mode .drawing-head h2{font-size:17px;margin:0 0 3px}

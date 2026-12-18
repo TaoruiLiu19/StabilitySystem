@@ -6,6 +6,12 @@ type LessonPreview={state:'满足'|'不满足';topic:string;reason:string};
 type Lesson={title:string;category:string;intro:string;preview?:LessonPreview;steps:string[];basis:string;checks:LessonCheck[]};
 type PracticeExample={name:string;model:Model;lesson:Lesson|null};
 const $ = (s: string): any => document.querySelector(s);
+// Presentation aliases only: historical model enum values and calculation data stay unchanged.
+function professionalText(value: unknown): string {
+ let display=String(value??'');
+ for(const [previous,current] of [["风力作用高度超过教材查表范围，估算沿用最高档，请复核输入风力。","侧风作用点高度超出历史参考系数表范围。估算沿用表内最高一档，请另行核实设计侧风。"],["两方案的支承求解方法或教材计算口径不同，结果分别列示。","两方案的支承求解方法或计算口径不同，结果分别列示。"],["按教材风级估算","按风级系数估算"],["教材标准三点","标准三点支承"],["教材稳定性等级","参考横向稳定性等级"],["教材几何稳定角","参考方法几何稳定角"],["教材塌点校核","参考方法塌点校核"],["教材线性模型","参考线性模型"],["教材横向分级","参考方法的横向分级"],["教材横向指标","参考方法的横向分级指标"],["教材分级下限","参考方法的横向分级下限"],["教材计算口径","参考计算口径"],["原书口径","历史参考口径"],["原书表","参考资料表"],["教材表","参考资料表"],["原程序","历史软件"],["旧软件","历史软件"],["原书","参考资料"],["教材","参考资料"]])display=display.split(previous).join(current);
+ return display;
+}
 const fields: Group[] = [
  {title:'工程信息',desc:'填写项目名称和编制信息。',fields:[['case_name','项目名称','text'],['case_section','运输路段','text'],['case_date','编制日期','date'],['case_author','编制人','text']]},
  {title:'货物参数',desc:'按货物资料填写尺寸、质量和重心。',fields:[['m1_t','货物质量','t'],['cargo_L','货物长度','m'],['cargo_W','货物宽度','m'],['cargo_H','货物高度 / 直径','m'],['hg_m','货物重心高出车板','m','从车板上表面到货物重心的垂直距离'],['shape','货物截面形状','select',['矩形（箱体、变压器等）','圆形截面（化工反应器、油罐等）']]]},
@@ -168,7 +174,7 @@ function todayISO(): string { const d = new Date(); return `${d.getFullYear()}-$
 function blankModel(): Model {
   return {format: MODEL_FORMAT, schema_version: MODEL_VERSION, case_date: todayISO(),
     column_count: '2纵列', mode: '三点·一点在前两点在后', shape: '矩形（箱体、变压器等）',
-    manual: false, beam_enabled: false, acc_on: false, yg_mm: '0',
+    manual: false, beam_enabled: false, acc_on: false,
     beta1_mode: '严格口径', eval_boundary: '原书口径'};
 }
 
@@ -188,11 +194,27 @@ function normalizeModel(input: Model): Model {
   if(!m.eval_boundary)m.eval_boundary='原书口径';
   if(!m.mode) m.mode='三点·一点在前两点在后';
   if(!m.shape) m.shape='矩形（箱体、变压器等）';
-  if(m.yg_mm===undefined||m.yg_mm===null||m.yg_mm==='') m.yg_mm='0';
+  syncDerivedStandard(m);
   return m;
 }
 
-// ---- 逐页必填校验：没填不给翻页 ----
+// ---- 各页可自由编辑；开始计算前集中校验。 ----
+function standardInput(input:Model):boolean{
+ return !input.explicit_layout&&!input.twin_trailer_enabled&&String(input.column_count??'2').replace('纵列','')==='2'
+  && !['4','6'].includes(String(input.circuit_count??'3').replace('回路',''));
+}
+function syncDerivedStandard(input:Model=model){
+ if(!standardInput(input))return;
+ const n=Number(input.n), n1=Number(input.n1);
+ if(Number.isInteger(n)&&Number.isInteger(n1)&&n1>0&&n>n1)input.n2=n-n1;
+ else delete input.n2;
+}
+function calculationInput(input:Model=model):Model{
+ const snapshot={...input};
+ syncDerivedStandard(snapshot);
+ if(standardInput(snapshot)&&String(snapshot.yg_mm??'').trim()==='')snapshot.yg_mm='0';
+ return snapshot;
+}
 let invalidKeys = new Set<string>();
 const OPTIONAL_KEYS = new Set(['case_section','case_author',...caseDocumentKeys,'beam_extra_supports','beam_camber_mm','beam_reinforcements','beam_positive_limit','beam_negative_limit','beam_shear_limit','beam_deflection_limit','collapse_gap_mm','collapse_stop_limit_kN','collapse_stop_stiffness_kN_mm','collapse_stop_properties','route_adhesion','route_sections','circuit_suspension_limits_kN','tyre_curve','hydraulic_pressure_curve','accumulator_pv_curve','hydraulic_interconnects','twin_load_share_left','twin_traction_force_kN']);
 function visibleFields(group: Group): Field[] {
@@ -218,7 +240,7 @@ function visibleFields(group: Group): Field[] {
 }
 function isRequired(field: Field): boolean {
  const key=field[0];
- if(OPTIONAL_KEYS.has(key))return false;
+ if(OPTIONAL_KEYS.has(key)||(!explicitLayout()&&(key==='n2'||key==='yg_mm')))return false;
  if((key==='Kp_mm_per_kN'&&String(model.tyre_curve??'').trim())||
     ((key==='hyd_c'||key==='hyd_lambda')&&String(model.hydraulic_pressure_curve??'').trim())||
     (key==='p0_MPa'&&String(model.accumulator_pv_curve??'').trim()))return false;
@@ -337,7 +359,7 @@ function fieldProblem(field: Field): string {
   return '车板高度减去最低高度再加轮胎下沉量，须大于零';
  if(key==='n' && explicitLayout() && (number<2||number>80))return '须在 2 至 80 条轴线之间';
  if(key==='yg_mm' && !explicitLayout() && number!==0) return '当前仅支持 0';
- if(key==='n2' && Number(model.n)>0 && Number(model.n1)>0 && Number(model.n1)+number!==Number(model.n))return '两组轴数之和应等于总轴数';
+ if(key==='n1'&&!explicitLayout()&&enteredNumber('n')>0&&number>=enteredNumber('n'))return '须小于总轴数，至少为两点组保留 1 轴';
  if(key==='beam_rear_m' && String(model.beam_front_m??'').trim()!=='' && number<=Number(model.beam_front_m))return '必须大于前货物支点位置';
  const frameLength=Number(model.n)*Number(model.a_m);
  if((key==='beam_front_m'||key==='beam_rear_m') && Number.isFinite(frameLength) && frameLength>0 && number>frameLength)return '超出车架计算范围';
@@ -376,59 +398,65 @@ function validatePage(): boolean {
   if(missing.length){ focusInvalidField(missing[0][0]); return false }
   return true;
 }
-async function openInputPage(target: number){
-  const request=++navigationId;
+function openInputPage(target: number, key?:string){
+  if(!availablePages().includes(target))return;
+  navigationId++;
+  commitAxleCount();
   overviewMode=false;
   $('#toggle-view').textContent='分组总览';
-  if(target>page){
-    for(const index of availablePages().filter(i=>i>=page&&i<target)){
-      page=index;
-      if(!validatePage())return;
-      if(index===3&&explicitLayout()&&!(await verifyLayout(request,false)))return;
-      if(index===3&&!explicitLayout()&&model.manual===true&&!(await checkInputStep(request,index,'manual-layout-check')))return;
-      if(index===4&&model.beam_enabled===true&&!(await checkInputStep(request,index,'beam-input-check')))return;
-    }
-  }
-  invalidKeys=new Set();
-  $('#page-error').hidden=true;
   page=target;
+  const missing=key?missingOf(fields[page]):[];
+  invalidKeys=new Set(missing.map(field=>field[0]));
+  $('#page-error').hidden=true;
   render();
+  if(key){showPageError(missing);focusInvalidField(key)}
   scheduleRecovery();
 }
-async function checkInputStep(request:number,step:number,check:'manual-layout-check'|'beam-input-check'):Promise<boolean>{
- const current=revision, status=$('#step-check-status');
- const active=()=>request===navigationId&&current===revision&&page===step&&!overviewMode;
- const beam=check==='beam-input-check';
- status.textContent=beam?'正在检查托架和车架参数…':'正在检查手工编点…';
- try{
-  const response=await fetch('/api/'+check,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(model)});
-  const data=await response.json();
-  if(!active())return false;
-  if(!response.ok)throw Error(friendlyError(data.error||'输入检查未通过'));
-  return true;
- }catch(error){
-  if(!active())return false;
-  const box=$('#page-error');
-  const message=error instanceof TypeError?'无法连接计算服务，请重试。':String(error.message||error);
-  const layoutConflict=beam&&/净扭矩|手工合力位置/.test(message);
-  box.textContent=layoutConflict?message.replace(/。$/,'')+'。请返回「支承与编点」核对布置。只需校核稳定性时，可关闭本页的挂车受力计算。':message;
-  box.hidden=false;
-  box.focus();
-  return false;
- }finally{
-  if(active())status.textContent='';
- }
+/* Preflight also uses the solver's existing input validators; it never blocks navigation. */
+type InputIssue = {page:number; key:string; label:string; message:string};
+let inputIssuesRequested=false;
+function collectInputIssues():InputIssue[]{
+ return availablePages().flatMap(index=>missingOf(fields[index]).map(field=>({
+  page:index,key:field[0],label:field[1],message:fieldProblem(field)})));
 }
-function validateAll(): number {
-  for(let i=0;i<fields.length;i++){
-    const missing=missingOf(fields[i]);
-    if(missing.length){
-      page=i; overviewMode=false; $('#toggle-view').textContent='分组总览'; invalidKeys=new Set(missing.map(field=>field[0])); render(); showPageError(missing);
-      focusInvalidField(missing[0][0]);
-      return i;
-    }
-  }
-  invalidKeys=new Set(); $('#page-error').hidden=true; return -1;
+function paintInputIssues(issues:InputIssue[], expand=false){
+ const panel=$('#input-checklist') as HTMLDetailsElement;
+ panel.hidden=issues.length===0;
+ if(!issues.length)return;
+ $('#input-checklist-summary').textContent='计算前检查 · '+issues.length+' 项待处理';
+ $('#input-checklist-list').innerHTML=availablePages().map(index=>{
+  const rows=issues.filter(issue=>issue.page===index);
+  return rows.length?`<div><strong>${esc(fields[index].title)}</strong><ul>${rows.map(issue=>
+   `<li><button type="button" class="text-button" data-issue-page="${index}" data-issue-key="${esc(issue.key)}">${esc(issue.label)} · ${esc(issue.message)}</button></li>`).join('')}</ul></div>`:'';
+ }).join('');
+ if(expand){panel.open=true;$('#input-checklist-summary').focus()}
+}
+$('#input-checklist-list').onclick=(e:MouseEvent)=>{
+ const entry=(e.target as Element).closest<HTMLButtonElement>('[data-issue-page]');
+ if(!entry)return;
+ ($('#input-checklist') as HTMLDetailsElement).open=false;
+ openInputPage(Number(entry.dataset.issuePage),entry.dataset.issueKey);
+};
+async function semanticInputIssues(snapshot:Model):Promise<InputIssue[]>{
+ const checks: {path:string;page:number;key:string;label:string}[]=[];
+ if(!standardInput(snapshot))checks.push({path:'layout-preview',page:3,key:'suspension_grid',label:'支承与编点'});
+ else if(snapshot.manual===true)checks.push({path:'manual-layout-check',page:3,key:'mp_xA',label:'手工编点'});
+ if(snapshot.beam_enabled===true)checks.push({path:'beam-input-check',page:4,key:'beam_front_m',label:'挂车受力与变形'});
+ const responses=await Promise.all(checks.map(async ({path,...issue})=>{
+  try{
+   const response=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(snapshot)});
+   const data=await response.json();
+   if(response.ok)return null;
+   const message=friendlyError(data.error||'输入检查未通过');
+   if(issue.key==='suspension_grid'){
+    if(/限位/.test(message))issue.key='collapse_stop_grid';
+    else if(/刚度/.test(message))issue.key='circuit_springs';
+   }
+   if(issue.page===4&&/手工合力|手工编点|净扭矩/.test(message))return {...issue,page:3,key:'mp_xA',message};
+   return {...issue,message};
+  }catch{return {...issue,message:'无法连接计算服务，请重试'};}
+ }));
+ return responses.filter((item):item is InputIssue=>item!==null);
 }
 function focusInvalidField(key: string){
  if(key==='suspension_grid'){
@@ -464,10 +492,11 @@ const fieldNames: Record<string,string> = Object.fromEntries(fields.flatMap(grou
 function plainTitle(title: string): string { return title.replace(/\s+[A-Za-z][A-Za-z0-9_]*(?=\s|（|$)/g, token => /^[ABC]$/.test(token.trim()) ? token : '').replace(/[α-ωΑ-Ω][a-zA-Z0-9]*/g, '').replace(/\s+/g, ' ').trim(); }
 function friendlyError(message: string): string {
   const names: Record<string,string> = {...fieldNames, manual_points:'手工编点坐标', wind_level:'风力等级', mode:'编点方式', shape:'货物截面形状', terrain:'地面粗糙度', acc_on:'液压储能器', yg_mm:'重心横向偏移'};
-  return String(message).replace(/数值必须有限且符合正数要求/g,'请输入大于零的有效数值').replace(/必须是整数/g,'请输入整数').replace(/请填写有效数字/g,'请填写有效数值').replace(/\b[A-Za-z][A-Za-z0-9_]*\b/g, word => names[word] || ({yg:'重心横向偏移',n1:'一点组轴数',n2:'两点组轴数',yA:'A点横向坐标',xB:'B点纵向坐标',xC:'C点纵向坐标',yB:'B点横向坐标',yC:'C点横向坐标'}[word] || word));
+  return professionalText(message).replace(/数值必须有限且符合正数要求/g,'请输入大于零的有效数值').replace(/必须是整数/g,'请输入整数').replace(/请填写有效数字/g,'请填写有效数值').replace(/\b[A-Za-z][A-Za-z0-9_]*\b/g, word => names[word] || ({yg:'重心横向偏移',n1:'一点组轴数',n2:'两点组轴数',yA:'A点横向坐标',xB:'B点纵向坐标',xC:'C点纵向坐标',yB:'B点横向坐标',yC:'C点横向坐标'}[word] || word));
 }
 const esc = s => String(s??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function invalidate(edited=true){revision++;editVersion++;clearDrawings();$('#input-error').hidden=true;changed=edited;result=null;resultModel=null; $('#status').textContent='参数已修改';$('#status').className='status';$('#result').innerHTML='<div class="empty-icon">↗</div><h3>参数已修改</h3><p>请重新计算，以查看与当前参数对应的结果。</p>';paintProjectState();if(edited)scheduleRecovery();updateStepStates();scheduleCheck();}
+function invalidate(edited=true){revision++;editVersion++;clearDrawings();
+ if(inputIssuesRequested)paintInputIssues(collectInputIssues());$('#input-error').hidden=true;changed=edited;result=null;resultModel=null; $('#status').textContent='参数已修改';$('#status').className='status';$('#result').innerHTML='<div class="empty-icon">↗</div><h3>参数已修改</h3><p>请重新计算，以查看与当前参数对应的结果。</p>';paintProjectState();if(edited)scheduleRecovery();updateStepStates();scheduleCheck();}
 
 function updateGuide(){
  const visible=visibleFields(fields[page]);
@@ -497,7 +526,13 @@ function pageHint(group: Group, count: number): string {
   return '';
 }
 function fieldHTML([key,label,type,extra,help]: Field): string {
+  const readOnly=!explicitLayout()&&(key==='n2'||key==='yg_mm');
   let value=model[key]??(key==='column_count'?'2纵列':key==='beam_enabled'?false:'');
+  if(readOnly&&key==='n2')extra='由总轴数减一点组轴数。';
+  if(readOnly&&key==='yg_mm'){
+   if(String(value).trim()==='')value=0;
+   extra='标准三点仅适用横向偏移 0；非零请选逐悬架编点。';
+  }
   if(type==='grid')return suspensionGridHTML(label);
   if(type==='stop-grid')return mechanicalStopGridHTML(label);
   if(type==='stop-properties')return stopPropertiesHTML(label);
@@ -507,10 +542,11 @@ function fieldHTML([key,label,type,extra,help]: Field): string {
   if(type==='beam-zones')return beamZonesHTML(label);
   if(!explicitLayout()&&['tan_alpha_pct','tan_gamma_pct'].includes(key))extra='标准三点按双向最不利幅值核对，正负同值。';
   if(key==='k1'||key==='k2')extra='输入不小于 1 的安全系数。';
-  if(key==='beta1_mode')help='推荐严格口径：β1、β2 按允许横坡下两侧实际反力差/位移差迭代；原书口径用于和旧结果对照。可在「轮胎与储能器」选填实测曲线。';
+  if(key==='beta1_mode')help='严格口径按控制横坡下的反力差与变形差迭代。历史参考口径沿用临界反力取值，仅供对照；可在「轮胎与储能器」中录入实测曲线。';
   if(key==='yg_mm' && explicitLayout())extra='以两侧最外纵列中心的中线为零，向右为正。';
-  let input=type==='select'?`<select id="field-${key}" data-key="${key}">${!(extra as string[]).includes(String(value))?'<option value="">请选择</option>':''}${(extra as string[]).map(v=>`<option ${String(v)===String(value)?'selected':''}>${esc(v)}</option>`).join('')}</select>`:type==='bool'?`<select id="field-${key}" data-key="${key}">${typeof value!=='boolean'?'<option value="">请选择</option>':''}<option value="true" ${value===true?'selected':''}>启用</option><option value="false" ${value!==true?'selected':''}>关闭</option></select>`:`<input id="field-${key}" data-key="${key}" type="${type==='text'||type==='date'?type:'number'}" ${type!=='text'&&type!=='date'?'step="any"':''} value="${esc(value)}">`;
-  return `<div class="field${invalidKeys.has(key)?' invalid':''}" data-field="${key}"><label for="field-${key}">${esc(label)} ${!['select','bool','text','date'].includes(type)&&type?' · '+esc(type):''}</label>${input}${(typeof extra==='string'||help)?`<small>${esc(help || String(extra))}</small>`:''}</div>`;
+  let input=type==='select'?`<select id="field-${key}" data-key="${key}">${!(extra as string[]).includes(String(value))?'<option value="">请选择</option>':''}${(extra as string[]).map(v=>`<option value="${esc(v)}" ${String(v)===String(value)?'selected':''}>${esc(professionalText(v))}</option>`).join('')}</select>`:type==='bool'?`<select id="field-${key}" data-key="${key}">${typeof value!=='boolean'?'<option value="">请选择</option>':''}<option value="true" ${value===true?'selected':''}>启用</option><option value="false" ${value!==true?'selected':''}>关闭</option></select>`:`<input id="field-${key}" data-key="${key}" type="${type==='text'||type==='date'?type:'number'}" ${type!=='text'&&type!=='date'?'step="any"':''} value="${esc(value)}" ${readOnly?'readonly':''}>`;
+  const reset=readOnly&&key==='yg_mm'&&Number(value)!==0?'<button type="button" class="text-button" data-reset-standard-offset>确认设为 0</button>':'';
+  return `<div class="field${invalidKeys.has(key)?' invalid':''}" data-field="${key}"><label for="field-${key}">${esc(label)} ${!['select','bool','text','date'].includes(type)&&type?' · '+esc(type):''}</label>${input}${(typeof extra==='string'||help)?`<small>${esc(help || String(extra))}</small>`:''}${reset}</div>`;
 }
 function suspensionState(value: unknown): string {
  return typeof value==='string'&&value.length===1&&(usableCircuits()+'-').includes(value)?value:'?';
@@ -853,11 +889,35 @@ function beamCoordinateTool(group: Group): string {
  if(group!==fields[4]||model.beam_enabled!==true)return '';
  return '<div class="beam-coordinate-tool field wide"><span>原资料以货物重心或车组中点为起点时，可先换算托架位置。</span><button class="button secondary" type="button" data-open-support-conversion>换算托架坐标</button></div>';
 }
+const profileStatusFields=['n','m2_t','a_m','column_count','b_m','d_m','H0_m','H2_m','tyre_curve','hydraulic_pressure_curve','accumulator_pv_curve'];
+function vehicleReferenceHTML(early:boolean):string{
+ const statusKey=model.vehicle_reference_kind;
+ const category=statusKey==='legacy_reference'?'旧库车型参考':statusKey==='personal'?'我的实车配置':
+   statusKey==='project_file'?'工程车型参考':'未选择车型';
+ const vehicle=String(model.vehicle_name??'').trim();
+ const source=String(model.case_vehicle_source??'').trim();
+ const isFilled=(key:string)=>String(model[key]??'').trim()!=='';
+ const present=profileStatusFields.filter(isFilled);
+ const needed=['n','m2_t','a_m','d_m','H2_m','H0_m'].filter(key=>!isFilled(key));
+ const note=vehicle||statusKey?
+   `<p>已填：${esc(present.map(k=>fieldNames[k]||k).join('、')||'暂无')}。</p>
+    <p>${needed.length?'仍缺：'+esc(needed.map(k=>fieldNames[k]||k).join('、'))+'。':'车辆基础项已填，其他项目见计算前检查。'}</p>`:
+   '<p>可先套用旧库车型参考或我的实车配置，也可稍后手填。</p>';
+ return `<section class="field wide vehicle-reference" data-vehicle-reference="${early?'early':'profile'}">
+  <header><strong>${esc(vehicle||'先选车型或车组')}</strong><span>${esc(category)}</span>
+   <button type="button" class="button secondary" data-open-vehicles>${vehicle?'查看或切换':'选择车型或车组'}</button></header>
+  ${source?`<p>资料来源：${esc(source)}</p>`:''}${note}</section>`;
+}
+function updateVehicleReferences(){
+ document.querySelectorAll<HTMLElement>('[data-vehicle-reference]').forEach(node=>{
+  node.outerHTML=vehicleReferenceHTML(node.dataset.vehicleReference==='early');
+ });
+}
 function groupInputHTML(group:Group,visible:Field[]):string {
- if(group===fields[2]&&overviewMode)return '<div class="beam-coordinate-tool field wide"><span>从车辆参数库或历史工程选取车辆配置。</span><button type="button" class="button secondary" data-open-vehicles>选择车型</button></div>'+visible.map(fieldHTML).join('');
+ if(group===fields[2])return vehicleReferenceHTML(false)+visible.map(fieldHTML).join('');
  if(group!==fields[0])return beamCoordinateTool(group)+visible.map(fieldHTML).join('');
  const open=caseDocumentFields.some(([key])=>invalidKeys.has(key))||(!overviewMode&&matchMedia('(min-height:810px) and (min-width:1150px)').matches);
- return visible.filter(([key])=>!caseDocumentKeys.has(key)).map(fieldHTML).join('')+
+ return vehicleReferenceHTML(true)+visible.filter(([key])=>!caseDocumentKeys.has(key)).map(fieldHTML).join('')+
   `<details class="case-documents field wide" ${open?'open':''}><summary>方案与资料出处 <small>选填</small></summary>
    <div class="case-document-fields">${caseDocumentFields.map(fieldHTML).join('')}</div></details>`;
 }
@@ -910,16 +970,16 @@ function renderOverview(){
 function render(){
   showGuide(false);
   $('#input-page').dataset.page=overviewMode?'all':String(page);
-  $('#pick-vehicle').hidden=overviewMode||page!==2;
+  $('#pick-vehicle').hidden=overviewMode||![0,2].includes(page);
   if($('#form').dataset.step!==$('#input-page').dataset.page)$('#form').scrollTop=0;
   $('#form').dataset.step=$('#input-page').dataset.page;
   $('#step-check-status').textContent='';
   renderPracticeNotice();
   scheduleCheck();
-  if(overviewMode){$('#current-project').textContent=model.case_name||'未命名项目';renderOverview();return}
+  if(overviewMode){$('#current-project').textContent=exampleProjectName(model.case_name||'未命名项目');renderOverview();return}
   const pages=availablePages(), step=pages.indexOf(page)+1, next=pages[step];
   const group=fields[page]; $('#form').classList.remove('overview'); $('.form-footer').hidden=false;
-  $('#current-project').textContent=model.case_name || '未命名项目'; $('#progress').style.width=(step/pages.length*100)+'%';$('#nav').innerHTML=navigation(page);updateStepStates();$('#step-label').textContent='步骤 '+String(step).padStart(2,'0');$('#step-title').textContent=explicitLayout()&&page===7?'道路坡度':group.title;$('#step-desc').textContent=groupDescription(page);$('#guide-title').textContent=guidance[page][0];$('#guide-text').textContent=explicitLayout()&&page===3?'向车辆操作人员确认回路；停用悬架不分配荷载。':guidance[page][1];const visible=visibleFields(group),required=visible.filter(isRequired);$('#guide-req-title').textContent='本页必填 '+required.length+' 项（含单位）';updateGuide();$('#guide-next').textContent=next===undefined?'确认参数后开始计算。':'下一步：'+fields[next].title+'。';$('#counter').textContent=`${step} / ${pages.length}`;
+  $('#current-project').textContent=exampleProjectName(model.case_name||'未命名项目'); $('#progress').style.width=(step/pages.length*100)+'%';$('#nav').innerHTML=navigation(page);updateStepStates();$('#step-label').textContent='步骤 '+String(step).padStart(2,'0');$('#step-title').textContent=explicitLayout()&&page===7?'道路坡度':group.title;$('#step-desc').textContent=groupDescription(page);$('#guide-title').textContent=guidance[page][0];$('#guide-text').textContent=explicitLayout()&&page===3?'向车辆操作人员确认回路；停用悬架不分配荷载。':guidance[page][1];const visible=visibleFields(group),required=visible.filter(isRequired);$('#guide-req-title').textContent='本页必填 '+required.length+' 项（含单位）';updateGuide();$('#guide-next').textContent=next===undefined?'确认参数后开始计算。':'下一步：'+fields[next].title+'。';$('#counter').textContent=`${step} / ${pages.length}`;
 $('#form').innerHTML=groupInputHTML(group,visible);$('#form').insertAdjacentHTML('beforeend',pageHint(group,visible.length));updateBeamReference();$('#prev').disabled=step===1;$('#next').textContent=next===undefined?'开始计算 →':'下一步 →';updateSchematic();}
 $('#toggle-view').onclick=()=>{navigationId++;overviewMode=!overviewMode;invalidKeys=new Set();$('#page-error').hidden=true;$('#toggle-view').textContent=overviewMode?'分步视图':'分组总览';render()};
 $('#form').addEventListener('focusin',()=>syncSchematicFocus());
@@ -1042,6 +1102,9 @@ $('#form').oninput=e=>{
   }
   if(key==='collapse_gap_mm')document.querySelectorAll<HTMLInputElement>('[data-stop-station]').forEach(input=>input.placeholder=e.target.value||'—');
  }
+ syncDerivedStandard();
+ const derived=$('#field-n2') as HTMLInputElement|null;
+ if(derived&&!explicitLayout())derived.value=String(model.n2??'');
  invalidate();
  $('#step-check-status').textContent='';
  const layoutPreview=$('#layout-preview');
@@ -1056,11 +1119,16 @@ $('#form').oninput=e=>{
  }
  showPageError(visible.filter(f=>invalidKeys.has(f[0])));
  if(key==='case_name')$('#current-project').textContent=e.target.value||'未命名项目';
+ updateVehicleReferences();
  if(['manual','acc_on','beam_enabled','column_count','explicit_layout','collapse_enabled','route_loads_enabled','route_wind_mode','circuit_count','trailer_outline_enabled','twin_trailer_enabled'].includes(key))render();
  else {if(!overviewMode)updateGuide();updateBeamReference();updateSchematic()}
 };
 $('#form').onclick=e=>{
  if(e.target.closest('[data-open-vehicles]')){openLibrary('vehicle');return}
+ if(e.target.closest('[data-reset-standard-offset]')){
+  if(standardInput(model)){delete model.yg_mm;invalidKeys.delete('yg_mm');invalidate();render();$('#field-yg_mm')?.focus()}
+  return;
+ }
  const addStop=e.target.closest('[data-add-stop-property]'), removeStop=e.target.closest('[data-remove-stop-property]');
  const clearStops=e.target.closest('[data-reset-stop-properties]');
  if(addStop||removeStop||clearStops){
@@ -1128,8 +1196,8 @@ $('#form').onchange=e=>{
 $('#prev').onclick=()=>{const previous=availablePages().filter(i=>i<page).pop();if(previous!==undefined)void openInputPage(previous)};
 $('#next').onclick=()=>{
  const next=availablePages().find(i=>i>page);
- if(next!==undefined)void openInputPage(next);
- else if(validatePage())void run();
+ if(next!==undefined)openInputPage(next);
+ else void run();
 };
 type RouteImportRow = {line:number;values:Model};
 type RouteImportPreview = {rows:RouteImportRow[];max_model_bytes:number};
@@ -1378,7 +1446,7 @@ function checkOpenedProject(data:any):Model {
  return data;
 }
 async function saveModel(saveAs=false):Promise<boolean>{
- const snapshot={...structuredClone(model),format:MODEL_FORMAT,schema_version:MODEL_VERSION,saved_at:new Date().toISOString()};
+ const snapshot={...calculationInput(structuredClone(model)),format:MODEL_FORMAT,schema_version:MODEL_VERSION,saved_at:new Date().toISOString()};
  if(axleCountPending)alignLayoutRows(snapshot);
  const api=desktopProjects(), observed=editVersion;
  if(!api){
@@ -1421,6 +1489,8 @@ async function projectAction(work:()=>Promise<void>){
  try{await work()}catch(error){paintProjectState(friendlyError(error.message),true)}finally{projectBusy=false}
 }
 function displayProject(input:Model,location:ProjectLocation|null,recovered?:RecoveryRecord){
+ inputIssuesRequested=false;
+ paintInputIssues([]);
  model=normalizeModel(input);
  axleCountPending=false;
  projectLocation=location;
@@ -1721,11 +1791,20 @@ function clearComparison(){
  setComparisonBusy(false);
  setComparisonStatus();
 }
+function comparisonRating(value:ComparisonValue):ComparisonValue{
+ return value==='不满足'?'不合格':value==='待核'?'待核定':value==='满足'?'合格':value;
+}
+function comparisonLabel(row:ComparisonRow){
+ return row.key==='failed'?'不合格项目':row.key==='pending'?'待核定项目':row.label;
+}
 function formatComparison(value:ComparisonValue,digits:number,signed=false){
  if(value===null)return '—';
- if(typeof value==='string')return esc(value);
+ if(typeof value==='string')return esc(professionalText(value));
  const rounded=Number(value.toFixed(digits));
  return (signed&&rounded>0?'+':'')+rounded.toFixed(digits);
+}
+function exampleProjectName(value:string):string{
+ return value==='教材例4-1 · 四托架与纵梁加强'?'算例 4-1 · 四托架与纵梁加强':value;
 }
 function comparisonPracticeTitle(input:Model):string {
  return examples.find(example=>example.name===input.training_case)?.lesson?.title||'';
@@ -1741,9 +1820,9 @@ function renderComparison(data:ComparisonResult,labels:{baseline:string;current:
    const cell=(side:'baseline'|'current')=>{
     const value=row[side];
     const fail=value==='不满足'||value==='支承范围外'||value==='超过额定载荷'||value==='回路卸载并超载';
-    return `<td${fail?' class="comparison-failure"':''}>${formatComparison(value,row.digits)}${row[`${side}_note`]?`<small class="comparison-cell-note">${esc(row[`${side}_note`])}</small>`:''}</td>`;
+    return `<td${fail?' class="comparison-failure"':''}>${formatComparison(row.key==='verdict'?comparisonRating(value):value,row.digits)}${row[`${side}_note`]?`<small class="comparison-cell-note">${esc(row[`${side}_note`])}</small>`:''}</td>`;
    };
-   return `<tr data-comparison-metric="${esc(row.key)}"><th scope="row">${esc(row.label)}${row.unit?` / ${esc(row.unit)}`:''}</th>${cell('baseline')}${cell('current')}<td>${formatComparison(row.delta,row.digits,true)}</td></tr>`;
+   return `<tr data-comparison-metric="${esc(row.key)}"><th scope="row">${esc(comparisonLabel(row))}${row.unit?` / ${esc(row.unit)}`:''}</th>${cell('baseline')}${cell('current')}<td>${formatComparison(row.delta,row.digits,true)}</td></tr>`;
   });
   return `<div class="comparison-table-wrap"><table class="comparison-table"><caption>${esc(group.title)}</caption><thead><tr><th scope="col">项目</th><th scope="col">基准</th><th scope="col">当前</th><th scope="col">变化</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
  });
@@ -1813,7 +1892,7 @@ comparisonExport.onclick=async()=>{
   ['当前方案',compared.current_name,comparisonLabels.current],['变化量为当前值减基准值，百分数之差按百分点读取。'],
   ...compared.notices.map(message=>[message]),['分组','项目','单位','基准','基准工况','当前','当前工况','变化']];
  for(const group of compared.groups)for(const row of group.rows)
-  rows.push([group.title,row.label,row.unit,row.baseline,row.baseline_note,row.current,row.current_note,row.delta]);
+  rows.push([group.title,comparisonLabel(row),row.unit,row.key==='verdict'?comparisonRating(row.baseline):row.baseline,row.baseline_note,row.key==='verdict'?comparisonRating(row.current):row.current,row.current_note,row.delta]);
  setComparisonBusy(true);
  try{
   const blob=new Blob(['\ufeff',rows.map(row=>row.map(csvValue).join(',')).join('\r\n')+'\r\n'],{type:'text/csv;charset=utf-8'});
@@ -1830,22 +1909,31 @@ async function run(){
  if(button.disabled)return;
  navigationId++;
  commitAxleCount();
- if(validateAll()>=0)return;
- const current=++revision, snapshot=structuredClone(model);
+ syncDerivedStandard();
+ inputIssuesRequested=true;
+ const issues=collectInputIssues();
+ if(issues.length){paintInputIssues(issues,true);return}
+ paintInputIssues([]);
+ const current=++revision, snapshot=calculationInput(structuredClone(model));
  clearDrawings();
  button.disabled=true;
  $('#input-error').hidden=true;
- button.textContent='计算中…';
+ button.textContent='检查输入…';
  try{
-  const response=await fetch('/api/calculate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(snapshot)});
+  const preflight=await semanticInputIssues(snapshot);
+  if(current!==revision)return;
+  if(preflight.length){paintInputIssues(preflight,true);return}
+  button.textContent='计算中…';
+  const response=await fetch('/api/calculate-presentation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(snapshot)});
   const data=await response.json();
   if(current!==revision)return;
   if(!response.ok)throw Error(friendlyError(data.error||'计算失败'));
+  inputIssuesRequested=false;
   result=data;
   resultModel=snapshot;
   showResult();
   prepareDrawings();
-  $('#result-project-name').textContent=[snapshot.case_name||'未命名项目',snapshot.vehicle_name].filter(Boolean).join(' · ');
+  $('#result-project-name').textContent=[exampleProjectName(snapshot.case_name||'未命名项目'),snapshot.vehicle_name].filter(Boolean).join(' · ');
   $('#result-tab-engineering').hidden=!data.results.structural;
   $('#input-page').hidden=true;
   $('#results-page').hidden=false;
@@ -1861,7 +1949,13 @@ async function run(){
   if(index<0 && /货物支点|货物重心|受力计算|液压回路支承/.test(message))index=4;
   if(index<0 && /风力|地面粗糙度/.test(message))index=6;
   if(index<0 && /口径/.test(message))index=7;
-  if(index>=0){page=index;render()}
+  if(index>=0){
+   const target=visibleFields(fields[index]).find(field=>message.includes(field[1]));
+   const fallback=index===3?(explicitLayout()?'suspension_grid':model.manual?'mp_xA':'xg_mm'):
+     visibleFields(fields[index])[0]?.[0];
+   paintInputIssues([{page:index,key:target?.[0]??fallback??'',label:target?.[1]??fields[index].title,message}],true);
+   return;
+  }
   $('#input-error').textContent='无法完成计算：'+message;
   $('#input-error').hidden=false;
   window.scrollTo(0,0);
@@ -1877,7 +1971,7 @@ function showResult(){
  renderPracticeResult(r);
  if(r.hydraulic){showHydraulicResult(r);return}
  const state=assessmentStyle(r.assessment.state);
- let metric=(label,key,unit)=>`<div class="metric">${label}<strong>${typeof r[key]==='number'?r[key].toFixed(2):'—'} ${unit}</strong></div>`;setVerdict(r.assessment);$('#result').innerHTML=`${assessmentHTML(r.assessment)}<div class="result-level ${state}"><small>稳定性评价</small><br><strong>${esc(r.level==='不足'?'稳定性不足':(r.level||'—')+' 级')}</strong><p>${esc(r.level_desc||'')}</p></div>${r.lateral_ok===false?'<div class="warnings"><strong>当前道路横坡未满足计算条件，请检查运输条件并复核方案。</strong></div>':''}<div class="metrics">${metric('允许横坡','ak_deg','°')}${metric('允许横倾角','psik_deg','°')}${metric('给定横坡下实际ψ','actual_psi_deg','°')}${metric('β1','beta1_deg','°')}${metric('β2','beta2_deg','°')}${metric('组合重心高度','H_mm','mm')}${metric('几何稳定角','phi_deg','°')}${metric('塌点临界重心高度','Hp_mm','mm')}${metric('塌点后倾斜角','theta_deg','°')}</div>${r.beta_calibration_note?`<p class="axle-load-note">横坡倾角标定：${esc(r.beta_calibration_note)}（口径：${esc(r.lateral_beta_mode||'—')}）</p>`:''}${r.actual_lateral?`<p class="axle-load-note">给定横坡下：α=${r.actual_lateral.alpha_deg?.toFixed(3)??'—'}°，β1=${r.actual_lateral.beta1_deg?.toFixed(3)??'—'}°，β2=${r.actual_lateral.beta2_deg?.toFixed(3)??'—'}°，ψ实际=${r.actual_lateral.psi_deg?.toFixed(3)??'—'}°，实际车板倾角（不含β0）=${r.actual_lateral.deck_tilt_deg?.toFixed(3)??'—'}°</p>`:''}<div class="collapse-result ${r.collapse_ok===true?'ok':'warn'}"><strong>塌点校核：${r.collapse_ok===true?'满足':r.collapse_ok===false?'不满足':'无法判定'}</strong><span>按 C 回路外端第 ${r.collapse_axle} 轴右侧限位假设计算。</span></div>${result.warnings.length?`<div class="warnings"><strong>计算提示</strong><ul>${result.warnings.map(w=>`<li>${esc(friendlyError(w).replace(/β1/g,'轮胎变形角').replace(/β2/g,'储能器倾斜角'))}</li>`).join('')}</ul></div>`:''}${beamOverview(r.structural)}<div class="result-advice">${(r.level_advice||[]).length?`<strong>控制建议</strong><ul>${r.level_advice.map(a=>`<li>${esc(a)}</li>`).join('')}</ul>`:''}</div><div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`;$('#export-result').onclick=saveCalculationData;document.querySelectorAll<HTMLButtonElement>('#result [data-export]').forEach(b=>b.onclick=()=>exportFile(b))}
+ let metric=(label,key,unit)=>`<div class="metric">${label}<strong>${typeof r[key]==='number'?r[key].toFixed(2):'—'} ${unit}</strong></div>`;setVerdict(r.assessment);$('#result').innerHTML=`${assessmentHTML(r.assessment)}<div class="result-level ${state}"><small>稳定性评价</small><br><strong>${esc(r.level==='不足'?'稳定性不足':(r.level||'—')+' 级')}</strong><p>${esc(professionalText(r.level_desc))}</p></div>${r.lateral_ok===false?'<div class="warnings"><strong>当前道路横坡未满足计算条件，请检查运输条件并复核方案。</strong></div>':''}<div class="metrics">${metric('允许横坡','ak_deg','°')}${metric('允许横倾角','psik_deg','°')}${metric('给定横坡下实际ψ','actual_psi_deg','°')}${metric('β1','beta1_deg','°')}${metric('β2','beta2_deg','°')}${metric('组合重心高度','H_mm','mm')}${metric('几何稳定角','phi_deg','°')}${metric('塌点临界重心高度','Hp_mm','mm')}${metric('塌点后倾斜角','theta_deg','°')}</div>${r.beta_calibration_note?`<p class="axle-load-note">横坡倾角标定：${esc(professionalText(r.beta_calibration_note))}（口径：${esc(professionalText(r.lateral_beta_mode||'—'))}）</p>`:''}${r.actual_lateral?`<p class="axle-load-note">给定横坡下：α=${r.actual_lateral.alpha_deg?.toFixed(3)??'—'}°，β1=${r.actual_lateral.beta1_deg?.toFixed(3)??'—'}°，β2=${r.actual_lateral.beta2_deg?.toFixed(3)??'—'}°，ψ实际=${r.actual_lateral.psi_deg?.toFixed(3)??'—'}°，实际车板倾角（不含β0）=${r.actual_lateral.deck_tilt_deg?.toFixed(3)??'—'}°</p>`:''}<div class="collapse-result ${r.collapse_ok===true?'ok':'warn'}"><strong>塌点校核：${r.collapse_ok===true?'满足':r.collapse_ok===false?'不满足':'无法判定'}</strong><span>按 C 回路外端第 ${r.collapse_axle} 轴右侧限位假设计算。</span></div>${result.warnings.length?`<div class="warnings"><strong>计算提示</strong><ul>${result.warnings.map(w=>`<li>${esc(friendlyError(w).replace(/β1/g,'轮胎变形角').replace(/β2/g,'储能器倾斜角'))}</li>`).join('')}</ul></div>`:''}${beamOverview(r.structural)}<div class="result-advice">${(r.level_advice||[]).length?`<strong>控制建议</strong><ul>${r.level_advice.map(a=>`<li>${esc(professionalText(a))}</li>`).join('')}</ul>`:''}</div><div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`;$('#export-result').onclick=saveCalculationData;document.querySelectorAll<HTMLButtonElement>('#result [data-export]').forEach(b=>b.onclick=()=>exportFile(b))}
 function supportTable(supports: any[]): string {
  if(!supports?.length)return '';
  return `<div class="support-table"><table><caption>货物托架反力</caption><thead><tr><th scope="col">托架</th><th scope="col">距前端 / m</th><th scope="col">反力 / kN</th><th scope="col">间隙 / mm</th><th scope="col">状态</th></tr></thead><tbody>${supports.map((s,i)=>`<tr><th scope="row">${i+1}</th><td>${s.x_m.toFixed(3)}</td><td>${s.force_kN.toFixed(2)}</td><td>${s.gap_mm.toFixed(3)}</td><td>${s.force_kN>1e-6?'承载':s.gap_mm>1e-6?'脱空':'零载'}</td></tr>`).join('')}</tbody></table></div>`;
@@ -1943,7 +2037,7 @@ function showHydraulicResult(r: any){
   ${(groups.length===4||groups.length===6)?fourCircuitInputs(h.circuits):`<div class="support-table"><table><caption>单回路失压静态筛查</caption><thead><tr><th scope="col">失压回路</th><th scope="col">投影距剩余支承线段 / mm</th></tr></thead><tbody>${Object.entries<number>(h.loss_distance_m).map(([key,v])=>`<tr><th scope="row">${esc(key)}</th><td>${(v*1000).toFixed(1)}</td></tr>`).join('')}</tbody></table></div>`}</div>
   ${(groups.length===4||groups.length===6)?fourCircuitFailure(h.failure_cases,groups):''}
   ${collapseSummary(h)}
-  <div class="warnings"><strong>计算范围</strong><ul>${result.warnings.map((message:string)=>`<li>${esc(message)}</li>`).join('')}</ul></div>
+  <div class="warnings"><strong>计算范围</strong><ul>${result.warnings.map((message:string)=>`<li>${esc(professionalText(message))}</li>`).join('')}</ul></div>
   ${beamOverview(r.structural)}
   <div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`;
  $('#export-result').onclick=saveCalculationData;
@@ -2147,7 +2241,7 @@ $('#result').addEventListener('click',(event:MouseEvent)=>{
  const target=event.target as HTMLElement;
  if(target.closest('[data-open-engineering]'))openResultPanel('engineering');
  const route=target.closest<HTMLButtonElement>('[data-route-drawing]');
- if(route)openResultPanel('drawings',{kind:'forces',section:Number(route.dataset.routeDrawing)});
+ if(route)openResultPanel('drawings',{kind:'route_forces',section:Number(route.dataset.routeDrawing)});
 });
 function beamSummary(b: any): string {
  const check = (v: any) => v===null?'<span class="check na">未校核</span>':v?'<span class="check ok">✓ 满足</span>':'<span class="check bad">✗ 不满足</span>';
@@ -2177,8 +2271,10 @@ function beamSummary(b: any): string {
   </div>${profileSummary}${supportTable(b.supports)}${sections}</div>`;
 }
 const engineeringKinds = [['loading','装载布置图'],['beam_forces','纵梁受力简图'],['moment','弯矩图'],['shear','切向力图'],['deflection','变形图']];
-const drawingNames: Record<string,string>={support:'编点图',geometry:'几何校核图',forces:'受力图',
- collapse:'塌点接触图',failure:'失压筛查图',settled:'失压后静载图',...Object.fromEntries(engineeringKinds)};
+const engineeringDrawingNames: Record<string,string>=Object.fromEntries(engineeringKinds);
+function drawingFileName(kind: string):string {
+ return engineeringDrawingNames[kind]??drawingSpec(kind)?.desktop_stem;
+}
 function exportPath(kind: string, circuit='', section=0): string {
  const query=new URLSearchParams();
  if(circuit)query.set('circuit',circuit);
@@ -2191,7 +2287,7 @@ async function exportFile(button: HTMLButtonElement, circuit=''){
  const message: HTMLElement = button.closest('[data-export-scope]')?.querySelector('[data-export-status]')??$('#export-message');
  const isCad=kind.endsWith('_dxf');
  const namedFiles:Record<string,string>={report:'计算报告.docx',route_csv:'路段工况明细.csv',beam_csv:'纵梁截面明细.csv',settled_csv:'失压静载明细.csv',axle_csv:'逐轴与逐悬架静载.csv',review_zip:'复核资料.zip'};
- const filename=namedFiles[kind]??drawingNames[kind.replace(/_dxf$/,'')]+(isCad?'.dxf':'.png');
+ const filename=namedFiles[kind]??drawingFileName(kind.replace(/_dxf$/,''))+(isCad?'.dxf':'.png');
  button.disabled=true;
  message.textContent=kind==='review_zip'?'正在汇集报告与图纸…':'正在生成文件…';
  try{
@@ -2259,7 +2355,8 @@ async function saveCalculationData(event:MouseEvent){
  const current=revision;
  const button=event.currentTarget as HTMLButtonElement;
  const message=$('#export-message');
- const blob=new Blob([JSON.stringify(result,null,2)],{type:'application/json'});
+ const {drawing_catalog: _drawingCatalog, ...data}=result;
+ const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
  button.disabled=true;
  try{
   const status=await saveExport(blob,projectFileStem(resultModel)+'-计算结果.json');
@@ -2379,8 +2476,15 @@ function renderEngineering(snapshot: Model, current: number, structural: any){
   }catch(e){if(current===revision)message.textContent='生成失败：'+friendlyError(e.message)}
  });
 }
-type DrawingKind = 'support' | 'geometry' | 'forces' | 'collapse' | 'failure' | 'settled';
+type DrawingKind = 'support' | 'geometry' | 'forces' | 'route_forces' | 'collapse' | 'failure' | 'settled';
 type DrawingSelection = {circuit?:string; section?:number};
+type DrawingSpec = {
+  kind:string; label:string; caption:string; desktop_stem:string; cad:boolean;
+  scope:'base'|'road'|'fault'|'beam';
+};
+function drawingSpec(kind: string): DrawingSpec|undefined {
+  return (result?.drawing_catalog as DrawingSpec[]|undefined)?.find(entry=>entry.kind===kind);
+}
 let drawingKind: DrawingKind = 'support', drawingCircuit='', drawingSection=0;
 let drawingUrls: Record<string,string> = {}, drawingToken=0;
 const drawingCircuitSelect=document.querySelector<HTMLSelectElement>('#drawing-circuit')!;
@@ -2398,15 +2502,6 @@ function drawingGroups(kind: DrawingKind): string[] {
 }
 function drawingKey(kind: DrawingKind, circuit: string, section: number): string {return `${kind}:${circuit}:${section}`}
 function routeFigureName(index:number): string {return `路段${String(index).padStart(2,'0')}-力学工况图`}
-const cadDrawings = new Set<DrawingKind>(['support','collapse','failure','settled']);
-const DRAWING_CAPTION: Record<DrawingKind,string> = {
-  support: '预览由本次 DXF 图纸渲染；车体外框为示意，不代表实际外形尺寸。',
-  geometry: '几何校核图：重心投影 M、稳定线 ME 与支承三角形，用于理解几何稳定角 φ。',
-  forces: '受力示意图用于理解计算条件，请结合完整计算书复核。',
-  collapse: '紫虚线标出转轴，方框标出首触限位。限位编号依次为轴线和纵列。',
-  failure: '蓝线标出移除失压回路后用于筛查的支承范围，红十字标出坡面重心投影。',
-  settled: '方框标出承压限位。图中列出各处法向静载和限位压缩量。'
-};
 let drawingScale=1, drawingX=0, drawingY=0, dragging=false, dragStartX=0, dragStartY=0;
 function clearDrawings(){
   openedResultPanels.clear();
@@ -2426,7 +2521,7 @@ function clearDrawings(){
 function renderProcess(steps: any[]){
   const groups: Record<string, any[]> = {};
   for(const step of steps){const name=step.block || '其他'; (groups[name] ||= []).push(step)}
-  $('#process-content').innerHTML=Object.entries(groups).map(([name,items],i)=>`<details class="process-group" ${i===0?'open':''}><summary>${esc(name)} <span>（${items.length} 项）</span></summary><div class="process-list">${items.map(s=>`<div class="process-step"><strong>${esc(plainTitle(s.title))}</strong>${s.formula?`<div class="process-row"><span>计算公式</span><span>${esc(s.formula)}</span></div>`:''}${s.substituted?`<div class="process-row"><span>数值代入</span><span>${esc(s.substituted)}</span></div>`:''}${s.value!==null?`<div class="process-row value"><span>计算结果</span><span>${esc(s.value)} ${esc(s.unit)}</span></div>`:''}${s.note?`<div class="process-row"><span>说明</span><span>${esc(s.note)}</span></div>`:''}</div>`).join('')}</div></details>`).join('');
+  $('#process-content').innerHTML=Object.entries(groups).map(([name,items],i)=>`<details class="process-group" ${i===0?'open':''}><summary>${esc(professionalText(name))} <span>（${items.length} 项）</span></summary><div class="process-list">${items.map(s=>`<div class="process-step"><strong>${esc(professionalText(plainTitle(s.title)))}</strong>${s.formula?`<div class="process-row"><span>计算公式</span><span>${esc(professionalText(s.formula))}</span></div>`:''}${s.substituted?`<div class="process-row"><span>数值代入</span><span>${esc(professionalText(s.substituted))}</span></div>`:''}${s.value!==null?`<div class="process-row value"><span>计算结果</span><span>${esc(s.value)} ${esc(s.unit)}</span></div>`:''}${s.note?`<div class="process-row"><span>说明</span><span>${esc(professionalText(s.note))}</span></div>`:''}</div>`).join('')}</div></details>`).join('');
 }
 function resetView(){drawingScale=1;drawingX=0;drawingY=0;applyView()}
 function applyView(){ $('#drawing-image').style.transform=`translate(${drawingX}px,${drawingY}px) scale(${drawingScale})` }
@@ -2446,9 +2541,14 @@ function displayDrawing(url:string){
 }
 async function showDrawing(kind: DrawingKind, snapshot: Model, token: number,
  selection:DrawingSelection={circuit:drawingCircuit, section:drawingSection}){
+  const spec=drawingSpec(kind);
+  if(!spec){
+    $('#drawing-message').textContent='图纸目录未加载，请重新打开软件后计算。';
+    return;
+  }
   const groups=drawingGroups(kind);
   const h=result?.results.hydraulic;
-  const routeSections=kind==='forces'?h?.route_sections?.sections??[]:[];
+  const routeSections=kind==='route_forces'?h?.route_sections?.sections??[]:[];
   drawingKind=kind;
   drawingCircuit=groups.includes(selection.circuit??'')?selection.circuit!:'';
   drawingSection=routeSections[(selection.section??0)-1]?selection.section!:0;
@@ -2467,16 +2567,16 @@ async function showDrawing(kind: DrawingKind, snapshot: Model, token: number,
     button.classList.toggle('active',active);
     button.setAttribute('aria-pressed',String(active));
   });
-  $('#drawing-export').hidden=!cadDrawings.has(kind);
-  $('#drawing-card').classList.toggle('cad-sheet',cadDrawings.has(kind));
-  $('#drawing-description').textContent=cadDrawings.has(kind)?'预览由 DXF 图纸渲染，可导出 DXF 或 PNG。':'可缩放查看并导出 PNG。';
+  $('#drawing-export').hidden=!spec.cad;
+  $('#drawing-card').classList.toggle('cad-sheet',spec.cad);
   const route=routeSections[selectedSection-1];
-  $('#drawing-caption').textContent=h && kind==='forces'
-    ? (h.road_loads?'对照各工况的单悬架载荷及合力落点。支承范围外的工况只显示落点。':'列出各回路单悬架静载，虚线标示额定载荷。')
-    : kind==='support'&&snapshot.trailer_outline_enabled===true
-      ? '黑线按输入绘制挂车外廓。外侧尺寸线标注挂车总长与总宽。' : DRAWING_CAPTION[kind];
-  $('#drawing-title').textContent=route?`第 ${selectedSection} 路段 · ${route.name}`:
-   kind==='forces'?(h?.road_loads?'给定坡面 · 力学工况图':h?'回路静载图':'三维受力图'):drawingNames[kind];
+  const detail=route?`第 ${selectedSection} 路段 · ${route.name}`:
+    '给定坡面 · 力学工况';
+  $('#drawing-description').textContent=kind==='forces'?'水平回路静载 · 单悬架法向荷载':kind==='route_forces'?detail:
+    spec.cad?'预览由 DXF 图纸渲染，可导出 DXF 或 PNG。':'可缩放查看并导出 PNG。';
+  $('#drawing-caption').textContent=kind==='support'&&snapshot.trailer_outline_enabled===true
+      ? '黑线按输入绘制挂车外廓。外侧尺寸线标注挂车总长与总宽。' : spec.caption;
+  $('#drawing-title').textContent=spec.label;
   $('#drawing-export-status').textContent='';
   drawingImage.removeAttribute('src');
   drawingImage.alt=(selectedCircuit?`${selectedCircuit} 回路 · `:'')+$('#drawing-title').textContent;
@@ -2501,29 +2601,31 @@ async function showDrawing(kind: DrawingKind, snapshot: Model, token: number,
   }
 }
 function prepareDrawings(){
-  const hydraulic=!!result.results.hydraulic;
-  $('[data-drawing="geometry"]').hidden=hydraulic;
-  $('[data-drawing="forces"]').textContent=hydraulic?(result.results.hydraulic.road_loads?'力学工况图':'回路静载图'):'三维受力图';
   const loss=result.results.hydraulic;
+  $('[data-drawing="route_forces"]').hidden=!loss?.road_loads && !loss?.route_sections?.sections?.length;
   $('[data-drawing="collapse"]').hidden=!loss?.collapse.length;
   $('[data-drawing="failure"]').hidden=!loss?.failure_cases.length;
   $('[data-drawing="settled"]').hidden=!loss?.collapse.some((entry:any)=>entry.settled?.support_m);
+  document.querySelectorAll<HTMLButtonElement>('[data-drawing]').forEach(button=>{
+    const spec=drawingSpec(button.dataset.drawing!);
+    if(spec)button.textContent=spec.label;
+  });
 }
 document.querySelectorAll<HTMLButtonElement>('[data-drawing]').forEach(b=>b.onclick=()=>{if(resultModel)showDrawing(b.dataset.drawing as DrawingKind,resultModel,drawingToken)});
 $('#zoom-in').onclick=()=>setZoom(1.25);$('#zoom-out').onclick=()=>setZoom(.8);$('#zoom-reset').onclick=resetView;
 drawingCircuitSelect.onchange=()=>{if(resultModel)showDrawing(drawingKind,resultModel,drawingToken,{circuit:drawingCircuitSelect.value})};
-drawingRouteSelect.onchange=()=>{if(resultModel)showDrawing('forces',resultModel,drawingToken,{section:Number(drawingRouteSelect.value)})};
+drawingRouteSelect.onchange=()=>{if(resultModel)showDrawing('route_forces',resultModel,drawingToken,{section:Number(drawingRouteSelect.value)})};
 retryDrawing.onclick=()=>{if(resultModel)void showDrawing(drawingKind,resultModel,drawingToken)};
 drawingPng.onclick=()=>{
  const url=drawingUrls[drawingKey(drawingKind,drawingCircuit,drawingSection)];
  if(!resultModel||!url)return;
  const circuit=drawingCircuit?`-${drawingCircuit}回路`:'';
- const title=drawingSection?routeFigureName(drawingSection):drawingNames[drawingKind];
+ const title=drawingSection?routeFigureName(drawingSection):drawingFileName(drawingKind);
  void savePreview(drawingPng,url,`${projectFileStem(resultModel)}${circuit}-${title}.png`);
 };
 $('#drawing-export').onclick=()=>{
   const button=$('#drawing-export');
-  if(!cadDrawings.has(drawingKind))return;
+  if(!drawingSpec(drawingKind)?.cad)return;
   button.dataset.export=drawingKind+'_dxf';
   exportFile(button,drawingCircuit);
 };
@@ -2545,7 +2647,7 @@ function currentPractice(input:Model|null): PracticeExample|undefined{
  return examples.find(example=>example.name===input?.training_case);
 }
 function exampleTitle(example:PracticeExample):string{
- return example.lesson?.title||String(example.model.case_name||example.name);
+ return example.lesson?.title||exampleProjectName(String(example.model.case_name||example.name));
 }
 function formatLessonValue(value:unknown,check:LessonCheck):string{
  if(typeof value==='boolean')return value?'满足':'未满足';
@@ -2597,11 +2699,11 @@ function renderPracticeDetail(){
   const preview=lesson.preview;
   const summary=preview?`<section class="practice-preview" data-state="${esc(preview.state)}">
     <strong>预期综合判定 · ${esc(preview.state)}</strong><b>${esc(preview.topic)}</b>
-    <p>${esc(preview.reason)}</p></section>`:'';
-  detail.innerHTML=`<h3>${esc(lesson.title)}</h3>${summary}<p>${esc(lesson.intro)}</p>
-    <h4>操作步骤</h4><ol>${lesson.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ol>
+    <p>${esc(professionalText(preview.reason))}</p></section>`:'';
+  detail.innerHTML=`<h3>${esc(lesson.title)}</h3>${summary}<p>${esc(professionalText(lesson.intro))}</p>
+    <h4>操作步骤</h4><ol>${lesson.steps.map(step=>`<li>${esc(professionalText(step))}</li>`).join('')}</ol>
     <h4>结果对照</h4>${lessonValues(lesson)}
-    <p class="practice-basis">依据 · ${esc(lesson.basis)}</p>`;
+    <p class="practice-basis">方法来源 · ${esc(professionalText(lesson.basis))}</p>`;
  }
  detail.scrollTop=0;
 }
@@ -2665,7 +2767,7 @@ function openBasis(){
   $('#modal-title').textContent = '使用手册与参考资料';
   $('#modal-sub').textContent = '按主题选择文档，可使用目录和搜索定位内容。';
   $('#basis-tabs').hidden=false; lastModalFocus=document.activeElement as HTMLElement;
-  $('#modal-foot').textContent = '实际计算请使用经确认的货物、车辆和路线资料。';
+  $('#modal-foot').textContent = '参考资料用于追溯方法与适用范围。实际计算请使用经确认的工程资料，并核查适用标准。';
   renderBasis();
   $('#basis-modal').hidden=false; ($('#basis-modal button[data-modal-close]') as HTMLElement).focus();
 }

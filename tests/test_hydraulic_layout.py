@@ -136,5 +136,6 @@ class HydraulicLayoutTests(unittest.TestCase):
             self.assertIn('塌点后首次机械接触',xml)
             self.assertIn('车货合计逐轴静载',xml)
             media = [report.read(name) for name in report.namelist() if name.startswith('word/media/')]
-            self.assertEqual(len(media),3)
+            self.assertEqual(len(media),4)
+            self.assertIn(render(model,'geometry'),media)
             self.assertTrue(render(model,'collapse') in media, '独立 PNG 应与报告内的塌点图一致')

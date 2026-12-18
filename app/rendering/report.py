@@ -1,8 +1,8 @@
 """Build the Word calculation report shared by desktop and CLI exports."""
 import datetime
 import math
-import os
 import re
+from io import BytesIO
 from unicodedata import east_asian_width
 
 from docx import Document
@@ -12,6 +12,9 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Mm, Pt, RGBColor
 
+from app.assessment_presentation import assessment_for_display
+from app.drawing_catalog import BASE_DRAWINGS, BEAM_DRAWINGS, DRAWINGS_BY_KIND, ROAD_DRAWING, route_section_caption
+from app.presentation import professional_text
 from app.service import CASE_DOCUMENT_FIELDS
 from .settled_trace import settled_cases, settled_supports
 
@@ -125,18 +128,27 @@ def _table(doc, rows, header=None, widths=None):
     return table
 
 
-def _figure(doc, source, description, max_height=Mm(153)):
+def _figure(doc, source, description, max_height=Mm(153), *, media_name=None):
     paragraph = doc.add_paragraph()
     paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
     paragraph.paragraph_format.space_before = Pt(6)
     paragraph.paragraph_format.keep_with_next = True
     picture = paragraph.add_run().add_picture(source, width=Inches(6.15))
+    if media_name is not None:
+        # A BytesIO source normally becomes image.png in the drawing properties.
+        picture._inline.graphic.graphicData.pic.nvPicPr.cNvPr.name = media_name
     if picture.height > max_height:
         picture.width = int(picture.width * max_height / picture.height)
         picture.height = max_height
     picture._inline.docPr.set('descr', description)
     caption = doc.add_paragraph(f'图 {len(doc.inline_shapes)}　{description}', style='Caption')
     caption.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+
+def _catalog_figures(doc, drawings, entries, **layout):
+    for drawing in entries:
+        if (image := drawings.get(drawing.kind)) is not None:
+            _figure(doc, BytesIO(image), drawing.word_caption, media_name=drawing.word_media_name, **layout)
 
 
 def _report_number(value, digits, unit, signed=False):
@@ -154,12 +166,12 @@ def _rating_text(hydraulic):
 
 def _overview(doc, params, results):
     assessment = results['assessment']
-    _h(doc, '校核摘要 · '+assessment['state'], 12)
-    rows = [[r['label'], r['detail'], r['display']] for r in assessment['rows']]
+    _h(doc, '校核摘要 · '+assessment['rating'], 12)
+    rows = [[r['label'], r['detail'], r['rating']] for r in assessment['rows']]
     table = _table(doc, rows, header=['校核项','本次工况或控制值','判定'], widths=[1.15,3.45,1.65])
     for row in table.rows[1:]:
         cell = row.cells[-1]
-        if any(flag in cell.text for flag in ('不满足','超载','支承范围外','需复核','待核')):
+        if any(flag in cell.text for flag in ('不合格','超载','支承范围外','待核定')):
             _font(cell.paragraphs[0].runs[0], 10, True, color='8C392B')
 
 
@@ -176,14 +188,17 @@ def _project_sources(doc, case):
         _p(doc, '货物、车辆与限值、道路勘测资料均未登记。')
 
 
-def build_report(params, out, img1, img2, structural_charts=(), contact_path=None, failure_path=None,
-                 settled_path=None, *, route_figures=()):
+def build_report(params, out, drawings, *, route_figures=()):
     """构造稳定性计算报告并返回 Document 对象。"""
-    R = out["results"]
+    raw = out["results"]
+    R = {**raw, "assessment": assessment_for_display(raw), "level_desc": professional_text(raw.get("level_desc", ""))}
+    out = {**out, "results": R}
     case = params.get("case", {})
     doc = Document()
 
     project = str(case.get('case_name') or '未命名项目')
+    if case.get('training') and project == '练习 · 教材例4-1 · 四托架与纵梁加强':
+        project = '练习 · 算例 4-1 · 四托架与纵梁加强'
     _setup_document(doc, project)
     name = '液压编点与支承静力计算报告' if 'hydraulic' in R else '公路大件运输稳定性计算报告'
     doc.core_properties.title = name
@@ -201,22 +216,29 @@ def build_report(params, out, img1, img2, structural_charts=(), contact_path=Non
         _p(doc, '练习资料 · 用于熟悉计算与出图流程', 11, True).alignment = WD_ALIGN_PARAGRAPH.CENTER
     _p(doc, f"生成时间 {datetime.datetime.now():%Y-%m-%d %H:%M:%S}", 9).alignment = WD_ALIGN_PARAGRAPH.CENTER
     _overview(doc, params, R)
+    issues = [row for row in R['assessment']['rows'] if row['action']]
+    if issues:
+        _h(doc, '整改与核定事项', 12)
+        for row in sorted(issues, key=lambda row: row['state'] != '不满足'):
+            _p(doc, ('整改' if row['state']=='不满足' else '核定')+' · '+row['label'], 10, True)
+            _p(doc, '控制值或待核原因：'+row['detail'], 10)
+            _p(doc, '处理建议：'+row['action'], 10)
     for advice in R['assessment']['advice']:
         _p(doc,advice,10)
     _project_sources(doc, case)
 
     if 'hydraulic' in R:
-        _hydraulic_report(doc, params, out, img1, img2, contact_path, failure_path, settled_path, route_figures)
-        _structural_section(doc, R.get('structural'), structural_charts, '五、挂车纵梁分析')
+        _hydraulic_report(doc, params, out, drawings, route_figures)
+        _structural_section(doc, R.get('structural'), drawings, '五、挂车纵梁分析')
         return doc
 
     # 一、计算依据与口径声明
     _h(doc, '一、计算依据与适用范围')
     _p(doc, '标准三点编点采用《公路大件运输技术》第三章。几何稳定性参见式（3-1）至（3-9），力学校核参见式（3-10）至（3-37），稳定性分级采用表 3-1 和表 3-5。', 11)
-    _p(doc, '侧风按教材式（3-15）和表 3-2 至 3-4 估算，其中风载系数沿用教材引用的历史版本。实际方案的横坡、车货参数和风荷载取值需逐项复核。', 11)
+    _p(doc, '侧风按上述资料式（3-15）及表 3-2 至 3-4 估算，风载系数源于该资料采用的历史版本；工程应用须复核项目采用的风荷载依据及适用性。', 11)
     _p(doc, '本报告用于车辆和挂车校核。路线空间、桥涵结构和许可评价按各自适用依据另行办理。', 11, True)
     sw = params.get("switches", {})
-    _p(doc, f"允许横倾角中的轮胎变形角采用{sw.get('beta1_mode', '原书口径')}。", 11)
+    _p(doc, f"允许横倾角中的轮胎变形角采用{professional_text(sw.get('beta1_mode', '原书口径'))}。", 11)
 
     # 二、基础参数
     _h(doc, "二、基础参数")
@@ -250,19 +272,17 @@ def build_report(params, out, img1, img2, structural_charts=(), contact_path=Non
          "超载安全系数 k2", str(params["k2"])],
     ], header=["参数", "取值", "参数", "取值"])
 
-    # 三、编点平面图
-    _h(doc, "三、挂车液压支承编点平面图")
-    if img1 and os.path.exists(img1):
-        _figure(doc, img1, '挂车液压支承编点平面图')
+    # 三、基础图
+    _h(doc, '三、稳定性分析基础图')
+    _catalog_figures(doc, drawings, BASE_DRAWINGS[:1])
     _p(doc, f"合力位置：A({R['xA_mm']:.0f}, {R['yA_mm']:.0f})　"
             f"B({R['xB_mm']:.0f}, {R['yB_mm']:.0f})　"
             f"C({R['xC_mm']:.0f}, {R['yC_mm']:.0f})　[mm]", 11)
     _p(doc, f"重心投影：M({R['xg_mm']:.0f}, {R['yg_mm']:.0f})　[mm]", 11)
 
-    # 四、三维受力示意图
-    _h(doc, "四、稳定性计算三维受力示意图")
-    if img2 and os.path.exists(img2):
-        _figure(doc, img2, '稳定性三维受力示意图')
+    # 四、几何及受力图
+    _h(doc, '四、几何及受力图')
+    _catalog_figures(doc, drawings, BASE_DRAWINGS[1:])
 
     # 五、计算结果汇总
     _h(doc, "五、计算结果汇总")
@@ -288,25 +308,23 @@ def build_report(params, out, img1, img2, structural_charts=(), contact_path=Non
 
     # 六、结论与建议
     _h(doc, "六、结论与建议")
-    _p(doc, "综合校核 · "+R['assessment']['state'],12,True)
+    _p(doc, "综合校核 · "+R['assessment']['rating'],12,True)
     _p(doc, f"稳定性级别：{R['level']}", 12, True)
     _p(doc, R["level_desc"], 11.5)
-    _p(doc, "技术控制措施：", 11.5, True)
-    for i, a in enumerate(R["level_advice"], 1):
-        _p(doc, f"{i}. {a}", 11, indent=18)
+    _p(doc, "分项处理要求见报告首页的校核摘要及整改与核定事项。", 11)
     if out["warns"]:
         _p(doc, "告警与口径提示：", 11.5, True)
         for w in out["warns"]:
-            _p(doc, "· " + w, 11, indent=18)
+            _p(doc, "· " + professional_text(w), 11, indent=18)
 
     # 七、完整计算过程
     _h(doc, "七、完整计算过程")
     _calculation_steps(doc, out["steps"])
-    _structural_section(doc, R.get('structural'), structural_charts, '八、挂车纵梁分析')
+    _structural_section(doc, R.get('structural'), drawings, '八、挂车纵梁分析')
     return doc
 
 
-def _hydraulic_report(doc, params, out, img1, img2, contact_path, failure_path, settled_path, route_figures):
+def _hydraulic_report(doc, params, out, drawings, route_figures):
     h = out['results']['hydraulic']
     layout = params['hydraulic_layout']
     _h(doc, '一、工况与参数')
@@ -315,11 +333,11 @@ def _hydraulic_report(doc, params, out, img1, img2, contact_path, failure_path, 
     if layout.springs:
         _p(doc, '四回路增加整组等效刚度和相对支承高度，按竖向变形相容计算反力。出现卸载时按剩余承压支承复核。', 11)
     if h['road_loads']:
-        _p(doc, '坡面校核按给定坡度、制动及侧风逐工况平衡。按风级估算时采用教材表 3-2 至 3-4。使用直接输入时，以本报告列出的侧风值和作用高为准。', 11)
+        _p(doc, '坡面校核按给定坡度、制动及侧风逐工况平衡。按风级估算采用《公路大件运输技术》表 3-2 至 3-4，估算结果须核对项目风荷载资料。使用直接输入时，以本报告列出的侧风值和作用高为准。', 11)
     if h['collapse'] or h['failure_cases']:
         _p(doc, '失压与机械限位按剩余支承及接触位置做静力筛查。推导和独立算例见项目资料《多纵列计算调研》。', 11)
     for warning in out['warns']:
-        _p(doc, warning, 11)
+        _p(doc, professional_text(warning), 11)
     _table(doc, [
         ['挂车布局', f"{params['n']} 条轴线 × {h['columns']} 纵列"],
         ['轴距', f"{params['a_m']:.3f} m"],
@@ -334,7 +352,7 @@ def _hydraulic_report(doc, params, out, img1, img2, contact_path, failure_path, 
     if layout.springs:
         _table(doc, [[key,f'{s.stiffness_kN_mm:g}',f'{s.rest_offset_mm:+g}'] for key,s in layout.springs.items()],
                header=['回路','整组刚度 / kN/mm','支承高度差 / mm'])
-    _figure(doc, img1, '逐悬架编点与回路合力位置')
+    _catalog_figures(doc, drawings, BASE_DRAWINGS[:2])
     _h(doc, '三、坡面静载与失压筛查')
     _p(doc, f"水平工况：{h['states']['level']}。给定坡面：{h['states']['route']}。", 11, True)
     def load(value, phase):
@@ -345,11 +363,12 @@ def _hydraulic_report(doc, params, out, img1, img2, contact_path, failure_path, 
     _report_axle_loads(doc,h['axle_loads'])
     if h['road_loads']:
         _report_route_loads(doc,h['road_loads'],[c['group'] for c in h['circuits']])
-    _figure(doc, img2, '给定坡面 · 道路工况回路载荷' if h['road_loads'] else '液压回路静载')
+    _catalog_figures(doc, drawings, BASE_DRAWINGS[2:])
+    _catalog_figures(doc, drawings, (ROAD_DRAWING,))
     if h['route_sections']:
         _report_route_sections(doc,h['route_sections'])
-        for index, name, source in route_figures:
-            _figure(doc, str(source), f'第 {index} 路段 · {name} · 力学工况图')
+        for index, name, image in route_figures:
+            _figure(doc, BytesIO(image), route_section_caption(index, name), media_name=f'route-{index}.png')
     _table(doc, [[entry['direction'],f"{entry['angle_deg']:.2f}°" if entry['angle_deg'] is not None else '—',
                   entry['unloads'] or '—'] for entry in h['geometry']], header=['方向','几何临界角','首先卸载回路'])
     if h['failure_cases']:
@@ -360,8 +379,7 @@ def _hydraulic_report(doc, params, out, img1, img2, contact_path, failure_path, 
             values = [f'{case["per_suspension_kN"][key]:.2f}' if key in case['per_suspension_kN'] else '—' for key in layout.springs]
             rows.append([case['group'], *values, case['state']])
         _table(doc, rows, header=['失压回路', *layout.springs, '判定'])
-        if failure_path is not None:
-            _figure(doc, str(failure_path), '单回路失压后三点支承筛查')
+        _catalog_figures(doc, drawings, (DRAWINGS_BY_KIND['failure'],))
     else:
         _table(doc, [[group,f'{distance*1000:.1f} mm'] for group,distance in h['loss_distance_m'].items()],
                header=['失压回路','坡面重心投影距剩余支承线段'])
@@ -393,8 +411,7 @@ def _hydraulic_report(doc, params, out, img1, img2, contact_path, failure_path, 
             rows.append([case['group'],angle,contacts,margin,force,*([_report_number(applied,2,'')] if individual else []),state])
         header = ['失压回路','转角','限位轴线/纵列','边线余量 / mm','限位反力 / kN']
         _table(doc, rows, header=[*header,*(['限位允许载荷 / kN'] if individual else []),'判定'])
-        if contact_path is not None:
-            _figure(doc, str(contact_path), '机械限位首触')
+        _catalog_figures(doc, drawings, (DRAWINGS_BY_KIND['collapse'],))
         settled = list(settled_cases(h))
         if settled:
             _h(doc, '完全失压后的静态承载', 12)
@@ -405,8 +422,7 @@ def _hydraulic_report(doc, params, out, img1, img2, contact_path, failure_path, 
                 _p(doc, f"首触后的局部静载采用单处限位等效刚度 {h['stop_stiffness_kN_mm']:g} kN/mm。", 11)
             for group, static in settled:
                 _settled_report(doc,h,group,static)
-            if settled_path is not None:
-                _figure(doc, str(settled_path), '完全失压后支承静载')
+            _catalog_figures(doc, drawings, (DRAWINGS_BY_KIND['settled'],))
     _h(doc, '四、计算过程')
     _calculation_steps(doc, out['steps'])
 
@@ -450,7 +466,7 @@ def _report_route_loads(doc, road, groups):
     _p(doc, '坡面力学校核', 12, True)
     adhesion = f"{road['adhesion']:.3f}" if road['adhesion'] is not None else '未填写'
     _p(doc, f"制动减速度 {road['brake_mps2']:+.2f} m/s²，侧风合力 {road['wind_kN']:.2f} kN"
-            f"（{road['wind_mode']}），风力作用点高出稳定面 {road['wind_height_m']:.2f} m。道路附着系数 {adhesion}。", 11)
+            f"（{professional_text(road['wind_mode'])}），风力作用点高出稳定面 {road['wind_height_m']:.2f} m。道路附着系数 {adhesion}。", 11)
     _p(doc, '回路各栏为单悬架法向载荷，单位 kN。', 10.5)
     rows = [[c['name'],*(f"{c['per_suspension_kN'][g]:.2f}" if c['support_state']!='支承范围外' else '—' for g in groups),c['support_state'],
              f"{c['adhesion_required']:.3f}",c['adhesion_state']] for c in road['cases']]
@@ -526,29 +542,29 @@ def _calculation_line(doc, label, text, math_text=False, bold=False):
 def _calculation_steps(doc, steps):
     current = None
     for step in steps:
-        block = step.block or '其他计算'
+        block = professional_text(step.block or '其他计算')
         if block != current:
             _h(doc, block, 12)
             current = block
         name = f'{step.title}　式 {step.sid}' if step.sid and step.sid != '—' else step.title
-        title = _p(doc, name, 10.5, True)
+        title = _p(doc, professional_text(name), 10.5, True)
         title.paragraph_format.space_before = Pt(6)
         title.paragraph_format.space_after = Pt(2)
         paragraphs = [title]
         if step.formula:
-            paragraphs.append(_calculation_line(doc, '公式', step.formula, math_text=True))
+            paragraphs.append(_calculation_line(doc, '公式', professional_text(step.formula), math_text=True))
         if step.substituted:
-            paragraphs.append(_calculation_line(doc, '代入', step.substituted, math_text=True))
+            paragraphs.append(_calculation_line(doc, '代入', professional_text(step.substituted), math_text=True))
         if step.value is not None:
             value = f'{step.value} {step.unit}'.rstrip() if math.isfinite(step.value) else '—'
             paragraphs.append(_calculation_line(doc, '结果', value, bold=True))
         if step.note:
-            paragraphs.append(_calculation_line(doc, '说明', step.note))
+            paragraphs.append(_calculation_line(doc, '说明', professional_text(step.note)))
         for paragraph in paragraphs[:-1]:
             paragraph.paragraph_format.keep_with_next = True
 
 
-def _structural_section(doc, structural, structural_charts, heading):
+def _structural_section(doc, structural, drawings, heading):
     if structural:
         _h(doc, heading).paragraph_format.page_break_before = True
         _p(doc, '货物静载下的整车纵梁结果。变形以车架两端连线为基准。', 11)
@@ -597,9 +613,10 @@ def _structural_section(doc, structural, structural_charts, heading):
             _p(doc, '各区间采用的整车抗弯刚度', 11, True)
             _table(doc, [[f"{s['start_m']:.3f}", f"{s['end_m']:.3f}", f"{s['ei_kNm2']:.2f}"] for s in sections],
                    header=['距前端起点 / m','距前端终点 / m','合计抗弯刚度 / kN·m²'])
-        chart_names = ('装载布置', '纵梁受力简图', '弯矩', '切向力', '变形')
-        for index, (name, source) in enumerate(zip(chart_names, structural_charts)):
+        for index, drawing in enumerate(BEAM_DRAWINGS):
+            if drawing.kind not in drawings:
+                continue
             if index in (1, 3):
                 title = '纵梁受力与弯矩' if index == 1 else '切向力与变形'
                 _h(doc, title, 12).paragraph_format.page_break_before = True
-            _figure(doc, source, name, max_height=Mm(101))
+            _catalog_figures(doc, drawings, (drawing,), max_height=Mm(101))

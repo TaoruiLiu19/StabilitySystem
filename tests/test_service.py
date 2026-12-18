@@ -39,7 +39,7 @@ class ServiceTests(unittest.TestCase):
         self.assertTrue(evidence.items()<=params['case'].items())
         doc = Document(io.BytesIO(render(changed,'report')))
         summary = [[cell.text for cell in row.cells] for row in doc.tables[0].rows]
-        self.assertEqual(summary[1],['给定横坡','给定 +5.00%（+2.86°），允许 2.57°','不满足'])
+        self.assertEqual(summary[1],['给定横坡','给定 +5.00%（+2.86°），允许 2.57°','不合格'])
         self.assertIn('方案 QA-03 Rev.2',[paragraph.text for paragraph in doc.paragraphs])
         sources = {row.cells[0].text:row.cells[1].text for row in doc.tables[1].rows}
         self.assertEqual(sources['车辆与限值资料'],evidence['case_vehicle_source'])
@@ -345,7 +345,9 @@ class HttpTests(unittest.TestCase):
 
         model = (ROOT/'examples'/'练习_三纵列_多路段工况对比.stab_model').read_text(encoding='utf-8-sig').encode()
         url = self.url+'/api/export/'
-        for suffix, title in (('forces', '给定坡面 · 力学工况'),
+        for suffix, title in (('forces', '受力与载荷图 · 水平回路静载'),
+                              ('route_forces', '给定坡面 · 力学工况'),
+                              ('route_forces?section=4', '第 4 路段 · 临河横坡'),
                               ('forces?section=4', '第 4 路段 · 临河横坡')):
             with self.subTest(path=suffix), urlopen(Request(url+suffix, data=model)) as response:
                 self.assertEqual(response.headers.get_content_type(), 'image/png')
@@ -386,7 +388,7 @@ class HttpTests(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec('docx') and importlib.util.find_spec('matplotlib') and importlib.util.find_spec('ezdxf'), 'export dependencies not installed')
     def test_export_report_and_diagram(self):
-        for kind in ('support', 'forces', 'report'):
+        for kind in ('support', 'geometry', 'forces', 'report'):
             req = Request(self.url + '/api/export/' + kind, data=json.dumps(sample()).encode(), headers={'Content-Type':'application/json'})
             with urlopen(req) as response:
                 body = response.read()
@@ -400,7 +402,9 @@ class HttpTests(unittest.TestCase):
                     self.assertIn('w:cantSplit', xml)
                     self.assertIn('w:val="subscript"', xml)
                     self.assertIn('w:instr="PAGE"', doc.read('word/footer1.xml').decode())
-                    self.assertEqual(len([n for n in doc.namelist() if n.startswith('word/media/')]), 2)
+                    self.assertEqual(len([n for n in doc.namelist() if n.startswith('word/media/')]), 3)
+                    for caption in ('编点图', '几何校核图', '受力与载荷图'):
+                        self.assertIn(caption, xml)
             else:
                 self.assertTrue(body.startswith(b'\x89PNG\r\n\x1a\n'))
 

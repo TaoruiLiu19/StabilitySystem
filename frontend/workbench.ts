@@ -3,7 +3,7 @@ function assessmentStyle(state:string){
  return state==='不满足'?'fail':state==='待核'?'warn':state==='满足'?'ok':'off';
 }
 function setVerdict(summary:Model){
- $('#status').textContent='已核项目 · '+summary.state;
+ $('#status').textContent='已核项目 · '+(summary.rating ?? summary.state);
  $('#status').className='status '+assessmentStyle(summary.state);
 }
 function assessmentHTML(summary:Model){
@@ -11,11 +11,13 @@ function assessmentHTML(summary:Model){
  const ordered=[...summary.rows].sort((a,b)=>order.indexOf(a.state)-order.indexOf(b.state));
  const rows=ordered.map((row:Model)=>`<tr data-state="${esc(row.state)}" data-check="${esc(row.key)}">
    <th scope="row">${esc(row.label)}</th><td>${esc(row.detail)}</td>
-   <td><span class="status ${assessmentStyle(row.state)}">${esc(row.display)}</span></td></tr>`).join('');
- return `<section class="assessment"><header><span>${summary.failed.length} 项不满足 · ${summary.pending.length} 项待核 · ${ordered.filter(row=>row.state==='满足').length} 项满足</span>
-   ${summary.failed.length+summary.pending.length?'<label><input type="checkbox" id="issues-only"> 仅看不满足和待核</label>':''}</header>
+   <td><span class="status ${assessmentStyle(row.state)}">${esc(row.rating ?? row.display)}</span></td></tr>`).join('');
+ const followups=ordered.filter((row:Model)=>row.action);
+ const followupHTML=followups.length?`<section class="assessment-followup"><h3>整改与核定事项</h3><ul>${followups.map((row:Model)=>`<li><strong>${esc(row.state==='不满足'?'整改':'核定')} · ${esc(row.label)}</strong><p>${esc(row.detail)}</p><p>${esc(row.action)}</p></li>`).join('')}</ul></section>`:'';
+ return `<section class="assessment"><header><span>${summary.failed.length} 项不合格 · ${summary.pending.length} 项待核定 · ${ordered.filter(row=>row.state==='满足').length} 项合格</span>
+   ${summary.failed.length+summary.pending.length?'<label><input type="checkbox" id="issues-only"> 仅看不合格和待核定</label>':''}</header>
   <table><thead><tr><th>校核项</th><th>本次工况与控制值</th><th>判定</th></tr></thead><tbody>${rows}</tbody></table>
-  <p>${esc(summary.advice.at(-1))}</p>
+  ${followupHTML}<p>${esc(summary.advice[0])}</p><p>${esc(summary.advice.at(-1))}</p>
   <details class="measure"><summary>同工况实测对照</summary>
   <p>下载当前参数的模板，填写实测值与来源后导入。偏差为计算减实测，独立记录，不改变校核结论。</p>
   <button type="button" class="button secondary" data-measure="template">下载实测模板</button>
@@ -52,16 +54,18 @@ function scheduleCheck(){
   }
   if(issues.length){message('全工程还有 '+issues.length+' 项待填或核实 · '+issues[0][1],'off');return}
   try{
-   const reply=await fetch('/api/calculate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(model)});
+   const reply=await fetch('/api/calculate-presentation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(calculationInput())});
    const data=await reply.json();
    if(!reply.ok){message(friendlyError(data.error),'fail');return}
    const a=data.results.assessment;
-   message(['实时预检',a.state,...a.failed,...a.pending].join(' · '),assessmentStyle(a.state));
+   message(['实时预检',a.rating ?? a.state,...a.failed,...a.pending].join(' · '),assessmentStyle(a.state));
   }catch{message('实时预检暂不可用，请点击开始计算核对。','warn')}
  },420);
 }
 
-type LibraryEntry={id:string;kind:string;title:string;revision:string;created:string;training:boolean;details:string};
+type VehicleSource='legacy_reference'|'personal'|'project_file';
+type LibraryEntry={id:string;kind:string;title:string;revision:string;created:string;training:boolean;details:string;
+ vehicle_source?:VehicleSource;filled_vehicle_keys?:string[];missing_vehicle_keys?:string[]};
 type LibraryApi=ProjectBridge & {
  library_list():Promise<{records:LibraryEntry[];vehicle_keys:string[]}>;
  library_read(key:string):Promise<LibraryEntry & {model:Model}>;
@@ -71,6 +75,7 @@ type LibraryApi=ProjectBridge & {
 const libraryDialog=$('#library') as HTMLDialogElement;
 let libraryKind='project', libraryKeys:string[]=[], libraryEntries:LibraryEntry[]=[];
 let libraryBusy=false;
+let vehicleFilter='all';
 function libraryApi():LibraryApi{
  const api=desktopProjects() as LibraryApi;
  if(!api?.library_list)throw Error('本机资料库请在桌面版使用。');
@@ -86,12 +91,19 @@ async function libraryWork(work:()=>Promise<void>){
 }
 function renderLibrary(){
  const q=$('#library-query').value.trim().toLowerCase();
- const rows=libraryEntries.filter(e=>e.kind===libraryKind&&[e.title,e.revision,e.details].join(' ').toLowerCase().includes(q));
+ const rows=libraryEntries.filter(e=>e.kind===libraryKind&&
+  (libraryKind!=='vehicle'||vehicleFilter==='all'||(e.vehicle_source??'personal')===vehicleFilter)&&
+  [e.title,e.revision,e.details].join(' ').toLowerCase().includes(q));
+ document.querySelectorAll<HTMLButtonElement>('[data-vehicle-filter]').forEach(button=>
+  button.setAttribute('aria-pressed',String(button.dataset.vehicleFilter===vehicleFilter)));
  $('#library-list').innerHTML=rows.map(e=>`<article>
- <div><strong>${e.training?'练习 · ':''}${esc(e.title)}</strong> <small>${esc(e.revision)}</small>
- <p>${esc(e.details)}</p><small>${new Date(e.created).toLocaleString('zh-CN',{hour12:false})}</small></div>
+<div><strong>${e.training?'练习 · ':''}${esc(e.title)}</strong> <small>${esc(e.revision)}</small>
+ ${libraryKind==='vehicle'?`<span class="vehicle-kind" data-kind="${e.vehicle_source??'personal'}">${e.vehicle_source==='legacy_reference'?'旧库车型参考':'我的实车配置'}</span>`:''}
+ <p>${esc(e.details)}</p>
+ ${e.missing_vehicle_keys?.length?`<small>未填：${esc(e.missing_vehicle_keys.map(key=>fieldNames[key]||key).join('、'))}</small>`:
+  `<small>${new Date(e.created).toLocaleString('zh-CN',{hour12:false})}</small>`}</div>
  <button type="button" class="button secondary" data-use="${esc(e.id)}">${libraryKind==='vehicle'?'查看并套用':'打开副本'}</button>
- <button type="button" class="text-button" data-remove="${esc(e.id)}">移除</button></article>`).join('')||
+ ${e.vehicle_source==='legacy_reference'?'':`<button type="button" class="text-button" data-remove="${esc(e.id)}">移除</button>`}</article>`).join('')||
  '<p class="library-empty">'+(q?'未找到匹配记录。':'暂无记录。可将当前参数保存到本机资料库。')+'</p>';
 }
 async function refreshLibrary(){
@@ -103,12 +115,14 @@ function openLibrary(kind:string){
  if(projectBusy||libraryBusy||libraryDialog.open)return;
  const vehicle=kind==='vehicle';
  libraryKind=kind;
+ vehicleFilter='all';
+ $('#library-vehicle-filter').hidden=!vehicle;
  $('#library-title').textContent=vehicle?'车辆参数库':'工程版本';
- $('#library-note').textContent=vehicle?'车型包含车辆、编点、限位和纵梁刚度等参数。套用时保留本工程的货物、重心和路线。':'各版本独立保存在本机。打开版本会创建副本，原文件保持不变。';
+ $('#library-note').textContent=vehicle?'旧库车型只供参考。请用已核过的轴数、整车质量和标定数据另存实车配置。套用不改变本工程的货物、重心或路线。':'各版本独立保存在本机。打开版本会创建副本，原文件保持不变。';
  $('#library-name').value=vehicle?String(model.vehicle_name||''):String(model.case_name||'');
  $('#library-label').textContent=vehicle?'车型与配置名称':'工程版本名称';
  $('#library-query').value='';$('#library-confirm').hidden=true;
- $('#library-save').textContent=vehicle?'存为车型':'保存新版本';
+ $('#library-save').textContent=vehicle?'另存我的实车配置':'保存新版本';
  $('#library-import').hidden=!vehicle;
  $('#library-list').innerHTML='';libraryStatus('');
  libraryDialog.showModal();
@@ -117,13 +131,18 @@ function openLibrary(kind:string){
 $('#open-projects').onclick=()=>openLibrary('project');
 $('#open-vehicles').onclick=()=>openLibrary('vehicle');
 $('#library-query').oninput=renderLibrary;
+$('#library-vehicle-filter').onclick=(e:MouseEvent)=>{
+ const target=(e.target as Element).closest<HTMLButtonElement>('[data-vehicle-filter]');
+ if(target){vehicleFilter=target.dataset.vehicleFilter!;renderLibrary()}
+};
 $('#library-save').onclick=()=>libraryWork(async()=>{
  commitAxleCount();
  const title=$('#library-name').value.trim();
  if(!title)throw Error('请填写名称');
- const snapshot:Model={...model,format:MODEL_FORMAT,schema_version:MODEL_VERSION};
+ const snapshot:Model={...calculationInput(),format:MODEL_FORMAT,schema_version:MODEL_VERSION};
  if(libraryKind==='vehicle')snapshot.vehicle_name=title;
  await libraryApi().library_add(libraryKind,title,snapshot);
+ if(libraryKind==='vehicle')vehicleFilter='personal';
  $('#library-query').value='';
  await refreshLibrary();
  libraryStatus('已保存本机副本 · '+title+'。原工程文件未更新。');
@@ -139,23 +158,40 @@ function confirmLibrary(question:string,detail:string,apply:()=>Promise<void>){
  });
 }
 $('#library-cancel').onclick=()=>{$('#library-confirm').hidden=true};
-function previewVehicle(title:string,source:Model,training:boolean){
- const data=normalizeModel(source);
- const v:Model={...model};
- for(const k of libraryKeys){
-  delete v[k];
-  if(k in data)v[k]=structuredClone(data[k]);
+function previewVehicle(title:string,source:Model,training:boolean,category:VehicleSource='project_file'){
+ // The library whitelist is authoritative. Applying a profile never copies project data.
+ const before=revision, previousPage=overviewMode?0:page;
+ const candidate:Model={...model};
+ for(const key of libraryKeys){
+  delete candidate[key];
+  if(Object.prototype.hasOwnProperty.call(source,key))candidate[key]=structuredClone(source[key]);
  }
- if(!v.vehicle_name)v.vehicle_name=title.slice(0,160);
- if(training&&!v.training_case)v.training_case='车型练习副本';
- const keys=libraryKeys.filter(k=>JSON.stringify(model[k])!==JSON.stringify(v[k]));
- const format=(value:any)=>value===undefined?'未填':typeof value==='boolean'?(value?'开启':'关闭'):typeof value==='object'?JSON.stringify(value):String(value);
- const changes=keys.map(k=>`${fieldNames[k]||k}　${format(model[k])} → ${format(v[k])}`);
- const note=training?'练习参数，套用后本工程保留练习标记。\n':'';
- confirmLibrary('套用车型「'+title+'」并替换车辆配置？',note+'请重新核对车架、重心和路线。\n'+
-  (changes.join('\n')||'车辆参数相同。'),async()=>{
-   model=normalizeModel(v);axleCountPending=false;
-   page=2;overviewMode=false;$('#toggle-view').textContent='分组总览';
+ if(!candidate.vehicle_name)candidate.vehicle_name=title.slice(0,160);
+ candidate.vehicle_reference_kind=category;
+ candidate.vehicle_reference_training=training;
+ const next=normalizeModel(candidate);
+ const format=(value:any)=>{
+  if(value===undefined||value===null||String(value).trim()==='')return '未填';
+  if(typeof value==='boolean')return value?'开启':'关闭';
+  const text=typeof value==='object'?JSON.stringify(value):String(value);
+  return text.length>145?text.slice(0,144)+'…':text;
+ };
+ const changes=libraryKeys.filter(k=>JSON.stringify(model[k])!==JSON.stringify(next[k]))
+  .map(key=>`${fieldNames[key]||key}　${format(model[key])} → ${format(next[key])}`);
+ const missing=['n','m2_t','a_m','d_m','H2_m','H0_m'].filter(key=>format(next[key])==='未填');
+ const notes=[
+  category==='legacy_reference'?'旧库只供参考。没有记录的轴数、整车质量等不会从当前车辆继承。':'只替换车辆参数，不改货物、重心、路线，也不改库里任何已保存的记录。',
+  training?'资料来自练习；使用前请用实车参数核对。':'',
+  source.case_vehicle_source?'资料来源：'+source.case_vehicle_source:'',
+  missing.length?'套用后仍缺：'+missing.map(key=>fieldNames[key]).join('、')+'。':'',
+  '以下是当前工程的变化；「→ 未填」表示清空原车辆字段。',
+  changes.join('\n')||'车辆参数相同。'
+ ];
+ confirmLibrary('套用车型「'+title+'」并替换当前车辆配置？',notes.filter(Boolean).join('\n'),async()=>{
+   if(before!==revision){libraryStatus('当前参数已改变，请重新预览后再套用。');return}
+   model=next;axleCountPending=false;
+   page=availablePages().includes(previousPage)?previousPage:2;
+   overviewMode=false;$('#toggle-view').textContent='分组总览';
    invalidKeys.clear();navigationId++;
    libraryDialog.close();$('#back-input').click();invalidate();render();
    paintProjectState('已套用 '+title+' · 未保存');
@@ -173,6 +209,7 @@ $('#library-list').onclick=event=>libraryWork(async()=>{
  const id=button.dataset.use||button.dataset.remove;
  const item=await libraryApi().library_read(id);
  if(button.dataset.remove){
+  if(item.vehicle_source==='legacy_reference')throw Error('旧库参考不能从这里移除');
   confirmLibrary('从本机资料库移除「'+item.title+'」？','仅移除此条记录，保留原工程文件。',async()=>{
    await libraryApi().library_remove(item.id);await refreshLibrary();libraryStatus('已移除本机记录。');
   });
@@ -184,7 +221,7 @@ $('#library-list').onclick=event=>libraryWork(async()=>{
    await libraryApi().clear_project();
    displayProject(input,null);invalidate();paintProjectState('版本副本 · 未保存');
   });
- }else previewVehicle(item.title,item.model,item.training);
+ }else previewVehicle(item.title,item.model,item.training,item.vehicle_source??'personal');
 });
 libraryDialog.oncancel=event=>{
  if(libraryBusy)event.preventDefault();
