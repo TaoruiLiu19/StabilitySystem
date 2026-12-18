@@ -45,8 +45,10 @@ class DesktopAcceptance:
         self.window.evaluate_js(f'document.querySelector({json.dumps(selector)}).click(); true')
 
     def fill(self, selector, value):
-        self.window.evaluate_js(f"const field=document.querySelector({json.dumps(selector)});"
-                                f"field.value={json.dumps(value)};field.dispatchEvent(new Event('input',{{bubbles:true}}));true")
+        self.wait_js(f"(()=>{{const field=document.querySelector({json.dumps(selector)});"
+                     f"if(!field)return false;field.value={json.dumps(value)};"
+                     "field.dispatchEvent(new Event('input',{bubbles:true}));return true;})()",
+                     f'输入控件未就绪：{selector}')
 
     def saved(self, suffix, timeout=20):
         self.wait_for(lambda: any(path.name.endswith(suffix) and path.is_file() for path in self.files),
@@ -60,13 +62,76 @@ class DesktopAcceptance:
         self.wait_js(f'Boolean({button})',f'未找到练习 {title}')
         self.window.evaluate_js(f'{button}.click(); true')
         self.click('#practice-load')
-        self.wait_js("document.querySelector('#project-unsaved').open || "
-                     f"document.querySelector('#practice-notice-title').textContent.includes({json.dumps(title)})",
+        loaded = ("(!projectBusy && !document.querySelector('#practice-dialog').open && "
+                  f"document.querySelector('#practice-notice-title').textContent.includes({json.dumps(title)}))")
+        self.wait_js(f"document.querySelector('#project-unsaved').open || {loaded}",
                      '等待切换练习或保存确认超时')
         if self.window.evaluate_js("document.querySelector('#project-unsaved').open"):
             self.click('#project-unsaved button[value=save]')
-        self.wait_js(f"document.querySelector('#practice-notice-title').textContent.includes({json.dumps(title)})",
-                     f'未载入练习 {title}')
+        self.wait_js(loaded, f'未载入练习 {title}')
+
+    def check_core_drawings(self, title, subtitle):
+        from hashlib import sha256
+        from io import BytesIO
+        from zipfile import ZipFile
+        from PIL import Image
+        from tools.verify_delivery import check_png, require
+
+        js = self.window.evaluate_js
+        self.click('#result-tab-drawings')
+        expected = ['编点图', '几何校核图', '受力与载荷图']
+        names = js("Array.from(document.querySelectorAll('.drawing-tabs [data-drawing]'))"
+                   ".filter(x=>!x.hidden).map(x=>x.textContent)")
+        require(names[:3] == expected, f'{title}：基础图菜单名称或顺序错误：{names}')
+        preview = []
+        for kind, name in zip(('support', 'geometry', 'forces'), expected):
+            self.click(f'[data-drawing="{kind}"]')
+            self.wait_js("document.querySelector('#drawing-image').naturalWidth>0 && "
+                         "!document.querySelector('#drawing-png').disabled", f'{title}：{name}未显示')
+            require(js("document.querySelector('#drawing-title').textContent") == name,
+                    f'{title}：{name}的主标题不一致')
+            offset = len(self.files)
+            self.click('#drawing-png')
+            self.wait_for(lambda: len(self.files)>offset and self.files[offset].is_file(),
+                          f'{title}：{name}未从预览保存')
+            data = self.files[offset].read_bytes()
+            check_png(data, name)
+            preview.append(data)
+        require(js("document.querySelector('#drawing-description').textContent") == subtitle,
+                f'{title}：受力与载荷副标题不一致')
+        offset = len(self.files)
+        self.click('#review-export')
+        self.wait_for(lambda: len(self.files)>offset and self.files[offset].is_file(),
+                      f'{title}：复核资料未保存', timeout=60)
+        with ZipFile(self.files[offset]) as package:
+            archive_names = ['图纸/编点图.png', '图纸/几何校核图.png', '图纸/稳定性受力图.png']
+            require([name for name in package.namelist() if name in archive_names] == archive_names,
+                    f'{title}：归档基础图顺序错误')
+            archived = [package.read(name) for name in archive_names]
+            # CAD may emit non-visual metadata; check decoded pixels if encodings differ.
+            def pixels(data):
+                with Image.open(BytesIO(data)) as image:
+                    return image.size, image.convert('RGB').tobytes()
+            require(all(a == b or pixels(a) == pixels(b) for a,b in zip(preview, archived)),
+                    f'{title}：页面预览与复核包图纸不一致')
+            require(len({sha256(data).hexdigest() for data in archived}) == 3,
+                    f'{title}：编点、几何、受力图必须独立')
+            with ZipFile(BytesIO(package.read('计算报告.docx'))) as report:
+                media = {report.read(name) for name in report.namelist() if name.startswith('word/media/')}
+            require(all(data in media for data in archived), f'{title}：Word 与归档 PNG 字节不一致')
+        print(f'通过 · {title}：{" → ".join(names[:3])}；预览和归档一致；Word 逐图字节一致；'
+              f'几何 SHA-256 {sha256(archived[1]).hexdigest()}', flush=True)
+
+    def check_issue(self, key, message='', *, jump=True):
+        self.click('#calculate')
+        selector=f'[data-issue-key="{key}"]'
+        query=f'document.querySelector({json.dumps(selector)})'
+        self.wait_js(f"!document.querySelector('#input-checklist').hidden && "
+                     f"{query}?.textContent.includes({json.dumps(message)})",
+                     f'计算前清单未列出 {key}：{message}')
+        if jump:
+            self.click(selector)
+            self.wait_js(f"!!document.querySelector('[data-field={key}]')", f'清单未定位到 {key}')
 
     def check(self):
         import ezdxf
@@ -79,8 +144,9 @@ class DesktopAcceptance:
                      '桌面桥接未加载')
         require(js("!document.querySelector('#input-page').hidden"), '桌面启动后未进入参数页')
         self.click('#next')
-        self.wait_js("!document.querySelector('#page-error').hidden && document.activeElement.id==='field-case_name'",
-                     '空白模型未拦截，或光标未定位到项目名称')
+        self.wait_js("!!document.querySelector('#field-m1_t')", '未填项目名称阻塞自由切页')
+        self.check_issue('case_name')
+        require(js("document.activeElement.id==='field-case_name'"),'清单未定位到项目名称')
         self.load_lesson('平板挂车 · 两点在前')
         print('通过 · 免登录启动、空白录入拦截与算例载入', flush=True)
 
@@ -93,14 +159,12 @@ class DesktopAcceptance:
         self.wait_js("Boolean(document.querySelector('#field-trailer_outline_enabled'))", '挂车参数页未打开')
         self.fill('#field-trailer_outline_enabled', 'true')
         self.click('#next')
-        self.wait_js("!document.querySelector('#page-error').hidden && "
-                     "document.activeElement.id==='field-trailer_front_overhang_m'", '缺失外廓尺寸未在挂车页拦截')
+        self.wait_js("!!document.querySelector('#field-mode')", '未填外廓阻塞切页')
+        self.check_issue('trailer_front_overhang_m')
         self.fill('#field-trailer_front_overhang_m', '.75')
         self.fill('#field-trailer_rear_overhang_m', '1.25')
         self.fill('#field-trailer_outline_width_m', '1.5')
-        self.click('#next')
-        self.wait_js("!document.querySelector('#page-error').hidden && "
-                     "document.activeElement.id==='field-trailer_outline_width_m'", '过窄外廓未在挂车页拦截')
+        self.check_issue('trailer_outline_width_m','不得小于')
         self.fill('#field-trailer_outline_width_m', '3.2')
         self.click('#next')
         self.wait_js("Boolean(document.querySelector('#field-mode'))", '外廓尺寸有效时无法进入编点页')
@@ -133,6 +197,7 @@ class DesktopAcceptance:
         review = verify_review_archive(self.saved('复核资料.zip',timeout=40))
         require(review['same_engine'] and review['replay']=='match', '桌面复核 ZIP 未通过文件或求解核验')
         print('通过 · 实测外廓逐页校验、计算结果、PNG/DXF 保存、复核 ZIP', flush=True)
+        self.check_core_drawings('平板挂车 · 两点在前', '水平回路静载 · 单悬架法向荷载')
 
         self.click('#open-model')
         self.wait_js("!document.querySelector('#input-page').hidden", '保存的工程无法通过桌面重新打开')
@@ -141,6 +206,11 @@ class DesktopAcceptance:
                      "document.querySelector('#result').textContent.includes('4.22')",
                      '重新打开后未能复现算例结果')
         print('通过 · 保存、打开及重算', flush=True)
+
+        self.load_lesson('三纵列 · 三回路')
+        self.click('#calculate')
+        self.wait_js("!document.querySelector('#results-page').hidden", '三纵列三回路未生成结果')
+        self.check_core_drawings('三纵列 · 三回路', '水平回路静载 · 单悬架法向荷载')
 
         self.load_lesson('四纵列 · 停用第二轴线')
         self.click('#calculate')
@@ -183,9 +253,7 @@ class DesktopAcceptance:
         self.click('[data-page="3"]')
         self.wait_js("Boolean(document.querySelector('[data-circuit-rating=C]'))",'编点页缺少分回路额定载荷')
         self.fill('[data-circuit-rating=C]','0')
-        self.click('#next')
-        self.wait_js("document.querySelector('#page-error').textContent.includes('C 回路') && "
-                     "!document.querySelector('#page-error').hidden",'无效回路额定值未在当前页拦截')
+        self.check_issue('circuit_suspension_limits_kN','C 回路')
         self.fill('[data-circuit-rating=C]','125')
         self.click('#next')
         self.wait_js("Boolean(document.querySelector('#field-beam_enabled'))",'有效额定载荷无法进入下一页')
@@ -203,14 +271,41 @@ class DesktopAcceptance:
                      "document.querySelector('#drawing-image').naturalWidth>0",'分回路额定载荷的力学工况图未生成')
         print('通过 · 回路额定载荷逐页校验、路段控制工况与 CSV',flush=True)
 
+        self.load_lesson('三纵列 · 多路段工况对比')
+        self.click('#calculate')
+        self.wait_js("!document.querySelector('#results-page').hidden && Boolean(result?.results.hydraulic.route_sections)",
+                     '多路段算例未生成结果')
+        self.click('#result-tab-drawings')
+        self.click('[data-drawing="route_forces"]')
+        self.wait_js("!document.querySelector('#drawing-route').parentElement.hidden && "
+                     "document.querySelector('#drawing-route').options.length>=5",'桌面未列出所有已计算路段')
+        noncontrol = js("(()=>{const q=result.results.hydraulic.route_sections;"
+                        "const names=new Set(['geometry','load','adhesion'].map(k=>q.summary[k]?.section));"
+                        "return q.sections.findIndex(s=>!names.has(s.name))+1;})()")
+        require(noncontrol>0, '多路段算例没有非控制路段可验收')
+        js(f"(()=>{{const e=document.querySelector('#drawing-route');e.value='{noncontrol}';"
+           "e.dispatchEvent(new Event('change'));return true;})()")
+        self.wait_js(f"drawingSection==={noncontrol} && document.querySelector('#drawing-image').naturalWidth>0 && "
+                     "!document.querySelector('#drawing-png').disabled",'桌面非控制路段图未绘制')
+        require(js("document.querySelector('#drawing-title').textContent")== '道路工况图','非控制路段改变了图纸类别')
+        self.click('#drawing-png')
+        from PIL import Image
+        with Image.open(self.saved(f'路段{noncontrol:02d}-力学工况图.png')) as image:
+            require(image.info['Title'].startswith(f'第 {noncontrol} 路段 · '),
+                    '下载的预览并非选中的非控制路段')
+        self.click('#result-tab-overview')
+        self.click('#export-result')
+        calculated = json.loads(self.saved('-计算结果.json').read_text(encoding='utf-8-sig'))
+        require('drawing_catalog' not in calculated and 'assessment' in calculated['results'],
+                '桌面下载的计算 JSON 混入图纸目录或遗漏评级')
+        print('通过 · 桌面可查看非控制路段，目录保留道路工况图类别',flush=True)
+
         self.load_lesson('四纵列 · 分位置机械限位')
         self.click('[data-page="3"]')
         stiffness = '[data-stop-property-row="1"][data-stop-property-key="stiffness_kN_mm"]'
         self.wait_js(f'Boolean(document.querySelector({json.dumps(stiffness)}))','编点页缺少分位置限位参数')
         self.fill(stiffness,'0')
-        self.click('#next')
-        self.wait_js("!document.querySelector('#page-error').hidden && "
-                     "document.querySelector('#page-error').textContent.includes('第 2 行')",'无效限位刚度未在本页拦截')
+        self.check_issue('collapse_stop_properties','第 2 行')
         self.fill(stiffness,'16')
         self.click('#next')
         self.wait_js("Boolean(document.querySelector('#field-beam_enabled'))",'已知限位参数未通过编点检查')
@@ -233,16 +328,19 @@ class DesktopAcceptance:
         self.wait_js("!!document.querySelector('#field-p0_MPa')", '启用储能器后没有显示初压')
         self.fill('#field-acc_on','false')
         self.click('#open-vehicles')
-        self.wait_js("!!document.querySelector('.library-empty')",'车辆库初次打开失败')
+        self.wait_js("document.querySelectorAll('#library-list [data-kind=legacy_reference]').length===7 && "
+                     "!document.querySelector('#library-list [data-kind=personal]')",'新车辆库未显示七款内置历史参考车型')
         self.fill('#library-name','12轴试验车型')
         self.click('#library-save')
-        self.wait_js("!!document.querySelector('#library-list [data-use]')",'未保存本地车型')
+        self.wait_js("document.querySelector('#library-list').textContent.includes('12轴试验车型')",'未保存本地车型')
         self.click('#library header button')
         self.click('[data-page="2"]')
         self.fill('#field-m2_t','42')
         self.click('#pick-vehicle')
-        self.wait_js("!!document.querySelector('#library-list [data-use]')",'车型未持久化')
-        self.click('#library-list [data-use]')
+        owned_model = ("[...document.querySelectorAll('#library-list article')].find(row=>"
+                       "row.textContent.includes('12轴试验车型'))?.querySelector('[data-use]')")
+        self.wait_js(f"Boolean({owned_model})",'车型未持久化')
+        js(f"{owned_model}.click(); true")
         self.wait_js("!document.querySelector('#library-confirm').hidden",'未显示套用预览')
         self.click('#library-accept')
         self.wait_js("!document.querySelector('#library').open && Number(document.querySelector('#field-m2_t').value)===40",'套用车型失败')
@@ -271,7 +369,8 @@ class DesktopAcceptance:
         self.click('#project-unsaved button[value=discard]')
         self.wait_js("document.querySelector('#project-file-status').textContent.includes('版本副本')",'副本状态错误')
         self.click('#calculate')
-        self.wait_js("document.querySelector('[data-check=wind] .fail') && document.querySelector('#status').textContent.includes('不满足')",'综合判定遗漏侧风')
+        self.wait_js("document.querySelector('[data-check=wind] .fail') && document.querySelector('#status').textContent.includes('不合格')",'综合判定遗漏侧风')
+        self.wait_js("document.querySelector('.assessment-followup').textContent.includes('复核侧风合力') && !/教材|原程序/.test(document.querySelector('#result').textContent)", '桌面未显示针对侧风的整改建议或用语未统一')
         require(js("!document.querySelector('#result').textContent.includes('按常规运输组织即可')"),'仍有不适用建议')
         print('通过 · 车型保存及套用、版本恢复、动态字段、实时支承预警与侧风汇总',flush=True)
 
@@ -288,6 +387,121 @@ class DesktopAcceptance:
         result = json.loads(self.saved('-实测对照.json').read_text(encoding='utf-8-sig'))
         require(result['checks'][0]['delta']==1,'实测差值有误')
         print('通过 · 实测模板下载、导入与偏差导出（模拟记录）',flush=True)
+        self.check_vehicle_draft_flow()
+
+    def check_vehicle_draft_flow(self):
+        from contextlib import closing
+        from tools.verify_delivery import require
+
+        js = self.window.evaluate_js
+        def new_draft():
+            self.click('#new-model')
+            self.wait_js("document.querySelector('#project-unsaved').open || "
+                         "document.querySelector('#field-case_name')?.value===''", '新建草稿未打开')
+            if js("document.querySelector('#project-unsaved').open"):
+                self.click('#project-unsaved button[value=discard]')
+            self.wait_js("document.querySelector('#field-case_name')?.value===''", '草稿未清空')
+
+        self.load_lesson('平板挂车 · 两点在前')
+        self.click('[data-page="3"]')
+        self.wait_js("Boolean(document.querySelector('#field-n1') && document.querySelector('#field-n2') && "
+                     "document.querySelector('#field-yg_mm'))", '标准三点输入尚未显示')
+        require(js("document.querySelector('#field-n2')?.readOnly && document.querySelector('#field-yg_mm')?.readOnly"),
+                '标准三点的两点组轴数和横向偏移不是只读')
+        self.wait_js("Boolean(document.querySelector('#field-n1'))", '一点组轴数输入未显示')
+        self.fill('#field-n1','4')
+        self.wait_js("Number(document.querySelector('#field-n2').value)===8",'两点组轴数未实时更新')
+        self.fill('#field-manual','true')
+        for key,value in {'xA':'-500','yA':'0','xB':'500','yB':'0','xC':'500','yC':'0'}.items():
+            self.fill('#field-mp_'+key,value)
+        self.check_issue('mp_xA','手工编点')
+        self.fill('#field-manual','false')
+
+        self.click('[data-page="5"]')
+        self.fill('#field-acc_on','true')
+        self.fill('#field-tyre_curve','0:0,20:27')
+        self.fill('#field-hydraulic_pressure_curve','0:0,50:10')
+        self.fill('#field-accumulator_pv_curve','3:1,10:0.3')
+        self.click('#open-vehicles')
+        self.wait_js("document.querySelector('#library-name')!==null && !document.querySelector('#library').hasAttribute('aria-busy')",
+                     '等待车辆库启动')
+        self.fill('#library-name','QA实车三曲线')
+        self.click('#library-save')
+        self.wait_js("document.querySelector('#library-list').textContent.includes('QA实车三曲线')",'实车标定未保存')
+        self.click('#library header button')
+
+        # Seed only this acceptance window's isolated database with the old row shape.
+        library = self.api._library
+        legacy = {'vehicle_name':'QA旧型','column_count':'2纵列','a_m':'1.6','d_m':'1.2',
+                  'b_m':'1.7','H0_m':'0.5','case_vehicle_source':'原数据库 DajianData.Guache'}
+        with closing(library._connect()) as con, con:
+            con.execute("INSERT INTO records VALUES(?,?,?,?,?,?,?,?)",
+                ('qa-old','vehicle','QA旧型｜旧库参考','旧库参考','2026-12-18T01:00:00Z',0,
+                 'DajianData.Guache',json.dumps(legacy,ensure_ascii=False)))
+
+        new_draft()
+        self.fill('#field-case_name','QA接受车型的另一工程')
+        self.click('[data-page="1"]')
+        self.fill('#field-m1_t','85')
+        self.click('[data-page="3"]')
+        self.fill('#field-xg_mm','120')
+        self.click('[data-page="7"]')
+        self.fill('#field-tan_alpha_pct','2')
+        self.click('[data-page="0"]')
+        self.click('[data-vehicle-reference="early"] [data-open-vehicles]')
+        self.wait_js("document.querySelector('#library-list').textContent.includes('QA实车三曲线')",'首次填写页未打开车辆选择')
+        self.fill('#library-query','QA实车三曲线')
+        self.click('#library-list [data-use]')
+        self.wait_js("!document.querySelector('#library-confirm').hidden",'缺少实车差异预览')
+        self.click('#library-accept')
+        self.wait_js("document.querySelector('[data-vehicle-reference]').textContent.includes('我的实车配置')",
+                     '实车来源未展示')
+        self.click('[data-page="5"]')
+        require(js("document.querySelector('#field-tyre_curve').value==='0:0,20:27' && "
+                   "document.querySelector('#field-hydraulic_pressure_curve').value==='0:0,50:10' && "
+                   "document.querySelector('#field-accumulator_pv_curve').value==='3:1,10:0.3'"),'三条实车曲线未完整套用')
+        self.click('[data-page="1"]')
+        require(js("Number(document.querySelector('#field-m1_t').value)===85"),'套用实车覆盖货物质量')
+        self.click('[data-page="3"]')
+        require(js("Number(document.querySelector('#field-xg_mm').value)===120"),'套用实车覆盖货物重心')
+        self.click('[data-page="7"]')
+        require(js("Number(document.querySelector('#field-tan_alpha_pct').value)===2"),'套用实车覆盖路线坡度')
+
+        self.click('[data-page="0"]')
+        self.click('[data-vehicle-reference="early"] [data-open-vehicles]')
+        self.wait_js("document.querySelector('#library-list').textContent.includes('QA旧型')",'旧库车型未识别')
+        self.click('[data-vehicle-filter="legacy_reference"]')
+        self.wait_js("document.querySelector('#library-list').textContent.includes('旧库车型参考') && "
+                     "!document.querySelector('#library-list').textContent.includes('QA实车三曲线')",'车型分类未区分')
+        self.click('#library-list [data-use="qa-old"]')
+        self.wait_js("document.querySelector('#library-detail').textContent.includes('套用后仍缺') && "
+                     "document.querySelector('#library-detail').textContent.includes('→ 未填')",'旧车型缺项未在切换前预警')
+        self.click('#library-cancel')
+        self.click('#library header button')
+        self.click('[data-page="2"]')
+        require(js("Number(document.querySelector('#field-m2_t').value)===40"),'取消车型切换仍改变了质量')
+        self.click('#pick-vehicle')
+        self.wait_js("document.querySelector('#library-list').textContent.includes('QA旧型')",'车型库重开失败')
+        self.click('[data-vehicle-filter="legacy_reference"]')
+        self.click('#library-list [data-use="qa-old"]')
+        self.wait_js("!document.querySelector('#library-confirm').hidden",'旧参考差异预览未展开')
+        self.click('#library-accept')
+        self.wait_js("document.querySelector('#field-n').value==='' && document.querySelector('#field-m2_t').value===''",
+                     '旧库车型继承了之前车辆的轴数/整车质量')
+        self.check_issue('m2_t','请填写',jump=False)
+        self.click('[data-page="7"]')
+        require(js("Number(document.querySelector('#field-tan_alpha_pct').value)===2"),'旧库车型覆盖了路线')
+        offset=len(self.files)
+        self.click('#save-as')
+        self.wait_for(lambda:len(self.files)>offset and self.files[offset].is_file(),'缺项工程未能保存为草稿')
+        saved=json.loads(self.files[offset].read_text(encoding='utf-8-sig'))
+        require('n' not in saved and 'm2_t' not in saved and saved.get('vehicle_reference_kind')=='legacy_reference',
+                '草稿为旧车型虚填了轴数/质量')
+        require(float(saved['m1_t'])==85 and float(saved['xg_mm'])==120 and float(saved['tan_alpha_pct'])==2,
+                '草稿里的货物／重心／道路发生变化')
+        require(any(row['title']=='QA实车三曲线' and row['vehicle_source']=='personal'
+                    for row in library.list()['records']), '应用旧参考后改坏了已经保存的实车配置')
+        print('通过 · 自由切页、集中校验、手工编点预检、两点组自动计算、车型分类与三曲线复用、旧参考保留缺项、保存草稿',flush=True)
 
     def run(self):
         try:
