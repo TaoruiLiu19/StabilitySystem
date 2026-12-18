@@ -62,13 +62,13 @@ class DesktopAcceptance:
         self.wait_js(f'Boolean({button})',f'未找到练习 {title}')
         self.window.evaluate_js(f'{button}.click(); true')
         self.click('#practice-load')
-        self.wait_js("document.querySelector('#project-unsaved').open || "
-                     f"document.querySelector('#practice-notice-title').textContent.includes({json.dumps(title)})",
+        loaded = ("(!projectBusy && !document.querySelector('#practice-dialog').open && "
+                  f"document.querySelector('#practice-notice-title').textContent.includes({json.dumps(title)}))")
+        self.wait_js(f"document.querySelector('#project-unsaved').open || {loaded}",
                      '等待切换练习或保存确认超时')
         if self.window.evaluate_js("document.querySelector('#project-unsaved').open"):
             self.click('#project-unsaved button[value=save]')
-        self.wait_js(f"document.querySelector('#practice-notice-title').textContent.includes({json.dumps(title)})",
-                     f'未载入练习 {title}')
+        self.wait_js(loaded, f'未载入练习 {title}')
 
     def check_core_drawings(self, title, subtitle):
         from hashlib import sha256
