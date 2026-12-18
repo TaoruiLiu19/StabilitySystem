@@ -202,7 +202,7 @@ def build_support_dxf(p, r):
     note = '车体外廓按输入尺寸绘制，横向居中。' if outline else '悬架符号及车体外框为示意，外框非实际尺寸。'
     text(note,(note_x,y0+7*unit),height=1.6*unit)
     text('使用前请复核参数，图纸比例按实际打印设置。',(note_x,y0+3*unit),height=1.45*unit)
-    title = '练习 · 液压支承编点平面图' if p.get('case',{}).get('training') else '液压支承编点平面图'
+    title = '编点图 · 练习' if p.get('case',{}).get('training') else '编点图'
     text(title,(split_x+3*unit,y0+23*unit),height=2.4*unit)
     text('轴数：%d    轴距：%.0f mm' % (n,pitch),(split_x+3*unit,y0+10*unit),height=1.65*unit)
     text(f'{len(columns)} 纵列   外侧纵列距：{width:.0f} mm',(split_x+3*unit,y0+5*unit),height=1.65*unit)

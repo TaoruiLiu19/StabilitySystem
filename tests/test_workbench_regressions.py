@@ -119,10 +119,19 @@ class StandardChecks(unittest.TestCase):
         self.assertIn('侧风校核',r['assessment']['failed'])
         doc = Document(io.BytesIO(render(m,'report')))
         self.assertNotIn('按常规运输组织即可',''.join(p.text for p in doc.paragraphs))
-        self.assertIn('综合校核 · 不满足',[p.text for p in doc.paragraphs])
+        self.assertIn('综合校核 · 不合格',[p.text for p in doc.paragraphs])
+        from app.assessment_presentation import assessment_for_display
+        display = assessment_for_display(r)
+        self.assertEqual(display['rating'], '不合格')
+        self.assertTrue(display['pending'])
+        word = '\n'.join(p.text for p in doc.paragraphs)
+        self.assertIn('整改 · 侧风校核', word)
+        self.assertIn('核定 · 偏心侧风口径', word)
+        self.assertIn('复核侧风合力、作用高度', word)
+        self.assertNotRegex(word, '教材|原程序')
         table = {row.cells[0].text:row.cells[2].text for row in doc.tables[0].rows}
-        for row in r['assessment']['rows']:
-            self.assertEqual(table[row['label']],row['display'])
+        for row in display['rows']:
+            self.assertEqual(table[row['label']],row['rating'])
         fields = {row['key']:row for group in compare_models(dict(baseline=self.a,current=m))['groups'] for row in group['rows']}
         self.assertEqual(fields['wind_check']['current'],'不满足')
         self.assertEqual(fields['verdict']['current'],'不满足')
@@ -168,6 +177,28 @@ class WorkflowChecks(unittest.TestCase):
         self.assertEqual(result(example('分位置机械限位'))['assessment']['state'],'不满足')
         self.assertIn('车架 · 弹性变形',result(example('预拱与加载'))['assessment']['failed'])
 
+    def test_professional_ratings_and_targeted_actions(self):
+        from app.assessment_presentation import calculate_with_presentation
+        good = dict(example('坡面侧风'),suspension_limit_kN=160)
+        for model, rating, key, phrase in (
+            (good, '合格', None, None),
+            (dict(good,route_adhesion=''), '待核定', 'adhesion', '补录'),
+            (dict(good,route_wind_kN=65), '不合格', 'road', '悬架数及额定载荷'),
+            (example('预拱与加载'), '不合格', 'beam_deflection', '纵梁刚度'),
+        ):
+            with self.subTest(key=key):
+                raw = result(model)
+                shown = calculate_with_presentation(model)['results']
+                a = shown['assessment']
+                self.assertEqual(a['state'], raw['assessment']['state'])
+                self.assertEqual(a['rating'], rating)
+                self.assertEqual([(r['key'],r['state']) for r in a['rows']],
+                                 [(r['key'],r['state']) for r in raw['assessment']['rows']])
+                self.assertTrue(all(bool(r['action']) == (r['state'] in ('不满足','待核')) for r in a['rows']))
+                if key:
+                    self.assertIn(phrase, next(r['action'] for r in a['rows'] if r['key']==key))
+                self.assertNotIn('rating', raw['assessment'])
+
     def test_version_isolation_and_vehicle_whitelist(self):
         with tempfile.TemporaryDirectory() as folder:
             lib = Library(folder)
@@ -183,7 +214,9 @@ class WorkflowChecks(unittest.TestCase):
                 self.assertNotIn(key,preset['model'])
             self.assertEqual(preset['model']['suspension_grid'],model['suspension_grid'])
             other.remove(vehicle)
-            self.assertEqual([r['id'] for r in lib.list()['records']],[project])
+            records = lib.list()['records']
+            self.assertEqual([r['id'] for r in records if r.get('vehicle_source') != 'legacy_reference'], [project])
+            self.assertEqual(sum(r.get('vehicle_source') == 'legacy_reference' for r in records), 7)
             with self.assertRaises(ValueError):
                 lib.add('vehicle','未填',{})
 

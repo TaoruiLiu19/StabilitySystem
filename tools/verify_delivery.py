@@ -192,9 +192,16 @@ def check_artifacts(package, result):
             for name, title in expected.items():
                 with Image.open(io.BytesIO(package.read(name))) as image:
                     require(image.info.get('Title') == title, f'路段图纸标题不一致：{name}')
-    else:
-        require('图纸/几何校核图.png' in names, '缺少几何校核图 PNG')
-    require('图纸/稳定性受力图.png' in names, '缺少受力图 PNG')
+    road_path = '图纸/给定坡面-力学工况图.png'
+    require((road_path in names) == bool(hydraulic and hydraulic.get('road_loads')),
+            '给定坡面专项图启用状态不一致')
+    core_drawings = ['图纸/编点图.png', '图纸/几何校核图.png', '图纸/稳定性受力图.png']
+    with Image.open(io.BytesIO(package.read(core_drawings[2]))) as image:
+        require(image.info.get('Title') == '受力与载荷图 · 水平回路静载', '第三张基础图不是水平静载')
+    require([name for name in package.namelist() if name in core_drawings] == core_drawings,
+            '基础图 PNG 缺失或顺序错误')
+    require(len({sha256(package.read(name)).digest() for name in core_drawings}) == 3,
+            '基础图须为独立图纸')
     for name in expected_cad:
         require(all(f'图纸/{name}.{ext}' in names for ext in ('png', 'dxf')), f'缺少图纸：{name}')
     report_images = set()
@@ -202,8 +209,7 @@ def check_artifacts(package, result):
         if name.endswith('.png'):
             image = package.read(name)
             check_png(image,name)
-            if name != '图纸/几何校核图.png':
-                report_images.add(sha256(image).digest())
+            report_images.add(sha256(image).digest())
         elif name.endswith('.dxf'):
             with io.TextIOWrapper(io.BytesIO(package.read(name)), encoding='utf-8') as stream:
                 dwg = read(stream)
@@ -218,6 +224,11 @@ def check_artifacts(package, result):
     document = Document(io.BytesIO(report_data))
     require(document.tables and any('计算过程' in p.text for p in document.paragraphs),
             'Word 计算报告缺少参数表或计算过程')
+    descriptions = [shape._inline.docPr.get('descr') for shape in document.inline_shapes]
+    require(descriptions[:2] == ['编点图', '几何校核图'] and len(descriptions) >= 3
+            and descriptions[2] == '受力与载荷图 · 水平回路静载', 'Word 基础图名称或顺序错误')
+    require(('道路工况图 · 给定坡面' in descriptions) == (road_path in names),
+            'Word 给定坡面专项图启用状态不一致')
     if result.get('structural', {}).get('extremes', {}).get('loaded_profile'):
         labels = {row.cells[0].text for table in document.tables for row in table.rows}
         require({'线形最高点','线形最低点'}<=labels, 'Word 计算报告缺少加载后线形极值')

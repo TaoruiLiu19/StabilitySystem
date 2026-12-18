@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlparse
 from app.comparison import compare_models
 from app.paths import resource_root
 from app.route_table import parse_route_table, route_table_template
+from app.assessment_presentation import calculate_with_presentation
 from app.service import calculate, check_beam_input, check_manual_layout, preview_hydraulic_layout
 from app.training import read_lessons
 
@@ -68,7 +69,8 @@ class Handler(BaseHTTPRequestHandler):
         from app.measurements import measure
         from backend.export import CAD_EXPORT_KINDS, EXPORT_KINDS
         target = urlparse(self.path)
-        calculations = {'/api/measure':measure, '/api/calculate': calculate, '/api/layout-preview': preview_hydraulic_layout,
+        calculations = {'/api/measure':measure, '/api/calculate': calculate,
+                        '/api/calculate-presentation': calculate_with_presentation, '/api/layout-preview': preview_hydraulic_layout,
                         '/api/manual-layout-check': check_manual_layout, '/api/beam-input-check': check_beam_input,
                         '/api/beam-support-conversion': convert_support_coordinates, '/api/compare': compare_models}
         allowed = calculations.keys() | {'/api/route-table'} | {f'/api/export/{kind}' for kind in EXPORT_KINDS}

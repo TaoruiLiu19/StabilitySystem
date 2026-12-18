@@ -1,6 +1,7 @@
 """Compare two transport plans using the same calculation service."""
 import math
 
+from app.presentation import professional_text
 from app.project_file import check_project
 from app.core.assessment import road_peak
 from app.service import calculate_raw
@@ -24,8 +25,8 @@ ROWS = (
     )),
     ('稳定性与悬架', (
         ('cross_check', '给定横坡校核', '', 0), ('allowable_cross', '允许横坡角', '°', 2),
-        ('level', '教材稳定性等级', '', 0), ('textbook_geometry', '教材几何稳定角', '°', 2),
-        ('collapse_check', '教材塌点校核', '', 0), ('height', '车货重心高出稳定面', 'mm', 1),
+        ('level', '参考横向稳定性等级', '', 0), ('textbook_geometry', '参考方法几何稳定角', '°', 2),
+        ('collapse_check', '参考方法塌点校核', '', 0), ('height', '车货重心高出稳定面', 'mm', 1),
         ('directional_geometry', '水平面四向最小几何角', '°', 2), ('slope_state', '给定坡面静载判定', '', 0),
         ('peak_suspension', '给定坡面最大单悬架静载', 'kN', 2), ('suspension_limit', '单悬架额定载荷', 'kN', 2),
     )),
@@ -116,7 +117,7 @@ def _scenario(model, label):
     else:
         switches = params['switches']
         method = ('textbook', switches['beta1_mode'], switches['eval_boundary'])
-        values.update(method='教材标准三点', arrangement=result['mode'].removeprefix('三点·'),
+        values.update(method='标准三点支承', arrangement=result['mode'].removeprefix('三点·'),
                       accumulator='开启' if params['acc_on'] else '关闭', height=result['H_mm'],
                       level=result['level'], textbook_geometry=result['phi_deg'], allowable_cross=result['ak_deg'],
                       cross_check=_judgment(result['lateral_ok']), collapse_check=_judgment(result['collapse_ok']))
@@ -127,7 +128,7 @@ def _scenario(model, label):
                       minimum_angle=result['minimum_angle_deg'],initial_peak=max(result['initial_unit_kN'].values()))
         notes['minimum_angle'] = result['critical_edge']+' 边'
         notes['wind_limit'] = f"实际 {result['Fw_kN']:.2f} kN"
-        notes['method'] = f"轮胎变形角 {method[1]} · 评价边界 {method[2]}"
+        notes['method'] = f"轮胎变形角 {professional_text(method[1])} · 评价边界 {professional_text(method[2])}"
 
     beam = result.get('structural')
     if beam:
@@ -150,7 +151,7 @@ def compare_models(models):
     if any(left.get(k)!=right.get(k) for k in ('wind','wind_arm','brake','adhesion','longitudinal','cross','adhesion_limit','wind_level','terrain','wind_shape')):
         notices.append('坡度、侧风、制动或附着条件不同，请结合控制工况解读变化。')
     if not same_method:
-        notices.append('两方案的支承求解方法或教材计算口径不同，结果分别列示。')
+        notices.append('两方案的支承求解方法或计算口径不同，结果分别列示。')
     if (left_route or right_route) and not same_route:
         notices.append('两方案的路段输入不同，控制工况分别列示。')
     groups = []
