@@ -9,8 +9,8 @@ const $ = (s: string): any => document.querySelector(s);
 const fields: Group[] = [
  {title:'工程信息',desc:'填写项目名称和编制信息。',fields:[['case_name','项目名称','text'],['case_section','运输路段','text'],['case_date','编制日期','date'],['case_author','编制人','text']]},
  {title:'货物参数',desc:'按货物资料填写尺寸、质量和重心。',fields:[['m1_t','货物质量','t'],['cargo_L','货物长度','m'],['cargo_W','货物宽度','m'],['cargo_H','货物高度 / 直径','m'],['hg_m','货物重心高出车板','m','从车板上表面到货物重心的垂直距离'],['shape','货物截面形状','select',['矩形（箱体、变压器等）','圆形截面（化工反应器、油罐等）']]]},
- {title:'挂车参数',desc:'按车辆说明书填写；不确定时联系车辆提供方。',fields:[['column_count','悬架纵列数','select',['2纵列','3纵列','4纵列'],'三、四纵列须按实际回路逐悬架编点。'],['explicit_layout','逐悬架编点','bool','按油路编点或停用悬架时启用。'],['m2_t','挂车质量','t'],['d_m','车板上表面离地高度','m'],['H2_m','挂车重心离地高度','m'],['H0_m','稳定面离地高度','m'],['n','挂车轴数','轴'],['a_m','相邻轴距','m'],['b_m','左右纵列距','m'],['column_gaps_m','相邻纵列间距','text','从左到右逐段填写，单位 m，用逗号隔开。'],['suspension_limit_kN','单悬架额定载荷','kN','采用该布置和工况下厂家给出的单悬架允许载荷。'],['Nmax_kN','允许最大轴载','kN'],['D_mm','液压缸柱塞直径','mm'],['hyd_c','油压与支承力关系：常数项','kN'],['hyd_lambda','油压与支承力关系：系数','kN/MPa'],['dmin_m','无负荷时挂车最低高度','m'],['s_tyre_m','轮胎最大下沉量','m']]},
- {title:'支承与编点',desc:'按实际油路选择编点；两组轴数之和应等于总轴数。',fields:[['mode','编点方式','select',['三点·一点在前两点在后','三点·两点在前一点在后']],['n1','一点组轴数','轴'],['n2','两点组轴数','轴'],['xg_mm','重心纵向偏移','mm','以挂车轴线中点为零，向前为正。'],['yg_mm','重心横向偏移','mm','当前计算方法仅支持重心位于横向中心，请填写 0。'],['suspension_grid','悬架布置','grid'],['manual','手工输入合力位置','bool'],...['xA','yA','xB','yB','xC','yC'].map(x=>(['mp_'+x,'合力位置 '+({'xA':'A点纵向','yA':'A点横向','xB':'B点纵向','yB':'B点横向','xC':'C点纵向','yC':'C点横向'}[x]),'mm','以挂车轴线中点为原点；纵向向前、横向向右为正。'] as Field))]},
+ {title:'挂车参数',desc:'按车辆说明书填写；不确定时联系车辆提供方。',fields:[['column_count','悬架纵列数','select',['2纵列','3纵列','4纵列'],'三、四纵列自动逐悬架编点；二纵列可在「支承与编点」开启逐悬架自选编点。'],['m2_t','挂车质量','t'],['d_m','车板上表面离地高度','m'],['H2_m','挂车重心离地高度','m'],['H0_m','稳定面离地高度','m'],['n','挂车轴数','轴'],['a_m','相邻轴距','m'],['b_m','左右纵列距','m'],['column_gaps_m','相邻纵列间距','text','从左到右逐段填写，单位 m，用逗号隔开。'],['suspension_limit_kN','单悬架额定载荷','kN','采用该布置和工况下厂家给出的单悬架允许载荷。'],['Nmax_kN','允许最大轴载','kN'],['D_mm','液压缸柱塞直径','mm'],['hyd_c','油压与支承力关系：常数项','kN'],['hyd_lambda','油压与支承力关系：系数','kN/MPa'],['dmin_m','无负荷时挂车最低高度','m'],['s_tyre_m','轮胎最大下沉量','m']]},
+ {title:'支承与编点',desc:'按实际油路选择编点；两组轴数之和应等于总轴数。',fields:[['explicit_layout','逐悬架自选编点','bool','与三、四纵列相同：开启后逐格选择 A/B/C 回路或停用悬架（四回路为 A–D）；关闭时按一点组/两点组轴数计算。'],['mode','编点方式','select',['三点·一点在前两点在后','三点·两点在前一点在后']],['n1','一点组轴数','轴'],['n2','两点组轴数','轴'],['xg_mm','重心纵向偏移','mm','以挂车轴线中点为零，向前为正。'],['yg_mm','重心横向偏移','mm','当前计算方法仅支持重心位于横向中心，请填写 0。'],['suspension_grid','悬架布置','grid'],['manual','手工输入合力位置','bool'],...['xA','yA','xB','yB','xC','yC'].map(x=>(['mp_'+x,'合力位置 '+({'xA':'A点纵向','yA':'A点横向','xB':'B点纵向','yB':'B点横向','xC':'C点纵向','yC':'C点横向'}[x]),'mm','以挂车轴线中点为原点；纵向向前、横向向右为正。'] as Field))]},
  {title:'挂车受力与变形',desc:'填写最前和最后的货物支点。中间托架、预拱和加强段可选。',fields:[['beam_enabled','挂车受力与变形计算','bool'],['beam_front_m','前货物支点位置','m','从前端横梁向后测量；车架计算长度为轴数乘轴距。'],['beam_rear_m','后货物支点位置','m','从前端横梁向后测量。'],['beam_cargo_xg_mm','货物重心纵向偏移','mm','以挂车轴线中点为零，向前为正；请单独核对货物重心。'],['beam_e_mpa','弹性模量','MPa'],['beam_i_mm4','整车纵梁总惯性矩','mm⁴','填写参与共同受力纵梁的总惯性矩，不能直接填单根梁数据。'],['beam_extra_supports','中间托架','text','填距前端的距离，单位 m。若有底面高差，格式为 位置:高差（mm），如 13:0，17:5。正高差增大间隙。'],['beam_camber_mm','跨中预拱','mm','选填。两端为零，向上为正，沿梁长按抛物线分布。'],['beam_reinforcements','纵梁加强区','beam-zones'],['beam_positive_limit','允许正弯矩','kN·m','可留空；留空时只计算，不作限值判定。'],['beam_negative_limit','允许负弯矩','kN·m','填写允许负弯矩的绝对值；可留空。'],['beam_shear_limit','允许剪力','kN','可留空。'],['beam_deflection_limit','允许变形','mm','可留空。']]},
  {title:'轮胎与储能器',desc:'按实际轮胎和储能器参数填写。',fields:[['q_tyre','单个悬架轮胎数','个'],['Kp_mm_per_kN','轮胎荷载与下沉量的斜率','mm/kN'],['tyre_rated_kN','轮胎额定荷载','kN'],['acc_on','液压储能器','bool'],['p0_MPa','气囊初内压','MPa'],['V0_L','储能器容积','L'],['i_acc','共用储能器的悬架数','个']]},
  {title:'制动与风载',desc:'按车辆和线路条件填写。',fields:[['Mj_kNm','车轮制动力矩','kN·m'],['mu_road','道路附着系数',''],['r_m','车轮动力半径','m'],['wind_level','风力等级','select',Array.from({length:10},(_,i)=>(i+3)+'级')],['terrain','地面粗糙度类别','select',['A','B','C','D'],'A：海岸、沙漠；B：乡村、郊区；C：密集建筑市区；D：高层密集市区']]},
@@ -204,7 +204,7 @@ function visibleFields(group: Group): Field[] {
    if(twinFieldKeys.has(key)&&key!=='hydraulic_interconnects')return model.twin_trailer_enabled===true;
    if(key==='hydraulic_interconnects')return explicit&&(fourCircuits()||sixCircuits());
    if(key==='column_gaps_m'&&model.twin_trailer_enabled===true)return false;
-   if(key==='explicit_layout')return columnCount()===2;
+   if(key==='explicit_layout')return columnCount()===2&&!fourCircuits()&&!sixCircuits();
    if(key==='route_sections')return explicit&&model.route_loads_enabled===true;
    if(routeKeys.has(key))return routeFieldVisible(key);
    if(explicitOnly.has(key))return explicit;
@@ -491,6 +491,7 @@ function pageHint(group: Group, count: number): string {
   if(group.title==='挂车受力与变形' && explicitLayout() && !model.beam_enabled)return '<div class="page-hint"><strong>纵梁计算</strong><p>适用于货物横向居中且各轴线货载不产生净扭矩的布置。</p></div>';
   if(group.title==='挂车受力与变形' && model.beam_enabled===true) return '<div class="page-hint"><strong>支点和重心的坐标基准</strong><p id="beam-reference"></p><p>上一步的重心偏移用于稳定性模型；本页填写货物本身的重心偏移。</p></div>';
   if(group.title==='挂车受力与变形' && count<=2) return '<div class="page-hint"><strong>车架受力计算</strong><p>关闭时仅计算稳定性和塌点。启用后，请填写支点位置、货物重心和车架刚度。</p><ul><li>未填允许值时，该项显示「未校核」。</li><li>惯性矩须采用整车口径。</li></ul></div>';
+  if(group===fields[3]&&explicitLayout()&&columnCount()===2)return '<div class="page-hint"><strong>二纵列逐悬架编点</strong><p>与三纵列相同：每格可选 A/B/C 回路或停用悬架。需回到按一点/两点组轴数计算时，将上方「逐悬架自选编点」改为关闭。</p></div>';
   if(explicitLayout()&&group===fields[6])return '<div class="page-hint"><strong>适用工况</strong><p>按下一页填写的纵横坡组合计算。单悬架额定值采用挂车参数或编点页填写的回路额定值。附着系数用于整体抗滑筛查。</p></div>';
   if(explicitLayout()&&group===fields[7])return '<div class="page-hint"><strong>坡度方向</strong><p>下坡朝前或朝右时填正数，朝后或朝左时填负数。水平填 0。</p></div>';
   return '';
@@ -860,6 +861,35 @@ function groupInputHTML(group:Group,visible:Field[]):string {
   `<details class="case-documents field wide" ${open?'open':''}><summary>方案与资料出处 <small>选填</small></summary>
    <div class="case-document-fields">${caseDocumentFields.map(fieldHTML).join('')}</div></details>`;
 }
+const SCHEMATIC_PAGES = new Set([1,2,4,5]);
+function schematicProblems(): Set<string>{
+ const problems=new Set<string>();
+ if(overviewMode)return problems;
+ for(const field of visibleFields(fields[page])){
+  if(fieldProblem(field))problems.add(field[0]);
+ }
+ return problems;
+}
+function syncSchematicFocus(){
+ const host=$('#page-schematic'); if(!host)return;
+ const active=document.activeElement as HTMLElement|null;
+ const key=active&&active.dataset?active.dataset.key:undefined;
+ host.querySelectorAll('.sch-part.is-focus').forEach((el:any)=>el.classList.remove('is-focus'));
+ if(!key)return;
+ host.querySelectorAll(`.sch-part[data-sch-field="${key}"]`).forEach((el:any)=>el.classList.add('is-focus'));
+}
+function updateSchematic(){
+ const host=$('#page-schematic'); if(!host)return;
+ const art=$('#transport-art');
+ const show=!overviewMode&&SCHEMATIC_PAGES.has(page);
+ if(art)art.style.display=show?'none':'';
+ host.hidden=!show;
+ const workspace=document.querySelector('.input-workspace');
+ if(workspace)workspace.classList.toggle('has-schematic',show);
+ if(!show){host.innerHTML='';return}
+ host.innerHTML='<div class="sch-cap"><span>本页示意</span><em>点标注定位参数</em></div>'+renderSchematic(page,model,schematicProblems());
+ syncSchematicFocus();
+}
 function renderOverview(){
   $('#form').classList.add('overview');
   $('#form').innerHTML=fields.map((group,i)=>{
@@ -875,6 +905,7 @@ function renderOverview(){
   $('#nav').innerHTML=navigation(0);updateStepStates();
   $('#form').dispatchEvent(new Event('scroll'));
   $('.form-footer').hidden=true;$('#page-error').hidden=true;
+  updateSchematic();
 }
 function render(){
   showGuide(false);
@@ -889,8 +920,19 @@ function render(){
   const pages=availablePages(), step=pages.indexOf(page)+1, next=pages[step];
   const group=fields[page]; $('#form').classList.remove('overview'); $('.form-footer').hidden=false;
   $('#current-project').textContent=model.case_name || '未命名项目'; $('#progress').style.width=(step/pages.length*100)+'%';$('#nav').innerHTML=navigation(page);updateStepStates();$('#step-label').textContent='步骤 '+String(step).padStart(2,'0');$('#step-title').textContent=explicitLayout()&&page===7?'道路坡度':group.title;$('#step-desc').textContent=groupDescription(page);$('#guide-title').textContent=guidance[page][0];$('#guide-text').textContent=explicitLayout()&&page===3?'向车辆操作人员确认回路；停用悬架不分配荷载。':guidance[page][1];const visible=visibleFields(group),required=visible.filter(isRequired);$('#guide-req-title').textContent='本页必填 '+required.length+' 项（含单位）';updateGuide();$('#guide-next').textContent=next===undefined?'确认参数后开始计算。':'下一步：'+fields[next].title+'。';$('#counter').textContent=`${step} / ${pages.length}`;
-$('#form').innerHTML=groupInputHTML(group,visible);$('#form').insertAdjacentHTML('beforeend',pageHint(group,visible.length));updateBeamReference();$('#prev').disabled=step===1;$('#next').textContent=next===undefined?'开始计算 →':'下一步 →';}
+$('#form').innerHTML=groupInputHTML(group,visible);$('#form').insertAdjacentHTML('beforeend',pageHint(group,visible.length));updateBeamReference();$('#prev').disabled=step===1;$('#next').textContent=next===undefined?'开始计算 →':'下一步 →';updateSchematic();}
 $('#toggle-view').onclick=()=>{navigationId++;overviewMode=!overviewMode;invalidKeys=new Set();$('#page-error').hidden=true;$('#toggle-view').textContent=overviewMode?'分步视图':'分组总览';render()};
+$('#form').addEventListener('focusin',()=>syncSchematicFocus());
+$('#form').addEventListener('focusout',()=>syncSchematicFocus());
+$('#page-schematic').onclick=(e:MouseEvent)=>{
+ const target=(e.target as Element).closest?.('[data-sch-field]');
+ if(!target)return;
+ const wrapper=$(`#form [data-field="${target.getAttribute('data-sch-field')}"]`);
+ if(!wrapper)return;
+ wrapper.scrollIntoView({block:'center'});
+ const input=wrapper.querySelector('input,select,textarea') as HTMLElement|null;
+ if(input)input.focus({preventScroll:true});
+};
 $('#form').addEventListener('scroll',()=>{
  if(!overviewMode)return;
  const form=$('#form');
@@ -993,7 +1035,11 @@ $('#form').oninput=e=>{
   }
   if(key==='circuit_count'&&model[key]==='6回路'){model.column_count='4纵列';model.explicit_layout=true;alignLayoutRows(model);}
   if(key==='n'&&Number(previous)!==Number(model.n))axleCountPending=true;
-  if(key==='column_count'&&previous!==model[key])alignLayoutRows(model);
+  if(key==='column_count'&&previous!==model[key]){
+    alignLayoutRows(model);
+    const prevColumns=Number(String(previous??'').replace(/[^0-9]/g,''));
+    if(model.column_count==='2纵列'&&prevColumns>2)model.explicit_layout=true;
+  }
   if(key==='collapse_gap_mm')document.querySelectorAll<HTMLInputElement>('[data-stop-station]').forEach(input=>input.placeholder=e.target.value||'—');
  }
  invalidate();
@@ -1011,7 +1057,7 @@ $('#form').oninput=e=>{
  showPageError(visible.filter(f=>invalidKeys.has(f[0])));
  if(key==='case_name')$('#current-project').textContent=e.target.value||'未命名项目';
  if(['manual','acc_on','beam_enabled','column_count','explicit_layout','collapse_enabled','route_loads_enabled','route_wind_mode','circuit_count','trailer_outline_enabled','twin_trailer_enabled'].includes(key))render();
- else {if(!overviewMode)updateGuide();updateBeamReference()}
+ else {if(!overviewMode)updateGuide();updateBeamReference();updateSchematic()}
 };
 $('#form').onclick=e=>{
  if(e.target.closest('[data-open-vehicles]')){openLibrary('vehicle');return}

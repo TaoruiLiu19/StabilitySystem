@@ -883,3 +883,58 @@ body:not(.results-mode) main{padding:0 var(--gutter) 12px}
  .page-head-actions{flex-wrap:nowrap}
  .library-tools button{padding-inline:8px}
 }
+
+/* ---- per-page parameter schematics (right rail) ---- */
+.input-workspace.has-schematic{grid-template-columns:minmax(0,1fr) clamp(336px,27vw,396px)}
+@media(max-width:1250px){
+ .input-workspace.has-schematic{grid-template-columns:minmax(0,1fr) 318px}
+}
+.guide-column .schematic-card{flex:none;padding:12px 13px 12px;background:linear-gradient(180deg,#ffffff 0%,#f5fbfa 100%);border-color:#d4e7e7;box-shadow:0 8px 26px #18434d12}
+.guide-column .schematic-card[hidden]{display:none}
+.sch-cap{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:0 2px 5px}
+.sch-cap span{font-size:11px;font-weight:700;color:var(--accent);letter-spacing:.08em}
+.sch-cap em{font-style:normal;font-size:10px;color:#7d95a0}
+.schematic-card svg{display:block;width:100%;height:auto}
+.schematic-card svg text{font-family:inherit}
+.sch-title{font-size:13px;font-weight:700;fill:#123d47}
+.sch-head{font-size:11.5px;font-weight:700;fill:#21505b;letter-spacing:.02em}
+.sch-sub{font-size:9.5px;fill:#5d7a86}
+.sch-txt{font-size:9.5px;fill:#4d6d79}
+.sch-tag{font-size:8px;font-weight:700;letter-spacing:.02em}
+.sch-formula{font-size:10.5px;font-weight:700;fill:#146c66}
+.sch-cardval{font-size:10.5px;font-weight:700;fill:#0d6f68}
+.sch-math{font-size:11px;font-weight:700;fill:#1f5663;font-style:italic}
+.sch-halo{font-size:8.5px;fill:#3d6470;paint-order:stroke;stroke:#f7fdfd;stroke-width:3px;stroke-linejoin:round}
+.sch-pill-bg{fill:#fff;stroke:#cfe5e4;stroke-width:1}
+.sch-pill-tx{fill:#0d6f68;font-weight:700}
+.sch-pill.soft .sch-pill-bg{fill:#f2faf9;stroke:#cbe4e1}
+.sch-pill.warm .sch-pill-bg{fill:#fff8f0;stroke:#eed9c3}
+.sch-pill.warm .sch-pill-tx{fill:#a96825}
+.s-shape{stroke:#2c7682;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+.s-line{fill:none;stroke:#2b7482;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+.s-dim{fill:none;stroke:#779ba4;stroke-width:.9;stroke-linecap:round}
+.s-arrow{fill:#779ba4}
+.s-dash{fill:none;stroke:#8aabb3;stroke-width:1;stroke-dasharray:4 3}
+.s-div{fill:none;stroke:#dcebeb;stroke-width:1}
+.sch-part{cursor:pointer}
+.sch-part:hover .s-shape,.sch-part:hover .s-line,.sch-part:hover .s-dim{stroke:#0a8f86;stroke-width:1.9}
+.sch-part:hover .sch-pill-bg{stroke:#7cc4be;fill:#f4fdfc}
+.sch-part:hover .sch-pill-tx{fill:#07615b}
+.sch-part.is-focus .s-shape,.sch-part.is-focus .s-line,.sch-part.is-focus .s-dim{stroke:#e0903a;stroke-width:2}
+.sch-part.is-focus .sch-pill-bg{stroke:#e3a35a;fill:#fff8ef}
+.sch-part.is-focus .sch-pill-tx{fill:#a8621f}
+.sch-invalid .s-shape,.sch-invalid .s-line,.sch-invalid .s-dim{stroke:#c05a44}
+.sch-invalid .sch-pill-bg{stroke:#d18a7a;fill:#fff8f6}
+.sch-invalid .sch-pill-tx{fill:#b64b35}
+@media (max-width:1149px),(max-height:705px){
+ .input-workspace.has-schematic{position:static;grid-template-columns:minmax(0,1fr) minmax(300px,36vw);overflow:hidden}
+ .input-workspace.has-schematic .guide-column{display:flex;position:static;width:auto;max-height:100%;z-index:auto;background:transparent;border:none;box-shadow:none;border-radius:0;overflow:auto;gap:8px}
+ .input-workspace.has-schematic .guide-column .guide-card{border:1px solid var(--line);border-radius:12px;box-shadow:0 3px 10px #183e5606}
+ .input-workspace.has-schematic .guide-column .schematic-card{border-color:#d4e7e7;box-shadow:0 8px 26px #18434d12}
+ .input-workspace.has-schematic #guide-toggle,.input-workspace.has-schematic #close-guide{display:none}
+}
+@media (max-width:820px){
+ .input-workspace.has-schematic{grid-template-columns:minmax(0,1fr);overflow:auto}
+ .input-workspace.has-schematic .guide-column{display:flex;position:static;max-height:none;overflow:visible}
+ .schematic-card{max-width:420px}
+}
