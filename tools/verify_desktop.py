@@ -212,6 +212,34 @@ class DesktopAcceptance:
         self.wait_js('!editor.projectBusy && !editor.changed','验收工程未清空')
         print('通过 · WebView2 关闭期间继续编辑会取消关闭并保存草稿',flush=True)
 
+    def check_dirty_reload(self):
+        from tools.verify_delivery import require
+        js = self.window.evaluate_js
+        self.fill('#field-case_name','first')
+        drafts = self.folder/'recovery'
+        self.wait_for(lambda:any(json.loads(p.read_bytes())['model']['case_name']=='first'
+                                 for p in drafts.glob('*.json')), '没有生成初始草稿')
+        require(js("""(()=>{
+            const field=document.querySelector('#field-case_name');
+            field.value='newest';field.dispatchEvent(new Event('input',{bubbles:true}));
+            window.wasEditing=true;
+            setTimeout(()=>location.reload(),0);
+            return editor.changed && editor.model.case_name==='newest' && recoveryTimer!==undefined;
+        })()"""), '没有在写入草稿前重载')
+        self.wait_js("!window.wasEditing && !!window.pywebview?.api && bridgeConnected && "
+                     "recoveryDialog.open && !recoveryLoading", '重载后没有可恢复的草稿')
+        require(js("recoveryItems.length===1 && recoveryItems[0].title==='newest'"),
+                '重载丢失最后一次编辑或留下重复草稿')
+        self.click('#recovery-restore')
+        self.wait_js("!editor.projectBusy && editor.changed && editor.model.case_name==='newest'",
+                     '未恢复重载前最后一次编辑')
+        self.click('#new-model')
+        self.wait_js('projectDialog.open','恢复后没有提示保存')
+        self.click('#project-unsaved button[value=discard]')
+        self.wait_js('!editor.projectBusy && !editor.changed','验收工程未清空')
+        self.wait_for(lambda:not list(drafts.glob('*.json')), '重载草稿清理失败')
+        print('通过 · WebView2 自动保存前重载保留最后一次编辑', flush=True)
+
     def check_reload_save(self):
         """Keep the native bridge alive while replacing the real WebView2 document."""
         from tools.verify_delivery import require
@@ -248,6 +276,7 @@ class DesktopAcceptance:
                      '桌面桥接未加载')
         require(js("!document.querySelector('#input-page').hidden"), '桌面启动后未进入参数页')
         self.check_reload_save()
+        self.check_dirty_reload()
         self.check_close_edit()
         self.check_restore_lifecycle()
         if '--reload-only' in sys.argv:

@@ -2754,6 +2754,12 @@ function queueRecovery(work, failure) {
     recoveryWork = recoveryWork.then(work).catch(() => paintProjectState(failure, true));
     return recoveryWork;
 }
+function recoverySnapshot() {
+    const model = { ...structuredClone(editor.model), format: MODEL_FORMAT, schema_version: MODEL_VERSION };
+    if (editor.axleCountPending)
+        alignLayoutRows(model);
+    return { model, page, source_name: editor.projectLocation?.name || recoverySource };
+}
 function scheduleRecovery() {
     if (!editor.changed || recoveryTimer !== undefined || typeof desktopProjects()?.write_recovery !== 'function')
         return;
@@ -2763,10 +2769,8 @@ function scheduleRecovery() {
             const api = desktopProjects();
             if (!editor.changed || !api)
                 return;
-            const snapshot = { ...structuredClone(editor.model), format: MODEL_FORMAT, schema_version: MODEL_VERSION };
-            if (editor.axleCountPending)
-                alignLayoutRows(snapshot);
-            const response = await api.write_recovery(snapshot, page, editor.projectLocation?.name || recoverySource);
+            const draft = recoverySnapshot();
+            const response = await api.write_recovery(draft.model, draft.page, draft.source_name);
             if (response?.error)
                 throw Error(response.error);
         }, '无法保存自动草稿，请手动保存模型。');
@@ -3177,6 +3181,8 @@ $('#file').onchange = e => {
             await installCopy(data);
     });
 };
+let closingWindow = false;
+const reloadDraftKey = 'wenxing.pending-reload';
 window.requestProjectClose = async (nativeClose = false) => {
     if (editor.projectBusy)
         return false;
@@ -3192,12 +3198,23 @@ window.requestProjectClose = async (nativeClose = false) => {
             return;
         }
         // No more edits between returning permission and native destruction.
-        if (nativeClose)
+        if (nativeClose) {
+            closingWindow = true;
             document.body.inert = true;
+        }
         allowed = true;
     });
     return allowed;
 };
+async function attachDocument(api) {
+    // The old document cannot await a bridge promise during unload. Only retire
+    // its recovery owner once the native bridge has persisted the last edits.
+    const pending = sessionStorage.getItem(reloadDraftKey);
+    if (!pending)
+        return api.project_ui_ready();
+    await api.project_ui_ready(JSON.parse(pending));
+    sessionStorage.removeItem(reloadDraftKey);
+}
 function connectProjectBridge() {
     const api = desktopProjects();
     $('#save-as').hidden = !api;
@@ -3206,7 +3223,7 @@ function connectProjectBridge() {
     if (!api || bridgeConnected)
         return;
     bridgeConnected = true;
-    api.project_ui_ready().then(() => {
+    attachDocument(api).then(() => {
         scheduleRecovery();
         return refreshRecovery(true);
     }).catch(error => paintProjectState(friendlyError(error.message), true));
@@ -3214,10 +3231,19 @@ function connectProjectBridge() {
 window.addEventListener('pywebviewready', connectProjectBridge);
 connectProjectBridge();
 window.addEventListener('beforeunload', event => {
-    if (editor.changed && !desktopProjects()) {
-        event.preventDefault();
-        event.returnValue = '';
+    if (!editor.changed || closingWindow)
+        return;
+    if (desktopProjects()) {
+        try {
+            sessionStorage.setItem(reloadDraftKey, JSON.stringify(recoverySnapshot()));
+            return;
+        }
+        catch {
+            paintProjectState('重载前无法暂存修改，请手动保存。', true);
+        }
     }
+    event.preventDefault();
+    event.returnValue = '';
 });
 document.addEventListener('keydown', event => {
     if (!(event.ctrlKey || event.metaKey) || event.altKey || projectDialog.open || recoveryDialog.open || reviewVerifyDialog.open || practiceDialog.open || supportConversionDialog.open || routeImportDialog.open || !desktopProjects())

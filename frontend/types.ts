@@ -38,7 +38,7 @@ type ProjectBridge = {
  save_project(model:Model,saveAs:boolean,binding:string|null):Promise<ProjectLocation|null>;
  save_export(filename:string,encoded:string):Promise<{name?:string;error?:string}|null>;
  clear_project():Promise<void>;
- project_ui_ready():Promise<void>;
+ project_ui_ready(pending?:{model:Model;page:number;source_name:string}):Promise<void>;
  write_recovery(model:Model,page:number,sourceName:string):Promise<RecoveryError|null>;
  clear_recovery():Promise<RecoveryError|null>;
  list_recovery():Promise<RecoveryItem[]|RecoveryError>;

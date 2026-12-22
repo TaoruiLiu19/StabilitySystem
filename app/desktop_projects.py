@@ -310,11 +310,13 @@ class DesktopProjects:
         with self._recovery_files:
             self._recovery.close()
 
-    def project_ui_ready(self):
+    def project_ui_ready(self, pending=None):
         self._check_origin()
         with self._files, self._recovery_files:
             self._unbind()
             if self._ready:
+                if pending is not None:
+                    self._recovery.checkpoint(pending['model'], pending['page'], pending['source_name'])
                 self._recovery.close()
                 self._recovery = ProjectRecovery(self._recovery.directory)
         with self._close_state:

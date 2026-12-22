@@ -75,6 +75,8 @@ $('#file').onchange=e=>{
    if(await confirmProjectChange('打开其他模型'))await installCopy(data);
  });
 };
+let closingWindow=false;
+const reloadDraftKey='wenxing.pending-reload';
 (window as any).requestProjectClose=async(nativeClose=false):Promise<boolean>=>{
  if(editor.projectBusy)return false;
  let allowed=false;
@@ -88,11 +90,19 @@ $('#file').onchange=e=>{
    return;
   }
   // No more edits between returning permission and native destruction.
-  if(nativeClose)document.body.inert=true;
+  if(nativeClose){closingWindow=true;document.body.inert=true}
   allowed=true;
  });
  return allowed;
 };
+async function attachDocument(api:ProjectBridge){
+ // The old document cannot await a bridge promise during unload. Only retire
+ // its recovery owner once the native bridge has persisted the last edits.
+ const pending=sessionStorage.getItem(reloadDraftKey);
+ if(!pending)return api.project_ui_ready();
+ await api.project_ui_ready(JSON.parse(pending));
+ sessionStorage.removeItem(reloadDraftKey);
+}
 function connectProjectBridge(){
  const api=desktopProjects();
  $('#save-as').hidden=!api;
@@ -100,7 +110,7 @@ function connectProjectBridge(){
  $('[data-menu="recovery"]').hidden=typeof api?.list_recovery!=='function';
  if(!api||bridgeConnected)return;
  bridgeConnected=true;
- api.project_ui_ready().then(()=>{
+ attachDocument(api).then(()=>{
   scheduleRecovery();
   return refreshRecovery(true);
  }).catch(error=>paintProjectState(friendlyError(error.message),true));
@@ -108,7 +118,12 @@ function connectProjectBridge(){
 window.addEventListener('pywebviewready',connectProjectBridge);
 connectProjectBridge();
 window.addEventListener('beforeunload',event=>{
- if(editor.changed&&!desktopProjects()){event.preventDefault();event.returnValue=''}
+ if(!editor.changed||closingWindow)return;
+ if(desktopProjects()){
+  try{sessionStorage.setItem(reloadDraftKey,JSON.stringify(recoverySnapshot()));return}
+  catch{paintProjectState('重载前无法暂存修改，请手动保存。',true)}
+ }
+ event.preventDefault();event.returnValue='';
 });
 document.addEventListener('keydown',event=>{
  if(!(event.ctrlKey||event.metaKey)||event.altKey||projectDialog.open||recoveryDialog.open||reviewVerifyDialog.open||practiceDialog.open||supportConversionDialog.open||routeImportDialog.open||!desktopProjects())return;

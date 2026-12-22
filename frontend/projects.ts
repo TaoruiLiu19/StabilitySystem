@@ -24,6 +24,11 @@ function queueRecovery(work:()=>Promise<void>,failure:string){
  recoveryWork=recoveryWork.then(work).catch(()=>paintProjectState(failure,true));
  return recoveryWork;
 }
+function recoverySnapshot(){
+ const model={...structuredClone(editor.model),format:MODEL_FORMAT,schema_version:MODEL_VERSION};
+ if(editor.axleCountPending)alignLayoutRows(model);
+ return {model,page,source_name:editor.projectLocation?.name||recoverySource};
+}
 function scheduleRecovery(){
  if(!editor.changed||recoveryTimer!==undefined||typeof desktopProjects()?.write_recovery!=='function')return;
  recoveryTimer=window.setTimeout(()=>{
@@ -31,9 +36,8 @@ function scheduleRecovery(){
   void queueRecovery(async()=>{
    const api=desktopProjects();
    if(!editor.changed||!api)return;
-   const snapshot={...structuredClone(editor.model),format:MODEL_FORMAT,schema_version:MODEL_VERSION};
-   if(editor.axleCountPending)alignLayoutRows(snapshot);
-   const response=await api.write_recovery(snapshot,page,editor.projectLocation?.name||recoverySource);
+   const draft=recoverySnapshot();
+   const response=await api.write_recovery(draft.model,draft.page,draft.source_name);
    if(response?.error)throw Error(response.error);
   },'无法保存自动草稿，请手动保存模型。');
  },500);
