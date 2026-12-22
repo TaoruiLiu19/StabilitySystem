@@ -13,7 +13,7 @@ from uuid import uuid4
 from .core.calibration import CURVE_KEYS, parse_calibration
 from .core.hydraulic_layout import circuit_groups
 from .core.multicircuit import parse_interconnects
-from .project_file import check_project
+from .project_file import check_project, project_snapshot
 from .vehicle_reference_seed import REFERENCE_TRAILERS, SEED_MARKER, SEED_SOURCE
 
 VEHICLE_KEYS = frozenset("""
@@ -141,9 +141,10 @@ class Library:
     def add(self, kind, title, model):
         if kind not in ('vehicle','project') or not isinstance(title,str) or not 1<=len(title.strip())<=100:
             raise ValueError('请填写 1 至 100 字的车型或工程名称')
-        check_project(model)
-        data = model
-        if kind=='vehicle':
+        if kind=='project':
+            data = project_snapshot(model)
+        else:
+            check_project(model)
             data = {k:model[k] for k in VEHICLE_KEYS if k in model}
             for key in ('n','a_m','m2_t'):
                 try:

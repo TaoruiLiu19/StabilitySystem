@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 import os
 from tempfile import NamedTemporaryFile
+from config import K1
 
 
 MODEL_FORMAT = 'wenxing-stability-model'
@@ -62,6 +63,16 @@ def check_coefficient(model):
         raise ValueError('原模型的 k1 无效，请检查模型文件。')
 
 
+def project_snapshot(model):
+    """Normalize explicit saves only. Recovery and review records keep the input."""
+    check_project(model)
+    check_coefficient(model)
+    # Legacy callers also store standalone, unversioned project headers.
+    if model.keys() <= {'case_name', 'case_section', 'case_date', 'case_author'}:
+        return model.copy()
+    return dict(model, k1=K1)
+
+
 def decode_project(raw: bytes) -> dict:
     try:
         model = json.loads(raw.decode('utf-8-sig'))
@@ -93,7 +104,7 @@ class ProjectFile:
         return model
 
     def save(self, model, location=None):
-        check_project(model)
+        model = project_snapshot(model)
         path = Path(location).resolve() if location is not None else self.path
         if path is None:
             raise ValueError('请先选择保存位置')
