@@ -1,0 +1,160 @@
+"""Exact differential tests. Only the child process imports the target app."""
+import argparse
+from contextlib import nullcontext
+from hashlib import sha256
+import json
+import math
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+BASE = '6acea11a28def095b3dc200c85079f3b4cf45a80'
+
+
+def fixtures(examples, limit):
+    cases = examples.copy()
+
+    def get(name):
+        return next(value for key, value in examples.items() if name in key)
+
+    standard, explicit = get('例3-1'), get('三纵列_三回路')
+    strict = dict(explicit, beta1_mode='严格口径', eps_pct=0)
+    for i, model in enumerate((standard, explicit)):
+        for k in (None, 2, 3, .999, True, '', '3', 0, 'nan'):
+            case = dict(model, k1=k)
+            if k is None:
+                del case['k1']
+            cases[f'A01/{i}/{k!r}'] = case
+        cases[f'A05/fail/{i}'] = dict(model, tan_alpha_pct=0, beta1_mode='原书口径')
+    for sign in (1, -1):
+        cases[f'A02/{sign}'] = dict(strict, yg_mm=sign*250, tan_alpha_pct=sign*10, suspension_limit_kN=250)
+        for name in ('四回路与支承高差', '横向拼车'):
+            cases[f'A04/{name}/{sign}'] = dict(get(name), tan_alpha_pct=sign*2)
+    cases['A03'] = dict(strict, yg_mm=-750, tan_alpha_pct=-5, suspension_limit_kN=300)
+    for b, c in ((125, 180), (180, 125)):
+        for slope in (2, 0, -2):
+            cases[f'A04/{b}/{slope}'] = dict(strict, tan_alpha_pct=slope,
+                                              circuit_suspension_limits_kN={'B': b, 'C': c})
+    for d in (-1e-5, 0, 1e-5):
+        cases[f'A05/{d}'] = dict(standard, beta1_mode='严格口径', tan_alpha_pct=limit+d)
+    for name in ('例3-3初算', '措施后'):
+        for mode in ('原书口径', '严格口径'):
+            model = dict(get(name), beta1_mode=mode)
+            cases[f'A06/{name}/{mode}'] = model
+            measured = dict(model, tyre_curve='0:0,50:80')
+            measured.pop('Kp_mm_per_kN')
+            cases[f'A06/{name}/{mode}/curve'] = measured
+    return cases
+
+
+def digest(value):
+    data = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
+    return sha256(data.encode()).hexdigest()
+
+
+def differences(old, new, path='$'):
+    if type(old) is type(new) is dict:
+        for key in sorted(old.keys() | new.keys()):
+            here = f'{path}.{key}'
+            if key not in old or key not in new:
+                yield here, old.get(key, {'missing': True}), new.get(key, {'missing': True})
+            else:
+                yield from differences(old[key], new[key], here)
+    elif type(old) is type(new) is list:
+        if len(old) != len(new):
+            yield path+'.length', len(old), len(new)
+        for i, (a, b) in enumerate(zip(old, new)):
+            yield from differences(a, b, f'{path}[{i}]')
+    elif type(old) is not type(new) or repr(old) != repr(new):
+        yield path, old, new
+
+
+def worker():
+    sys.path.insert(0, str(Path.cwd()))
+    from app.service import calculate
+    result = {}
+    for name, model in json.load(sys.stdin).items():
+        failure = patch('app.core.lateral.solve_actual_state', side_effect=ValueError('未收敛'))
+        with failure if name.startswith('A05/fail/') else nullcontext():
+            try:
+                result[name] = {'code': 0, 'output': calculate(model)}
+            except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
+                result[name] = {'code': 1, 'error': type(exc).__name__, 'message': str(exc)}
+    json.dump(result, sys.stdout, ensure_ascii=False, allow_nan=False)
+
+
+def run(root, cases):
+    env = os.environ.copy()
+    env.pop('PYTHONPATH', None)
+    proc = subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8', str(Path(__file__).resolve()), '--worker'],
+                          cwd=root, env=env, input=json.dumps(cases), encoding='utf-8', stdout=subprocess.PIPE)
+    proc.check_returncode()
+    return json.loads(proc.stdout)
+
+
+def compare(base, candidate, pattern, commit):
+    examples = {p.stem: json.loads(p.read_text(encoding='utf-8-sig'))
+                for p in sorted((base/'examples').glob('*.stab_model'))}
+    standard = next(m for n, m in examples.items() if '例3-1' in n)
+    ref = run(base, {'ref': dict(standard, beta1_mode='严格口径')})
+    limit = 100*math.tan(math.radians(ref['ref']['output']['results']['ak_deg']))
+    cases = {k: v for k, v in fixtures(examples, limit).items() if pattern in k}
+    if not cases:
+        raise ValueError('没有匹配的算例')
+    old = run(base, cases)
+    new = run(candidate, cases)
+    hashes = {k: digest(old[k]['output']) for k in cases if k in examples}
+    diffs = []
+    if commit == BASE:
+        plan = (ROOT/'docs/全项目重构计划书.md').read_text(encoding='utf-8-sig')
+        expected = {n: h for h, n in re.findall(r'^([a-f0-9]{64}) (.+)$', plan, re.M)}
+        if len(expected) != 15 or set(expected) != set(examples):
+            raise ValueError('算例与附录清单不符')
+        for name, h in expected.items():
+            if pattern in name and hashes.get(name) != h:
+                diffs.append(dict(model=name, path='$.sha256', old=h, new=hashes.get(name)))
+    for name in cases:
+        for path, a, b in differences(old[name], new[name]):
+            diffs.append(dict(model=name, path=path, old=a, new=b,
+                              codes=[old[name]['code'], new[name]['code']]))
+    return dict(count=len(cases), hashes=hashes, differences=diffs)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--base', default=BASE)
+    parser.add_argument('--candidate', default='.', help='directory or @base for a self-test')
+    parser.add_argument('--case', default='')
+    parser.add_argument('--report', type=Path)
+    args = parser.parse_args()
+    with TemporaryDirectory() as temp:
+        folder = Path(temp)
+        archive = folder/'source.zip'
+        commit = subprocess.check_output(['git', 'rev-parse', '--verify', args.base+'^{commit}'],
+                                         cwd=ROOT, text=True).strip()
+        subprocess.run(['git', 'archive', '-o', archive, commit], cwd=ROOT, check=True)
+        with ZipFile(archive) as package:
+            package.extractall(folder/'base')
+        candidate = folder/'base' if args.candidate == '@base' else Path(args.candidate).resolve()
+        report = compare(folder/'base', candidate, args.case, commit)
+    report['base'] = commit
+    if args.report:
+        args.report.parent.mkdir(exist_ok=True, parents=True)
+        args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+    print(f"{report['count']} cases, {len(report['hashes'])} examples, {len(report['differences'])} differences")
+    for item in report['differences'][:10]:
+        print(item)
+    return int(bool(report['differences']))
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['--worker']:
+        worker()
+    else:
+        sys.exit(main())
