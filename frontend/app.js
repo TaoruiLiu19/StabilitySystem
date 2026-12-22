@@ -1219,8 +1219,10 @@ function normalizeModel(input) {
         else if (typeof m[key] !== 'boolean')
             throw new Error((fieldNames[key] || key) + '必须为布尔值');
     }
-    if (!m.route_wind_mode)
+    if (!('route_wind_mode' in m))
         m.route_wind_mode = windMethods[0];
+    else if (!standard && m.route_loads_enabled && !windMethods.includes(m.route_wind_mode))
+        throw Error('侧风取值方式无效');
     if (!m.column_count)
         m.column_count = '2纵列';
     if (['2', '3', '4'].includes(String(m.column_count)))

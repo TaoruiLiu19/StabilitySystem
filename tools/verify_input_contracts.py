@@ -226,6 +226,26 @@ class BrowserInputs(unittest.TestCase):
         self.assertEqual(self.page.evaluate('editor.model.case_name'), 'Legacy draft')
         self.assertTrue(self.page.evaluate('editor.changed'))
 
+    def assert_import_rejected(self, model):
+        with self.assertRaises(ValueError):
+            calculate(model)
+        error = self.page.evaluate("""m=>{
+            try {prepareProject(m);return null} catch(e){return e.message}
+        }""", model)
+        self.assertTrue(error, '工作台不应自动改写非法输入')
+
+    def test_invalid_route_wind_never_becomes_no_wind(self):
+        model = dict(load('三纵列_三回路'), route_loads_enabled=True,
+                     route_brake_mps2=0, route_adhesion=0.7, route_wind_height_m=5, route_wind_kN=100)
+        for value in (None, '', 0, False, '未知'):
+            with self.subTest(value=value):
+                self.assert_import_rejected(dict(model, route_wind_mode=value))
+        for actual in (model, dict(model, route_wind_mode='输入侧向合力')):
+            sent = self.page.evaluate("""async m=>{
+                displayProject(m,null);await run();return editor.resultModel
+            }""", actual)
+            self.assertEqual(calculate(sent),calculate(actual))
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive
