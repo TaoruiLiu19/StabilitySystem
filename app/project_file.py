@@ -20,6 +20,47 @@ class ProjectFileConflict(ValueError):
 
 
 @contextmanager
+def _save_lock(path: Path):
+    """Serialize the digest check and replace, including across desktop processes."""
+    if os.name != 'nt':
+        import fcntl
+        # The directory survives replacement of the destination inode.
+        fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(fd)
+        return
+
+    import ctypes
+    from ctypes import wintypes as win
+
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateMutexW.argtypes = [win.LPVOID, win.BOOL, win.LPCWSTR]
+    kernel.CreateMutexW.restype = win.HANDLE
+    kernel.WaitForSingleObject.argtypes = [win.HANDLE, win.DWORD]
+    kernel.WaitForSingleObject.restype = win.DWORD
+    kernel.ReleaseMutex.argtypes = kernel.CloseHandle.argtypes = [win.HANDLE]
+    key = sha256(os.fsencode(os.path.normcase(path))).hexdigest()
+    handle = kernel.CreateMutexW(None, False, 'Global\\Wenxing-Save-' + key)
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        status = kernel.WaitForSingleObject(handle, 10000)
+        if status == 258:  # WAIT_TIMEOUT
+            raise ProjectFileConflict('其他窗口正在保存此工程，请稍后重试。')
+        if status not in (0, 128):  # acquired or abandoned, always recheck the digest
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            yield
+        finally:
+            kernel.ReleaseMutex(handle)
+    finally:
+        kernel.CloseHandle(handle)
+
+
+@contextmanager
 def staged_file(path, data):
     """Stage flushed bytes in the destination directory before replacing a file."""
     temp = None
@@ -118,7 +159,7 @@ class ProjectFile:
         if path.suffix.lower() not in MODEL_EXTENSIONS:
             raise ValueError('文件后缀须为 .stab_model 或 .json')
         data = (json.dumps(model,ensure_ascii=False,indent=2,allow_nan=False)+'\n').encode('utf-8')
-        with staged_file(path,data) as temp:
+        with staged_file(path,data) as temp, _save_lock(path):
             if path==self.path:
                 try:
                     existing = sha256(path.read_bytes()).digest()
