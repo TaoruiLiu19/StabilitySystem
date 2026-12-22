@@ -121,8 +121,8 @@ class ProjectRecovery:
                 continue
         return sorted(entries,key=lambda item:item.get('saved_at',''),reverse=True)
 
-    def preview(self, key):
-        return self._load(key, claim=False)
+    def preview(self, key, digest=None):
+        return self._load(key, claim=False, digest=digest)
 
     def restore(self, key, digest=None):
         return self._load(key, claim=True, digest=digest)

@@ -43,7 +43,8 @@ type ProjectBridge = {
  clear_recovery():Promise<RecoveryError|null>;
  list_recovery():Promise<RecoveryItem[]|RecoveryError>;
  preview_recovery(id:string):Promise<(RecoveryRecord & {digest:string})|RecoveryError>;
- restore_recovery(id:string,digest?:string):Promise<RecoveryRecord|RecoveryError>;
+ restore_recovery(id:string,digest?:string,defer?:boolean):Promise<RecoveryRecord|RecoveryError>;
+ confirm_recovery?(id:string,digest:string):Promise<RecoveryError|null>;
  discard_recovery(id:string):Promise<RecoveryError|{cancelled:true}|null>;
 };
 type ResultPanel = 'overview' | 'drawings' | 'engineering' | 'compare' | 'process';

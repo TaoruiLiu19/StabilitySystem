@@ -49,7 +49,7 @@ class BrowserInputs(unittest.TestCase):
         self.api._window = SimpleNamespace(get_current_url=lambda:self.origin+'/',
             create_file_dialog=lambda *args, **kw:str(next(paths)))
         methods = ['open_project','preview_project','confirm_project','save_project','clear_project',
-                   'preview_recovery','restore_recovery','clear_recovery','write_recovery','list_recovery']
+                   'preview_recovery','restore_recovery','confirm_recovery','clear_recovery','write_recovery','list_recovery']
         for method in methods:
             self.page.expose_function(method, getattr(self.api, method))
         self.page.evaluate('window.pywebview={api:{'+','.join(methods)+'}};true')
@@ -112,6 +112,32 @@ class BrowserInputs(unittest.TestCase):
         page.wait_for_function('!editor.projectBusy')
         page.fill('#field-case_name','edited B')
         self.assertEqual(page.evaluate('editor.model.case_name'), 'edited B')
+
+    def test_lost_restore_survives_close(self):
+        self.connect_files()
+        prior = ProjectRecovery(self.a.parent/'drafts')
+        try:
+            prior.checkpoint(dict(load('例3-1'), case_name='Draft'), 0, 'old')
+        finally:
+            prior.close()
+        key = self.api.list_recovery()[0]['id']
+        self.page.evaluate("""()=>{
+            const api=window.pywebview.api, restore=api.restore_recovery;
+            api.restore_recovery=async(...args)=>{await restore(...args);throw Error('lost reply')};
+            openProjectRecovery();
+        }""")
+        self.page.click('#recovery-restore')
+        self.page.wait_for_function('!editor.projectBusy')
+        self.page.keyboard.press('Escape')
+        self.assertTrue(self.page.evaluate('requestProjectClose()'))
+        self.assertEqual([row['id'] for row in self.api.list_recovery()], [key])
+        self.assertEqual(self.api._project.path, self.a)
+        self.page.evaluate('window.pywebview.api.restore_recovery=window.restore_recovery;openProjectRecovery()')
+        self.page.click('#recovery-restore')
+        self.page.wait_for_function('!editor.projectBusy')
+        self.assertEqual(self.page.evaluate('[editor.model.case_name,editor.changed]'), ['Draft',True])
+        self.assertIsNone(self.api._project.path)
+        self.assertEqual(self.api.list_recovery(), [])
 
     def test_invalid_values(self):
         for key, value in [('k1', []), ('k1', '  '), ('k1', '0x2'), ('k1', False),

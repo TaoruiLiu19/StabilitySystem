@@ -82,15 +82,22 @@ $('#recovery-restore').onclick=()=>projectAction(async()=>{
   const preview=await api.preview_recovery(key);
   if('error' in preview)throw Error(preview.error);
   const input=normalizeModel(checkOpenedProject(preview.model));
-  const record=await api.restore_recovery(key,preview.digest);
+  const record=await api.restore_recovery(key,preview.digest,!!api.confirm_recovery);
   if('error' in record)throw Error(record.error);
   recoveryDialog.close();
   installProject(input,null,record);
+  if(api.confirm_recovery){
+   stopRecoveryTimer();
+   const response=await api.confirm_recovery(key,preview.digest);
+   if(response?.error)throw Error(response.error);
+   scheduleRecovery();
+  }
   paintProjectState('已恢复草稿 · 待保存');
   $('#step-title')?.scrollIntoView({block:'nearest'});
  }catch(error){
   scheduleRecovery();
-  showRecoveryStatus(String(error.message||'无法恢复工程草稿。'),true);
+  if(recoveryDialog.open)showRecoveryStatus(String(error.message||'无法恢复工程草稿。'),true);
+  else paintProjectState('草稿副本已载入，接管未确认，请另存为新文件。',true);
  }finally{
   recoveryLoading=false;
   $('#recovery-close').disabled=false;

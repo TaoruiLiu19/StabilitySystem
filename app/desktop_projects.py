@@ -268,7 +268,19 @@ class DesktopProjects:
     def preview_recovery(self, key):
         return self._recovery_operation(self._recovery.preview, key)
 
-    def restore_recovery(self, key, digest=None):
+    def restore_recovery(self, key, digest=None, defer=False):
+        # A lost read response must not turn the original into a disposable session draft.
+        if defer:
+            return self._recovery_operation(self._recovery.preview, key, digest)
+        return self._claim_recovery(key, digest)
+
+    def confirm_recovery(self, key, digest):
+        if not digest:
+            raise ValueError('缺少草稿摘要')
+        record = self._claim_recovery(key, digest)
+        return record if 'error' in record else None
+
+    def _claim_recovery(self, key, digest):
         self._check_origin()
         with self._files:
             record = self._recovery_operation(self._recovery.restore, key, digest)
