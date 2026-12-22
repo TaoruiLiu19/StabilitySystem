@@ -1137,6 +1137,13 @@ function normalizeModel(input) {
         if (typeof raw === 'string' && raw.includes('_'))
             m.k1 = decimal;
     }
+    // Older forms also wrote placeholders for controls outside the selected layout.
+    const standard = standardInput({ ...m, twin_trailer_enabled: m.twin_trailer_enabled === true });
+    const inactive = standard ? ['route_loads_enabled', 'collapse_enabled', 'twin_trailer_enabled'] : ['manual'];
+    for (const key of inactive) {
+        if ([null, '', 'false'].includes(m[key]))
+            m[key] = false;
+    }
     for (const key of ['manual', 'beam_enabled', 'acc_on', 'collapse_enabled', 'route_loads_enabled',
         'trailer_outline_enabled', 'explicit_layout', 'twin_trailer_enabled']) {
         if (!(key in m))

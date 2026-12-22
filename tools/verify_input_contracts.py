@@ -139,6 +139,23 @@ class BrowserInputs(unittest.TestCase):
         self.assertIsNone(self.api._project.path)
         self.assertEqual(self.api.list_recovery(), [])
 
+    def test_legacy_inactive_switches(self):
+        from backend.export import render
+        from backend.review_archive import verify_review_archive
+        model = dict(load('例3-1'), route_loads_enabled=None, collapse_enabled='', twin_trailer_enabled='false')
+        with TemporaryDirectory() as folder:
+            archive = Path(folder)/'review.zip'
+            archive.write_bytes(render(model,'review_zip'))
+            review = verify_review_archive(archive)
+        self.assertEqual(review['replay'], 'match')
+        got = self.page.evaluate("""async m=>{
+            displayProject(m,null);await run();return editor.result.results.ak_deg
+        }""", review['model'])
+        self.assertEqual(got, calculate(model)['results']['ak_deg'])
+        for key in ('route_loads_enabled', 'collapse_enabled'):
+            with self.assertRaisesRegex(Exception,'布尔值'):
+                self.page.evaluate('m=>normalizeModel(m)', dict(load('三纵列_三回路'), **{key:None}))
+
     def test_invalid_values(self):
         for key, value in [('k1', []), ('k1', '  '), ('k1', '0x2'), ('k1', False),
                            ('acc_on', 1), ('beam_enabled', 1), ('manual', 'false'),
