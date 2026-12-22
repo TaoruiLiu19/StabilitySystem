@@ -118,9 +118,12 @@ function normalizeModel(input: Model): Model {
     throw Error('侧风取值方式无效');
   if(!m.column_count) m.column_count='2纵列';
   if(['2','3','4'].includes(String(m.column_count))) m.column_count=m.column_count+'纵列';
-  if(!m.circuit_count)m.circuit_count=m.twin_trailer_enabled?'6回路':'3回路';
+  if(!m.circuit_count)m.circuit_count='3回路';
   if(['3','4','6'].includes(String(m.circuit_count)))m.circuit_count=m.circuit_count+'回路';
-  if(m.twin_trailer_enabled){m.column_count='4纵列';m.circuit_count='6回路';m.explicit_layout=true;}
+  if(m.twin_trailer_enabled){
+    if(m.column_count!=='4纵列'||m.circuit_count!=='6回路')throw Error('横向拼车须采用 4 纵列、6 回路');
+    m.explicit_layout=true;
+  }
   // Only blankModel supplies initial choices. An imported shape can enable wind loading.
   syncDerivedStandard(m);
   return m;

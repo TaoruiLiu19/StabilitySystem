@@ -246,6 +246,21 @@ class BrowserInputs(unittest.TestCase):
             }""", actual)
             self.assertEqual(calculate(sent),calculate(actual))
 
+    def test_twin_layout_import(self):
+        model = load('横向拼车')
+        for key,bad in [('circuit_count','4回路'), ('column_count',3),
+                        ('column_count',None), ('circuit_count',None)]:
+            with self.subTest(key=key,bad=bad):
+                raw = model.copy()
+                if bad is None:
+                    raw.pop(key)
+                else:
+                    raw[key] = bad
+                self.assert_import_rejected(raw)
+        sent = self.page.evaluate('m=>calculationInput(prepareProject(m))',
+                                  dict(model,column_count=4,circuit_count=6))
+        self.assertEqual(calculate(sent), calculate(model))
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive
