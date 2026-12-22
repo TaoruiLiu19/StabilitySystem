@@ -240,11 +240,15 @@ class DesktopProjects:
     def list_recovery(self):
         return self._recovery_operation(self._recovery.list)
 
-    def restore_recovery(self, key):
+    def preview_recovery(self, key):
+        return self._recovery_operation(self._recovery.preview, key)
+
+    def restore_recovery(self, key, digest=None):
         self._check_origin()
         with self._files:
-            record = self._recovery_operation(self._recovery.restore,key)
+            record = self._recovery_operation(self._recovery.restore, key, digest)
             if 'model' in record:
+                self._pending_open = None
                 self._project.clear()
             return record
 

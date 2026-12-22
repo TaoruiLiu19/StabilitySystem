@@ -79,11 +79,13 @@ $('#recovery-restore').onclick=()=>projectAction(async()=>{
  recoveryDialog.showModal();
  try{
   await recoveryWork;
-  const record=await api.restore_recovery(key);
+  const preview=await api.preview_recovery(key);
+  if('error' in preview)throw Error(preview.error);
+  const input=normalizeModel(checkOpenedProject(preview.model));
+  const record=await api.restore_recovery(key,preview.digest);
   if('error' in record)throw Error(record.error);
-  const input=checkOpenedProject(record.model);
   recoveryDialog.close();
-  displayProject(input,null,record);
+  installProject(input,null,record);
   paintProjectState('已恢复草稿 · 待保存');
   $('#step-title')?.scrollIntoView({block:'nearest'});
  }catch(error){

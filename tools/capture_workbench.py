@@ -94,10 +94,31 @@ def delayed_actions(page, folder):
     page.keyboard.press('Escape')
     page.wait_for_function('window.closeResult===false')
     assert page.evaluate('changed && !projectBusy')
-    page.evaluate("""() => {
-        const draft={model:structuredClone(model),page:1,source_name:'draft',saved_at:new Date().toISOString()};
-        displayProject(draft.model, null, draft);
-    }""")
+    from app.project_recovery import ProjectRecovery
+    from tempfile import TemporaryDirectory
+    with TemporaryDirectory() as tmp:
+        previous = ProjectRecovery(tmp)
+        previous.checkpoint(page.evaluate('model'), 1, 'draft')
+        previous.close()
+        recovery = ProjectRecovery(tmp)
+        try:
+            page.expose_function('readDraftList', recovery.list)
+            page.expose_function('claimDraft', recovery.restore)
+            if hasattr(recovery, 'preview'):
+                page.expose_function('previewDraft', recovery.preview)
+            page.evaluate("""() => {
+                Object.assign(window.pywebview.api, {
+                    list_recovery: readDraftList, preview_recovery: window.previewDraft,
+                    restore_recovery: claimDraft
+                });
+                openProjectRecovery();
+            }""")
+            page.click('#recovery-restore')
+            page.click('#project-unsaved button[value=discard]')
+            page.wait_for_function("!projectBusy && page===1 && !projectLocation")
+            assert recovery.list() == []
+        finally:
+            recovery.close()
     page.locator('#field-m1_t').wait_for()
     assert page.evaluate("changed && page===1 && !projectLocation && model.case_name==='等待保存时编辑'")
     # A full repaint avoids cached fractional antialiasing on the sidebar after the modal closes.

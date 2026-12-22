@@ -6,9 +6,38 @@ from types import SimpleNamespace
 import unittest
 
 from app.desktop_projects import DesktopProjects
+from app.project_recovery import ProjectRecovery
 
 
 class ProjectTransactions(unittest.TestCase):
+    def draft(self, coefficient):
+        previous = ProjectRecovery(self.root/'drafts')
+        try:
+            previous.checkpoint({'case_name':'B','k1':coefficient}, 1, 'B')
+        finally:
+            previous.close()
+        return self.api.list_recovery()[0]['id']
+
+    def test_invalid_restore_survives_close(self):
+        key = self.draft(False)
+        path = self.root/'drafts'/(key+'.json')
+        before = path.read_bytes()
+        result = self.api.restore_recovery(key)
+        self.api.clear_recovery()
+        self.assertTrue(path.exists())
+        self.assertEqual(path.read_bytes(), before)
+        self.assertIn('error', result)
+        self.assertEqual(self.api._project.path, self.a)
+
+    def test_changed_draft_is_not_claimed(self):
+        key = self.draft(2)
+        preview = self.api.preview_recovery(key)
+        path = self.root/'drafts'/(key+'.json')
+        path.write_bytes(path.read_bytes()+b' ')
+        self.assertIn('error', self.api.restore_recovery(key, preview['digest']))
+        self.assertTrue(path.exists())
+        self.assertEqual(self.api._project.path, self.a)
+
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
