@@ -104,7 +104,8 @@ function normalizeModel(input: Model): Model {
   m.column_count=count+'纵列';
   m.circuit_count=groups+'回路';
   // Older forms also wrote placeholders for controls outside the selected layout.
-  const standard=standardInput({...m,twin_trailer_enabled:m.twin_trailer_enabled===true});
+  if([null,'',0,'0','false'].includes(m.twin_trailer_enabled))m.twin_trailer_enabled=false;
+  const standard=standardInput(m);
   for(const key of standard?['n','n1']:['n']){
     if(m[key]==null||m[key]==='')continue;
     const decimal=importedDecimal(m[key]);
@@ -116,7 +117,6 @@ function normalizeModel(input: Model): Model {
   for(const key of inactive){
     if([null,'',0,1,'0','1','false','true'].includes(m[key]))m[key]=m[key]==='true';
   }
-  if(standard&&[null,'',0,'0','false'].includes(m.twin_trailer_enabled))m.twin_trailer_enabled=false;
   for(const key of ['manual','beam_enabled','acc_on','collapse_enabled','route_loads_enabled',
                     'trailer_outline_enabled','explicit_layout','twin_trailer_enabled']){
     if(!(key in m)){

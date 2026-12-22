@@ -272,6 +272,21 @@ class BrowserInputs(unittest.TestCase):
             self.assertEqual([sent['column_count'],sent['circuit_count']],['2纵列','3回路'])
             self.assertEqual(calculate(raw),calculate(sent))
 
+    def test_inactive_twin_legacy_switch(self):
+        model = load('三纵列_三回路')
+        for value in (0,'0','false','',None):
+            with self.subTest(value=value):
+                raw = dict(model,twin_trailer_enabled=value)
+                sent = self.page.evaluate("""async m=>{
+                    displayProject(m,null);await run();return editor.resultModel
+                }""", raw)
+                self.assertIs(sent['twin_trailer_enabled'],False)
+                self.assertEqual(calculate(sent),calculate(raw))
+        for value in (1,'true','other'):
+            self.assertTrue(self.page.evaluate("""m=>{
+                try{prepareProject(m);return false}catch(e){return true}
+            }""",dict(model,twin_trailer_enabled=value)))
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive
