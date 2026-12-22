@@ -53,6 +53,7 @@ function fieldHTML([key,label,type,extra,help]: Field): string {
   if(type==='beam-zones')return beamZonesHTML(label);
   if(!explicitLayout()&&['tan_alpha_pct','tan_gamma_pct'].includes(key))extra='标准三点按双向最不利幅值核对，正负同值。';
   if(key==='k1'){
+   if(value==='')value=FIXED_K1;
    extra=(Number(value)===FIXED_K1?'':'原模型 k1='+value+'，')+'计算和保存均固定采用 '+FIXED_K1+'。';
    value=FIXED_K1;
   }

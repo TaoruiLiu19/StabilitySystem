@@ -1,0 +1,106 @@
+"""Compare actual browser input handling with the service and a temporary desktop bridge."""
+from http.server import ThreadingHTTPServer
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+from types import SimpleNamespace
+import unittest
+
+from playwright.sync_api import sync_playwright
+
+from app.desktop_projects import DesktopProjects
+from app.project_recovery import ProjectRecovery
+from app.service import calculate
+from backend.server import Handler
+from tests.test_stability_extensions import load
+
+
+class BrowserInputs(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        cls.addClassCleanup(server.server_close)
+        Thread(target=server.serve_forever, daemon=True).start()
+        cls.addClassCleanup(server.shutdown)
+        cls.origin = f'http://127.0.0.1:{server.server_port}'
+        pw = sync_playwright().start()
+        cls.addClassCleanup(pw.stop)
+        cls.browser = pw.chromium.launch(channel='msedge', headless=True)
+        cls.addClassCleanup(cls.browser.close)
+
+    def setUp(self):
+        self.page = self.browser.new_page()
+        self.addCleanup(self.page.close)
+        self.page.set_default_timeout(6000)
+        self.page.goto(self.origin)
+        self.page.locator('#field-case_name').wait_for()
+
+    def test_invalid_values(self):
+        for key, value in [('k1', []), ('k1', '  '), ('k1', '0x2'), ('k1', False),
+                           ('acc_on', 1), ('beam_enabled', 1), ('manual', 'false'),
+                           ('explicit_layout', 0), ('acc_on', None)]:
+            with self.subTest(key=key, value=value):
+                model = {**load('例3-1'), key: value}
+                with self.assertRaises(ValueError):
+                    calculate(model)
+                self.assertTrue(self.page.evaluate("""m=>{
+                    try {normalizeModel(m); return false} catch(e) {return true}
+                }""", model))
+
+    def test_coefficient_source(self):
+        for name in ('例3-1', '三纵列_三回路'):
+            for k in ('missing', None, '', 2, '3.0'):
+                with self.subTest(name=name, k=k):
+                    model = dict(load(name), k1=k)
+                    if k == 'missing':
+                        del model['k1']
+                    basis = calculate(model)['results']['calculation_basis']
+                    actual = self.page.evaluate("""async m=>{
+                        displayProject(m,null);
+                        await run();
+                        return result?.results.calculation_basis;
+                    }""", model)
+                    self.assertIsNotNone(actual)
+                    self.assertEqual(actual['parameters']['k1'], 3)
+                    self.assertEqual(actual['original_k1'], basis['original_k1'])
+                    self.assertEqual('k1' in actual['defaults'], 'k1' in basis['defaults'])
+
+    def test_failed_frontend_validation_is_not_committed(self):
+        with TemporaryDirectory() as folder:
+            a, b = [Path(folder)/(s+'.json') for s in 'AB']
+            a.write_text('{"case_name":"A"}', encoding='utf8')
+            invalid = dict(case_name='B', acc_on=1)
+            b.write_text(json.dumps(invalid), encoding='utf8')
+            paths = iter((a,b))
+            api = DesktopProjects(self.origin, 1, 2, Path(folder)/'drafts')
+            api._window = SimpleNamespace(get_current_url=lambda:self.origin+'/',
+                                          create_file_dialog=lambda *args,**kw:str(next(paths)))
+            previous = ProjectRecovery(Path(folder)/'drafts')
+            previous.checkpoint(invalid, 1, 'B')
+            previous.close()
+            methods = ['open_project','preview_project','confirm_project','save_project',
+                       'preview_recovery','restore_recovery','clear_recovery','list_recovery']
+            page = self.page
+            try:
+                for method in methods:
+                    page.expose_function(method, getattr(api, method))
+                page.evaluate('window.pywebview={api:{'+','.join(methods)+'}};true')
+                page.evaluate('openModel()')
+                page.evaluate('openModel()')
+                self.assertEqual(page.evaluate('model.case_name'), 'A')
+                page.fill('#field-case_name','edited')
+                page.keyboard.press('Control+s')
+                page.wait_for_function('!projectBusy')
+                self.assertEqual(json.loads(a.read_bytes())['case_name'], 'edited')
+                self.assertEqual(json.loads(b.read_bytes()), invalid)
+                page.evaluate('openProjectRecovery()')
+                page.click('#recovery-restore')
+                page.wait_for_function('!projectBusy')
+                self.assertTrue(page.evaluate('recoveryDialog.open'))
+                self.assertEqual(api._project.path, a)
+                page.keyboard.press('Escape')
+                self.assertTrue(page.evaluate('requestProjectClose()'))
+                self.assertEqual(len(api.list_recovery()), 1)
+            finally:
+                api._release_recovery()

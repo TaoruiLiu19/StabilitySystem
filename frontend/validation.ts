@@ -22,6 +22,7 @@ function visibleFields(group: Group): Field[] {
 }
 function isRequired(field: Field): boolean {
  const key=field[0];
+ if(key==='k1')return false;
  if(OPTIONAL_KEYS.has(key)||(!explicitLayout()&&(key==='n2'||key==='yg_mm')))return false;
  if((key==='Kp_mm_per_kN'&&String(model.tyre_curve??'').trim())||
     ((key==='hyd_c'||key==='hyd_lambda')&&String(model.hydraulic_pressure_curve??'').trim())||

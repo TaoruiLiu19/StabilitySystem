@@ -1044,23 +1044,29 @@ function blankModel() {
 // 读入模型后补齐结构性默认值：旧模型可能没有 manual / beam_enabled / acc_on 等键。
 function normalizeModel(input) {
     const m = { ...input };
-    if (String(m.k1 ?? '').trim() === '')
-        m.k1 = FIXED_K1;
-    if (!['string', 'number'].includes(typeof m.k1) || !Number.isFinite(Number(m.k1)) || Number(m.k1) < 1)
-        throw new Error('原模型的 k1 无效，请检查模型文件。');
-    for (const key of ['manual', 'beam_enabled', 'acc_on', 'collapse_enabled', 'route_loads_enabled', 'trailer_outline_enabled'])
-        if (typeof m[key] !== 'boolean')
-            m[key] = m[key] === 'true';
+    // Leave missing values on the wire so the solver records their source.
+    if (m.k1 != null && m.k1 !== '') {
+        const raw = m.k1;
+        const decimal = typeof raw === 'string' ? raw.trim().replace(/(?<=\d)_(?=\d)/g, '') : raw;
+        if (!(typeof decimal === 'number' || (typeof decimal === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(decimal)))
+            || !Number.isFinite(Number(decimal)) || Number(decimal) < 1)
+            throw new Error('原模型的 k1 无效，请检查模型文件。');
+        if (typeof raw === 'string' && raw.includes('_'))
+            m.k1 = decimal;
+    }
+    for (const key of ['manual', 'beam_enabled', 'acc_on', 'collapse_enabled', 'route_loads_enabled',
+        'trailer_outline_enabled', 'explicit_layout', 'twin_trailer_enabled']) {
+        if (!(key in m))
+            m[key] = false;
+        else if (typeof m[key] !== 'boolean')
+            throw new Error((fieldNames[key] || key) + '必须为布尔值');
+    }
     if (!m.route_wind_mode)
         m.route_wind_mode = windMethods[0];
     if (!m.column_count)
         m.column_count = '2纵列';
     if (['2', '3', '4'].includes(String(m.column_count)))
         m.column_count = m.column_count + '纵列';
-    if (typeof m.explicit_layout !== 'boolean')
-        m.explicit_layout = false;
-    if (typeof m.twin_trailer_enabled !== 'boolean')
-        m.twin_trailer_enabled = m.twin_trailer_enabled === 'true';
     if (!m.circuit_count)
         m.circuit_count = m.twin_trailer_enabled ? '6回路' : '3回路';
     if (['3', '4', '6'].includes(String(m.circuit_count)))
@@ -1141,6 +1147,8 @@ function visibleFields(group) {
 }
 function isRequired(field) {
     const key = field[0];
+    if (key === 'k1')
+        return false;
     if (OPTIONAL_KEYS.has(key) || (!explicitLayout() && (key === 'n2' || key === 'yg_mm')))
         return false;
     if ((key === 'Kp_mm_per_kN' && String(model.tyre_curve ?? '').trim()) ||
@@ -1556,6 +1564,8 @@ function fieldHTML([key, label, type, extra, help]) {
     if (!explicitLayout() && ['tan_alpha_pct', 'tan_gamma_pct'].includes(key))
         extra = '标准三点按双向最不利幅值核对，正负同值。';
     if (key === 'k1') {
+        if (value === '')
+            value = FIXED_K1;
         extra = (Number(value) === FIXED_K1 ? '' : '原模型 k1=' + value + '，') + '计算和保存均固定采用 ' + FIXED_K1 + '。';
         value = FIXED_K1;
     }
