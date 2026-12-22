@@ -65,6 +65,47 @@ def _save_as(path, label, barrier, results):
 
 
 class ConcurrentSave(unittest.TestCase):
+    def test_save_as_does_not_read_during_another_replace(self):
+        from threading import Event, Thread
+        from types import SimpleNamespace
+        from app.desktop_projects import DesktopProjects
+        from app.project_file import _save_lock
+
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve()/'new.stab_model'
+            origin = 'http://127.0.0.1:8001'
+            api = DesktopProjects(origin, 1, 2, path.parent/'drafts')
+            replacing, finished = Event(), Event()
+
+            def writer():
+                with _save_lock(path):
+                    path.write_bytes(b'{"case_name":"other"}')
+                    replacing.set()
+                    finished.wait(.5)
+                    finished.set()
+
+            def choose(*args, **kwargs):
+                other.start()
+                self.assertTrue(replacing.wait(5))
+                return (str(path),)
+
+            other = Thread(target=writer)
+            api._window = SimpleNamespace(get_current_url=lambda:origin+'/', create_file_dialog=choose)
+            original = Path.open
+
+            def open_file(target, mode='r', *args, **kwargs):
+                if target == path and mode == 'rb' and not finished.is_set():
+                    raise PermissionError('replace in progress')
+                return original(target, mode, *args, **kwargs)
+
+            try:
+                with patch.object(Path,'open',open_file), self.assertRaises(ProjectFileConflict):
+                    api.save_project({'case_name':'mine'},True,None)
+            finally:
+                finished.set()
+                other.join(5)
+            self.assertEqual(json.loads(path.read_bytes())['case_name'],'other')
+
     def test_two_new_documents_same_destination(self):
         ctx = get_context('spawn')
         barrier, results = ctx.Barrier(2), ctx.Queue()

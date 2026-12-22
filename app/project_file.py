@@ -128,8 +128,14 @@ def decode_project(raw: bytes) -> dict:
     return model
 
 
-def destination_digest(path: Path, *, selected_since=None):
+def destination_digest(path: Path, *, selected_since: int | None = None) -> bytes | None:
     """Bind a save dialog to the revision it could have confirmed."""
+    path = path.resolve()
+    with _save_lock(path):
+        return _locked_digest(path, selected_since)
+
+
+def _locked_digest(path: Path, selected_since: int | None = None) -> bytes | None:
     try:
         with path.open('rb') as stream:
             if selected_since is not None and os.fstat(stream.fileno()).st_mtime_ns >= selected_since:
@@ -175,7 +181,7 @@ class ProjectFile:
             expected = destination_digest(path)
         data = (json.dumps(model,ensure_ascii=False,indent=2,allow_nan=False)+'\n').encode('utf-8')
         with staged_file(path,data) as temp, _save_lock(path):
-            if destination_digest(path) != expected:
+            if _locked_digest(path) != expected:
                 raise ProjectFileConflict('文件已被其他程序修改或移动。请另存为新的文件名。')
             os.replace(temp,path)
         self.path,self._digest = path,sha256(data).digest()
