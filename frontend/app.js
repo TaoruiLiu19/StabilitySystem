@@ -1118,11 +1118,16 @@ const MODEL_FORMAT = 'wenxing-stability-model', MODEL_VERSION = 6;
 const legacyProjectKeys = ['case_name', 'case_section', 'case_date', 'case_author', 'm1_t', 'm2_t', 'n', 'column_count'];
 function todayISO() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 // 新建模型只预置"结构性"选项，工程数值一律留空，避免误用示例数值直接计算。
+const gradingDisplayDefaults = {
+    acc_on: false, beta1_mode: '严格口径', eval_boundary: '原书口径'
+};
+function fieldValue(key) {
+    return key in editor.model ? editor.model[key] : gradingDisplayDefaults[key];
+}
 function blankModel() {
     return { format: MODEL_FORMAT, schema_version: MODEL_VERSION, case_date: todayISO(), k1: FIXED_K1,
         column_count: '2纵列', mode: '三点·一点在前两点在后', shape: '矩形（箱体、变压器等）',
-        manual: false, beam_enabled: false, acc_on: false,
-        beta1_mode: '严格口径', eval_boundary: '原书口径' };
+        manual: false, beam_enabled: false, ...gradingDisplayDefaults };
 }
 // 读入模型后补齐结构性默认值：旧模型可能没有 manual / beam_enabled / acc_on 等键。
 function normalizeModel(input) {
@@ -1146,8 +1151,10 @@ function normalizeModel(input) {
     }
     for (const key of ['manual', 'beam_enabled', 'acc_on', 'collapse_enabled', 'route_loads_enabled',
         'trailer_outline_enabled', 'explicit_layout', 'twin_trailer_enabled']) {
-        if (!(key in m))
-            m[key] = false;
+        if (!(key in m)) {
+            if (key !== 'acc_on' || standard)
+                m[key] = false;
+        }
         else if (typeof m[key] !== 'boolean')
             throw new Error((fieldNames[key] || key) + '必须为布尔值');
     }
@@ -1166,10 +1173,6 @@ function normalizeModel(input) {
         m.circuit_count = '6回路';
         m.explicit_layout = true;
     }
-    if (!m.beta1_mode)
-        m.beta1_mode = '严格口径';
-    if (!m.eval_boundary)
-        m.eval_boundary = '原书口径';
     if (!m.mode)
         m.mode = '三点·一点在前两点在后';
     if (!m.shape)
@@ -1194,6 +1197,8 @@ function syncDerivedStandard(input = editor.model) {
 function calculationInput(input = editor.model) {
     const snapshot = { ...input };
     syncDerivedStandard(snapshot);
+    if (standardInput(snapshot) && !('acc_on' in snapshot))
+        snapshot.acc_on = false;
     if (standardInput(snapshot) && String(snapshot.yg_mm ?? '').trim() === '')
         snapshot.yg_mm = '0';
     return snapshot;
@@ -1261,7 +1266,7 @@ function columnGaps(value) {
     return String(value ?? '').trim().split(/[,，\s]+/).map(Number);
 }
 function fieldProblem(field) {
-    const [key, , type] = field, value = editor.model[key];
+    const [key, , type] = field, value = fieldValue(key);
     if (type === 'stop-properties')
         return stopPropertiesProblem(value);
     if (type === 'circuit-ratings') {
@@ -1629,7 +1634,7 @@ function adhesionReferenceHTML() {
 }
 function fieldHTML([key, label, type, extra, help]) {
     const readOnly = key === 'k1' || (!explicitLayout() && (key === 'n2' || key === 'yg_mm'));
-    let value = editor.model[key] ?? (key === 'column_count' ? '2纵列' : key === 'beam_enabled' ? false : '');
+    let value = fieldValue(key) ?? (key === 'column_count' ? '2纵列' : key === 'beam_enabled' ? false : '');
     if (readOnly && key === 'n2')
         extra = '由总轴数减一点组轴数。';
     if (readOnly && key === 'yg_mm') {

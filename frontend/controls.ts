@@ -38,7 +38,7 @@ function adhesionReferenceHTML(): string {
 }
 function fieldHTML([key,label,type,extra,help]: Field): string {
   const readOnly=key==='k1'||(!explicitLayout()&&(key==='n2'||key==='yg_mm'));
-  let value=editor.model[key]??(key==='column_count'?'2纵列':key==='beam_enabled'?false:'');
+  let value=fieldValue(key)??(key==='column_count'?'2纵列':key==='beam_enabled'?false:'');
   if(readOnly&&key==='n2')extra='由总轴数减一点组轴数。';
   if(readOnly&&key==='yg_mm'){
    if(String(value).trim()==='')value=0;

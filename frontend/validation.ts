@@ -42,7 +42,7 @@ function columnGaps(value: unknown): number[] {
  return String(value??'').trim().split(/[,，\s]+/).map(Number);
 }
 function fieldProblem(field: Field): string {
- const [key,,type]=field, value=editor.model[key];
+ const [key,,type]=field, value=fieldValue(key);
  if(type==='stop-properties')return stopPropertiesProblem(value);
  if(type==='circuit-ratings'){
    if(value!==undefined&&value!==null&&(typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(group=>!['A','B','C','D','E','F'].includes(group))))

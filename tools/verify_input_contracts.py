@@ -172,6 +172,22 @@ class BrowserInputs(unittest.TestCase):
         self.page.wait_for_function('!editor.projectBusy')
         self.assertEqual(json.loads(self.a.read_bytes())['case_name'], 'still A')
 
+    def test_complete_default_sources(self):
+        for name in ('三纵列_三回路','例3-1'):
+            missing = ['beta1_mode','eval_boundary','k1']
+            if name=='三纵列_三回路':
+                missing.append('acc_on')
+            model = {k:v for k,v in load(name).items() if k not in missing}
+            basis = calculate(model)['results']['calculation_basis']
+            actual = self.page.evaluate("""async m=>{
+                displayProject(m,null);await run();return editor.result.results.calculation_basis
+            }""",model)
+            self.assertEqual(actual, basis)
+            self.assertEqual(self.page.evaluate("""()=>{
+                const saved=ProjectSnapshots.forSave(editor.model,false);
+                return ['beta1_mode','eval_boundary'].filter(k=>k in saved)
+            }"""), [])
+
     def test_invalid_values(self):
         for key, value in [('k1', []), ('k1', '  '), ('k1', '0x2'), ('k1', False),
                            ('acc_on', 1), ('beam_enabled', 1), ('manual', 'false'),
