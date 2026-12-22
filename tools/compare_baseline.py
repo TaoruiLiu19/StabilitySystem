@@ -172,15 +172,26 @@ def run(root, cases):
         proc = subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8', str(Path(__file__).resolve()), '--worker'],
                               cwd=root, env=env, input=json.dumps(cases), encoding='utf-8',
                               capture_output=True, timeout=90*len(cases)+30)
-        for line in proc.stdout.splitlines():
-            name, row = json.loads(line)
-            rows[name] = row
+        output = proc.stdout
         error = {'exit': proc.returncode, 'message': proc.stderr[-2000:] or 'missing worker result'}
         if proc.returncode:
             rows.process_error = error
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        output = exc.output if isinstance(exc, subprocess.TimeoutExpired) else None
         error = {'exit': None, 'message': repr(exc)}
         rows.process_error = error
+    # TimeoutExpired may carry bytes even in text mode. Decode records separately
+    # so a truncated UTF-8 character or JSON tail cannot discard earlier cases.
+    for line in (output or '').splitlines():
+        try:
+            name, row = json.loads(line)
+            if name not in cases or not isinstance(row, dict) or name in rows:
+                raise ValueError('unexpected worker result')
+            rows[name] = row
+        except (ValueError, TypeError) as exc:
+            if not rows.process_error:
+                error = {'exit': None, 'message': repr(exc)}
+                rows.process_error = error
     for name in cases:
         rows.setdefault(name, {'worker_error': error})
     return rows

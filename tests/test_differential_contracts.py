@@ -48,6 +48,19 @@ class DifferentialContracts(unittest.TestCase):
         self.assertEqual(rows['bad']['worker_error']['exit'], 7)
         self.assertIn('failure', rows['bad']['worker_error']['message'])
 
+    def test_timeout_preserves_completed_cases(self):
+        from subprocess import TimeoutExpired
+        row = {'output':{'name':'已完成','ak_deg':2.5}}
+        first = json.dumps(['A',row],ensure_ascii=False)
+        for output in (first, (first+'\n["B","').encode()+b'\xe4', first+'\n["B",'):
+            with self.subTest(output=output):
+                failure = TimeoutExpired('worker',30,output=output)
+                with patch.object(cb.subprocess,'run',side_effect=failure):
+                    rows = cb.run(cb.ROOT,{'A':{},'B':{}})
+                self.assertEqual(rows['A'],row)
+                self.assertIn('TimeoutExpired',rows.process_error['message'])
+                self.assertEqual(rows['B']['worker_error'],rows.process_error)
+
     def test_candidate_import_failure_produces_differences(self):
         with TemporaryDirectory() as folder:
             report = cb.compare(cb.ROOT, Path(folder), '例3-1', cb.BASE)
