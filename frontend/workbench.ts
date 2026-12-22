@@ -54,7 +54,7 @@ function scheduleCheck(){
   }
   if(issues.length){message('全工程还有 '+issues.length+' 项待填或核实 · '+issues[0][1],'off');return}
   try{
-   const reply=await fetch('/api/calculate-presentation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(calculationInput())});
+   const reply=await WorkbenchApi.post('/api/calculate-presentation', calculationInput());
    const data=await reply.json();
    if(!reply.ok){message(friendlyError(data.error),'fail');return}
    const a=data.results.assessment;
@@ -189,7 +189,7 @@ function previewVehicle(title:string,source:Model,training:boolean,category:Vehi
  ];
  confirmLibrary('套用车型「'+title+'」并替换当前车辆配置？',notes.filter(Boolean).join('\n'),async()=>{
    if(before!==revision){libraryStatus('当前参数已改变，请重新预览后再套用。');return}
-   model=next;axleCountPending=false;
+   replaceModel(next);
    page=availablePages().includes(previousPage)?previousPage:2;
    overviewMode=false;$('#toggle-view').textContent='分组总览';
    invalidKeys.clear();navigationId++;
@@ -250,7 +250,7 @@ async function measurementAction(action:string,file?:File){
    $('#measure-table').replaceChildren();
    request.table=await file.text();
   }
-  const reply=await fetch('/api/measure',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)});
+  const reply=await WorkbenchApi.post('/api/measure', request);
   const data=await reply.json();
   if(!panel.isConnected||resultModel!==current)return;
   if(!reply.ok)throw Error(data.error||'实测对照失败');

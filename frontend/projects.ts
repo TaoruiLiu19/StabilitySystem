@@ -1,0 +1,136 @@
+function projectFileStem(input:Model|null):string {
+ const name=String(input?.case_name||'运输模型').replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').replace(/[. ]+$/g,'')||'运输模型';
+ return (trainingModel(input)?'练习-':'')+name;
+}
+function download(name,data){let a=document.createElement('a');let url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),600000)}
+
+let projectLocation: ProjectLocation|null=null, projectBusy=false;
+let recoveryWork=Promise.resolve(),recoveryTimer:number|undefined,recoverySource='',bridgeConnected=false;
+const projectDialog=document.querySelector<HTMLDialogElement>('#project-unsaved')!;
+const reviewVerifyDialog=document.querySelector<HTMLDialogElement>('#review-verify')!;
+const recoveryDialog=document.querySelector<HTMLDialogElement>('#project-recovery')!;
+let recoveryItems:RecoveryItem[]=[],selectedRecovery='',recoveryLoading=false;
+let verifiedReview:ReviewVerification|null=null;
+function desktopProjects():ProjectBridge|undefined {
+ const api=(window as any).pywebview?.api;
+ return typeof api?.open_project==='function'?api:undefined;
+}
+function paintProjectState(message='',error=false){
+ const status: HTMLElement=$('#project-file-status');
+ status.textContent=message||(projectLocation?`${projectLocation.name} · ${changed?'未保存':'已保存'}`:changed?'模型尚未保存':'');
+ status.title=message||(projectLocation?.path??'');
+ status.classList.toggle('project-error',error);
+}
+function queueRecovery(work:()=>Promise<void>,failure:string){
+ recoveryWork=recoveryWork.then(work).catch(()=>paintProjectState(failure,true));
+ return recoveryWork;
+}
+function scheduleRecovery(){
+ if(!changed||recoveryTimer!==undefined||typeof desktopProjects()?.write_recovery!=='function')return;
+ recoveryTimer=window.setTimeout(()=>{
+  recoveryTimer=undefined;
+  void queueRecovery(async()=>{
+   const api=desktopProjects();
+   if(!changed||!api)return;
+   const snapshot={...structuredClone(model),format:MODEL_FORMAT,schema_version:MODEL_VERSION};
+   if(axleCountPending)alignLayoutRows(snapshot);
+   const response=await api.write_recovery(snapshot,page,projectLocation?.name||recoverySource);
+   if(response?.error)throw Error(response.error);
+  },'无法保存自动草稿，请手动保存模型。');
+ },500);
+}
+function stopRecoveryTimer(){
+ window.clearTimeout(recoveryTimer);
+ recoveryTimer=undefined;
+}
+function clearActiveRecovery(){
+ stopRecoveryTimer();
+ const api=desktopProjects();
+ if(typeof api?.clear_recovery!=='function')return recoveryWork;
+ return queueRecovery(async()=>{
+  const response=await api.clear_recovery();
+  if(response?.error)throw Error(response.error);
+ },'无法清理上次的自动草稿。');
+}
+function checkOpenedProject(data:any):Model {
+ if(!data||Array.isArray(data)||typeof data!=='object')throw Error('模型格式无效');
+ if(data.format&&data.format!==MODEL_FORMAT)throw Error('请选择稳行模型文件');
+ const raw=data.schema_version??1, version=Number(raw);
+ if(typeof raw==='boolean'||!Number.isInteger(version)||version<1)throw Error('模型版本信息无效');
+ if(version>MODEL_VERSION)throw Error('此模型由更新版本保存，请升级软件后打开');
+ if(data.format!==MODEL_FORMAT&&!legacyProjectKeys.some(key=>Object.prototype.hasOwnProperty.call(data,key)))throw Error('请选择包含输入参数的稳行模型文件。');
+ return data;
+}
+async function saveModel(saveAs=false):Promise<boolean>{
+ const snapshot={...calculationInput(structuredClone(model)),k1:FIXED_K1,format:MODEL_FORMAT,schema_version:MODEL_VERSION,saved_at:new Date().toISOString()};
+ if(axleCountPending)alignLayoutRows(snapshot);
+ const api=desktopProjects(), observed=editVersion;
+ if(!api){
+  download(projectFileStem(snapshot)+'.stab_model',snapshot);
+  paintProjectState('请在下载位置核对文件');
+  return false;
+ }
+ const file=await api.save_project(snapshot,saveAs);
+ if(!file)return false;
+ projectLocation=file;
+ if(observed===editVersion){model.k1=FIXED_K1;changed=false;}
+ paintProjectState();
+ if(!changed)await clearActiveRecovery();
+ return !changed;
+}
+async function confirmProjectChange(action:string):Promise<boolean>{
+ if(!changed)return true;
+ $('#project-unsaved-message').textContent=`${action}前是否保存修改？`;
+ const choice=await new Promise<string>(resolve=>{
+  const listeners=new AbortController();
+  const finish=(event:Event,value:string)=>{
+   event.preventDefault();
+   listeners.abort();
+   projectDialog.close(value);
+   resolve(value);
+  };
+  projectDialog.addEventListener('submit',event=>{
+   const button=(event as SubmitEvent).submitter as HTMLButtonElement|null;
+   finish(event,button?.value||'keep');
+  },{signal:listeners.signal});
+  projectDialog.addEventListener('cancel',event=>finish(event,'keep'),{signal:listeners.signal});
+  projectDialog.showModal();
+ });
+ if(choice==='save')return saveModel();
+ return choice==='discard';
+}
+async function projectAction(work:()=>Promise<void>){
+ if(projectBusy)return;
+ projectBusy=true;
+ try{await work()}catch(error){paintProjectState(friendlyError(error.message),true)}finally{projectBusy=false}
+}
+function displayProject(input:Model,location:ProjectLocation|null,recovered?:RecoveryRecord){
+ inputIssuesRequested=false;
+ paintInputIssues([]);
+ replaceModel(normalizeModel(input));
+ projectLocation=location;
+ recoverySource=recovered?.source_name??'';
+ page=recovered&&availablePages().includes(recovered.page)?recovered.page:0;
+ overviewMode=false;invalidKeys=new Set();
+ $('#toggle-view').textContent='分组总览';
+ $('#back-input').click();invalidate(!!recovered);
+ if(!recovered)void clearActiveRecovery();
+ $('#status').textContent='待计算';$('#status').className='status';
+ $('#page-error').hidden=true;
+ render();paintProjectState();
+}
+function newModel(){return projectAction(async()=>{
+ if(!await confirmProjectChange('新建模型'))return;
+ await desktopProjects()?.clear_project();
+ displayProject(blankModel(),null);
+ $('#field-case_name')?.focus();
+})}
+function openModel(){
+ const api=desktopProjects();
+ if(!api){if(!projectBusy)$('#file').click();return}
+ return projectAction(async()=>{
+  if(!await confirmProjectChange('打开其他模型'))return;
+  const file=await api.open_project();
+  if(file)displayProject(checkOpenedProject(file.model),file.as_copy?null:file);
+ });
+}

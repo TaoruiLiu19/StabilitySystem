@@ -1,0 +1,98 @@
+function routeFieldVisible(key: string): boolean {
+ if(!explicitLayout())return false;
+ if(key==='route_loads_enabled')return true;
+ if(!model.route_loads_enabled)return false;
+ if(key==='route_wind_kN')return model.route_wind_mode===windMethods[1];
+ if(key==='route_wind_height_m')return windMethods.slice(1).includes(model.route_wind_mode);
+ if(windTableKeys.has(key))return model.route_wind_mode===windMethods[2];
+ return true;
+}
+function columnCount(): number {return Number(String(model.column_count??'2').replace('纵列',''))}
+function fourCircuits(): boolean {return model.circuit_count==='4回路'}
+function sixCircuits(): boolean {return model.circuit_count==='6回路'||model.twin_trailer_enabled===true}
+function usableCircuits(): string {return sixCircuits()?'ABCDEF':fourCircuits()?'ABCD':'ABC'}
+function explicitLayout(): boolean {return columnCount()>2||model.explicit_layout===true||fourCircuits()||sixCircuits()||model.twin_trailer_enabled===true}
+function availablePages(): number[] {return fields.map((_,i)=>i).filter(i=>visibleFields(fields[i]).length>0)}
+
+function layoutSize(input=model): {axles:number; columns:number}|undefined {
+ const axles=Number(input.n), columns=Number(String(input.column_count??'2').replace('纵列',''));
+ if(Number.isInteger(axles)&&axles>=2&&axles<=80&&[2,3,4].includes(columns))return {axles,columns};
+}
+function alignLayoutRows(input: Model){
+ const size=layoutSize(input);
+ if(!size)return;
+ const {axles,columns}=size;
+ const grid=input.suspension_grid, stops=input.collapse_stop_grid;
+ if(Array.isArray(grid))input.suspension_grid=Array.from({length:axles},(_,i)=>
+  (typeof grid[i]==='string'?grid[i].slice(0,columns):'').padEnd(columns,'?'));
+ if(Array.isArray(stops)&&stops.length)input.collapse_stop_grid=Array.from({length:axles},(_,i)=>
+  Array.from({length:columns},(_,j)=>stops[i]?.[j]??null));
+ if(Array.isArray(input.collapse_stop_properties))input.collapse_stop_properties=input.collapse_stop_properties.filter(row=>
+  row?.axle===undefined||row?.column===undefined||row.axle<=axles&&row.column<=columns);
+}
+function commitAxleCount(){
+ if(!axleCountPending)return;
+ axleCountPending=false;
+ alignLayoutRows(model);
+}
+
+function firstUnassignedSuspension(): {axle:number;column:number}|undefined {
+ const size=layoutSize(), allowed=usableCircuits()+'-';
+ if(!size)return;
+ for(let axle=0;axle<size.axles;axle++)for(let column=0;column<size.columns;column++){
+  const circuit=model.suspension_grid?.[axle]?.[column];
+  if(typeof circuit!=='string'||circuit.length!==1||!allowed.includes(circuit))return {axle,column};
+ }
+}
+
+const MODEL_FORMAT = 'wenxing-stability-model', MODEL_VERSION = 6;
+const legacyProjectKeys=['case_name','case_section','case_date','case_author','m1_t','m2_t','n','column_count'];
+function todayISO(): string { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+// 新建模型只预置"结构性"选项，工程数值一律留空，避免误用示例数值直接计算。
+function blankModel(): Model {
+  return {format: MODEL_FORMAT, schema_version: MODEL_VERSION, case_date: todayISO(), k1: FIXED_K1,
+    column_count: '2纵列', mode: '三点·一点在前两点在后', shape: '矩形（箱体、变压器等）',
+    manual: false, beam_enabled: false, acc_on: false,
+    beta1_mode: '严格口径', eval_boundary: '原书口径'};
+}
+
+// 读入模型后补齐结构性默认值：旧模型可能没有 manual / beam_enabled / acc_on 等键。
+function normalizeModel(input: Model): Model {
+  const m: Model = {...input};
+  if(String(m.k1??'').trim()==='')m.k1=FIXED_K1;
+  if(!['string','number'].includes(typeof m.k1)||!Number.isFinite(Number(m.k1))||Number(m.k1)<1)
+    throw new Error('原模型的 k1 无效，请检查模型文件。');
+ for(const key of ['manual','beam_enabled','acc_on','collapse_enabled','route_loads_enabled','trailer_outline_enabled']) if(typeof m[key]!=='boolean') m[key]=m[key]==='true';
+ if(!m.route_wind_mode)m.route_wind_mode=windMethods[0];
+  if(!m.column_count) m.column_count='2纵列';
+  if(['2','3','4'].includes(String(m.column_count))) m.column_count=m.column_count+'纵列';
+  if(typeof m.explicit_layout!=='boolean')m.explicit_layout=false;
+  if(typeof m.twin_trailer_enabled!=='boolean')m.twin_trailer_enabled=m.twin_trailer_enabled==='true';
+  if(!m.circuit_count)m.circuit_count=m.twin_trailer_enabled?'6回路':'3回路';
+  if(['3','4','6'].includes(String(m.circuit_count)))m.circuit_count=m.circuit_count+'回路';
+  if(m.twin_trailer_enabled){m.column_count='4纵列';m.circuit_count='6回路';m.explicit_layout=true;}
+  if(!m.beta1_mode)m.beta1_mode='严格口径';
+  if(!m.eval_boundary)m.eval_boundary='原书口径';
+  if(!m.mode) m.mode='三点·一点在前两点在后';
+  if(!m.shape) m.shape='矩形（箱体、变压器等）';
+  syncDerivedStandard(m);
+  return m;
+}
+
+// ---- 各页可自由编辑；开始计算前集中校验。 ----
+function standardInput(input:Model):boolean{
+ return !input.explicit_layout&&!input.twin_trailer_enabled&&String(input.column_count??'2').replace('纵列','')==='2'
+  && !['4','6'].includes(String(input.circuit_count??'3').replace('回路',''));
+}
+function syncDerivedStandard(input:Model=model){
+ if(!standardInput(input))return;
+ const n=Number(input.n), n1=Number(input.n1);
+ if(Number.isInteger(n)&&Number.isInteger(n1)&&n1>0&&n>n1)input.n2=n-n1;
+ else delete input.n2;
+}
+function calculationInput(input:Model=model):Model{
+ const snapshot={...input};
+ syncDerivedStandard(snapshot);
+ if(standardInput(snapshot)&&String(snapshot.yg_mm??'').trim()==='')snapshot.yg_mm='0';
+ return snapshot;
+}
