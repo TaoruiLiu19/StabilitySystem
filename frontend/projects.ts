@@ -57,9 +57,9 @@ function clearActiveRecovery(){
 }
 function checkOpenedProject(data:Model):Model {
  if(!data||Array.isArray(data)||typeof data!=='object')throw Error('模型格式无效');
- if(data.format&&data.format!==MODEL_FORMAT)throw Error('请选择稳行模型文件');
- const raw=data.schema_version??1, version=Number(raw);
- if(typeof raw==='boolean'||!Number.isInteger(version)||version<1)throw Error('模型版本信息无效');
+ if(data.format!=null&&data.format!==''&&data.format!==MODEL_FORMAT)throw Error('请选择稳行模型文件');
+ const version='schema_version' in data?Number(importedDecimal(data.schema_version)):1;
+ if(!Number.isInteger(version)||version<1)throw Error('模型版本信息无效');
  if(version>MODEL_VERSION)throw Error('此模型由更新版本保存，请升级软件后打开');
  if(data.format!==MODEL_FORMAT&&!legacyProjectKeys.some(key=>Object.prototype.hasOwnProperty.call(data,key)))throw Error('请选择包含输入参数的稳行模型文件。');
  return data;

@@ -1160,13 +1160,17 @@ function blankModel() {
         column_count: '2纵列', mode: '三点·一点在前两点在后', shape: '矩形（箱体、变压器等）',
         manual: false, beam_enabled: false, ...gradingDisplayDefaults };
 }
+// Python float accepts Unicode White_Space (including NEL), but not a BOM.
+function trimDecimal(value) {
+    return value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
+}
 // Match finite decimal inputs accepted by Python float(), excluding JS radix literals.
 function importedDecimal(value) {
     if (typeof value === 'number')
         return Number.isFinite(value) ? value : undefined;
     if (typeof value !== 'string')
         return;
-    const decimal = value.trim().replace(/\p{Nd}/gu, digit => {
+    const decimal = trimDecimal(value).replace(/\p{Nd}/gu, digit => {
         if (/[0-9]/.test(digit))
             return digit;
         // Unicode decimal digits occur in ordered blocks of ten.
@@ -1194,7 +1198,7 @@ function prepareScalarFields(m) {
         if (typeof value !== 'string' && typeof value !== 'number')
             continue;
         // Route loads only accept one or two ASCII digits, unlike the main wind table.
-        const level = key === 'wind_level' ? importedDecimal(String(value).trim().replace(/级$/, '')) :
+        const level = key === 'wind_level' ? importedDecimal(trimDecimal(String(value)).replace(/级$/, '')) :
             /^(?:\d{1,2})级?$/.test(String(value)) ? String(value).replace(/级$/, '') : undefined;
         if (level !== undefined && Number.isInteger(Number(level)))
             m[key] = Number(level) + '级';
@@ -1218,7 +1222,7 @@ function normalizeModel(input) {
     const columns = 'column_count' in m ? m.column_count : 2;
     const circuits = 'circuit_count' in m ? m.circuit_count : 3;
     const count = String(columns).replace(/纵列$/, '');
-    const groups = String(circuits).replace(/回路$/, '').trim();
+    const groups = trimDecimal(String(circuits).replace(/回路$/, ''));
     if (!['string', 'number'].includes(typeof columns) || !['2', '3', '4'].includes(count))
         throw Error('悬架纵列数须为 2、3 或 4');
     if (!['string', 'number'].includes(typeof circuits) || !['3', '4', '6'].includes(groups))
@@ -2819,10 +2823,10 @@ function clearActiveRecovery() {
 function checkOpenedProject(data) {
     if (!data || Array.isArray(data) || typeof data !== 'object')
         throw Error('模型格式无效');
-    if (data.format && data.format !== MODEL_FORMAT)
+    if (data.format != null && data.format !== '' && data.format !== MODEL_FORMAT)
         throw Error('请选择稳行模型文件');
-    const raw = data.schema_version ?? 1, version = Number(raw);
-    if (typeof raw === 'boolean' || !Number.isInteger(version) || version < 1)
+    const version = 'schema_version' in data ? Number(importedDecimal(data.schema_version)) : 1;
+    if (!Number.isInteger(version) || version < 1)
         throw Error('模型版本信息无效');
     if (version > MODEL_VERSION)
         throw Error('此模型由更新版本保存，请升级软件后打开');

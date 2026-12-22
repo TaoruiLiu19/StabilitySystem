@@ -330,6 +330,27 @@ class BrowserInputs(unittest.TestCase):
                 self.assertEqual(calculate(sent),result)
                 self.assertEqual(calculate(saved),calculate(dict(raw,k1=3)))
 
+    def test_project_headers_match_file_decoder(self):
+        from app.project_file import decode_project
+        for key,values in [('schema_version', ('６',None,[6],'0x6',True,'6.1','7','0_6','6e0')),
+                           ('format', (False,0,None,'',[])),
+                           ('k1', ('\ufeff2','\x852','\x1c2','\u202f２','３_０e-1'))]:
+            for value in values:
+                with self.subTest(key=key,value=value):
+                    raw = dict(load('例3-1'),**{key:value})
+                    try:
+                        decode_project(json.dumps(raw).encode())
+                    except ValueError:
+                        accepted = False
+                    else:
+                        accepted = True
+                    sent = self.page.evaluate("""m=>{
+                        try{return calculationInput(prepareProject(m))}catch(e){return null}
+                    }""",raw)
+                    self.assertEqual(sent is not None,accepted)
+                    if accepted:
+                        self.assertEqual(calculate(sent),calculate(raw))
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive
