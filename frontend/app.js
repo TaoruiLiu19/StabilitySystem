@@ -1156,20 +1156,33 @@ function blankModel() {
         column_count: '2纵列', mode: '三点·一点在前两点在后', shape: '矩形（箱体、变压器等）',
         manual: false, beam_enabled: false, ...gradingDisplayDefaults };
 }
-// 读入模型后补齐结构性默认值：旧模型可能没有 manual / beam_enabled / acc_on 等键。
+// Match finite decimal inputs accepted by Python float(), excluding JS radix literals.
+function importedDecimal(value) {
+    if (typeof value === 'number')
+        return Number.isFinite(value) ? value : undefined;
+    if (typeof value !== 'string')
+        return;
+    const decimal = value.trim().replace(/\p{Nd}/gu, digit => {
+        if (/[0-9]/.test(digit))
+            return digit;
+        // Unicode decimal digits occur in ordered blocks of ten.
+        const code = digit.codePointAt(0);
+        let first = code;
+        while (/\p{Nd}/u.test(String.fromCodePoint(first - 1)))
+            first--;
+        return String((code - first) % 10);
+    }).replace(/(?<=\d)_(?=\d)/g, '');
+    if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(decimal) && Number.isFinite(Number(decimal)))
+        return decimal;
+}
 function normalizeModel(input) {
     const m = { ...input };
     // Leave missing values on the wire so the solver records their source.
     if (m.k1 != null && m.k1 !== '') {
-        const raw = m.k1;
-        const decimal = typeof raw === 'string' ? raw.trim()
-            .replace(/[０-９]/g, d => String(d.charCodeAt(0) - 0xff10))
-            .replace(/(?<=\d)_(?=\d)/g, '') : raw;
-        if (!(typeof decimal === 'number' || (typeof decimal === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(decimal)))
-            || !Number.isFinite(Number(decimal)) || Number(decimal) < 1)
+        const decimal = importedDecimal(m.k1);
+        if (decimal === undefined || Number(decimal) < 1)
             throw new Error('原模型的 k1 无效，请检查模型文件。');
-        if (typeof raw === 'string' && raw.trim() !== decimal)
-            m.k1 = decimal;
+        m.k1 = decimal;
     }
     for (const key of ['beta1_mode', 'eval_boundary']) {
         if (key in m && !['严格口径', '原书口径'].includes(m[key]))
@@ -1177,6 +1190,14 @@ function normalizeModel(input) {
     }
     // Older forms also wrote placeholders for controls outside the selected layout.
     const standard = standardInput({ ...m, twin_trailer_enabled: m.twin_trailer_enabled === true });
+    for (const key of standard ? ['n', 'n1'] : ['n']) {
+        if (m[key] == null || m[key] === '')
+            continue;
+        const decimal = importedDecimal(m[key]);
+        if (decimal === undefined)
+            throw Error(key + ' 请填写有效数字');
+        m[key] = decimal;
+    }
     const inactive = standard ? ['route_loads_enabled', 'collapse_enabled', 'twin_trailer_enabled'] : ['manual'];
     for (const key of inactive) {
         if ([null, '', 'false'].includes(m[key]))
@@ -2833,10 +2854,13 @@ function prepareProject(input) {
     const prepared = normalizeModel(checkOpenedProject(input));
     // Only compare a supplied value on import. During live editing n2 is derived.
     if (standardInput(prepared)) {
-        const n2 = input.n2;
-        if (n2 != null && n2 !== '' && prepared.n2 !== undefined &&
-            (!['number', 'string'].includes(typeof n2) || Number(n2) !== prepared.n2))
-            throw Error('编点轴数 n1 + n2 必须等于总轴数 n');
+        if (input.n2 != null && input.n2 !== '') {
+            const n2 = importedDecimal(input.n2);
+            if (n2 === undefined)
+                throw Error('n2 请填写有效数字');
+            if (prepared.n2 !== undefined && Number(n2) !== prepared.n2)
+                throw Error('编点轴数 n1 + n2 必须等于总轴数 n');
+        }
         if (input.yg_mm != null && !['number', 'string'].includes(typeof input.yg_mm))
             throw Error('yg_mm 请填写有效数字');
     }

@@ -296,6 +296,24 @@ class BrowserInputs(unittest.TestCase):
         page.evaluate('recoveryWork')
         self.assertEqual(json.loads(path.read_bytes())['model']['case_name'],'after claim')
 
+    def test_imported_decimal_contract(self):
+        for key,text in [('n2','８'),('n2','8_0e-1'),('n2','٨'),('n2','0x8'),('n2','0o10'),
+                         ('n','１_２'),('n1','４'),('k1','٣'),('k1','３_０e-1'),('k1','3__0')]:
+            with self.subTest(key=key,text=text):
+                model = dict(load('例3-1'), **{key:text})
+                try:
+                    expected = calculate(model)
+                except ValueError:
+                    self.assertTrue(self.page.evaluate("""m=>{
+                        try{prepareProject(m);return false}catch(e){return true}
+                    }""", model))
+                else:
+                    snapshot = self.page.evaluate("""async m=>{
+                        displayProject(m,null);await run();return editor.resultModel
+                    }""",model)
+                    self.assertIsNotNone(snapshot)
+                    self.assertEqual(calculate(snapshot),expected)
+
     def test_invalid_values(self):
         for key, value in [('k1', []), ('k1', '  '), ('k1', '0x2'), ('k1', False),
                            ('acc_on', 1), ('beam_enabled', 1), ('manual', 'false'),
