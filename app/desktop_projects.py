@@ -176,16 +176,19 @@ class DesktopProjects:
     def save_project(self, model, save_as, binding=...):
         self._check_origin()
         with self._files:
-            # Only legacy, non-UI callers may omit the binding argument.
-            if not save_as and (self._ready or binding is not ...) and binding != self._binding:
+            # A two-argument desktop client cannot identify the document. Require
+            # an explicit destination, never silently trust the latest open path.
+            legacy_ui = self._ready and binding is ...
+            if not save_as and binding is not ... and binding != self._binding:
                 raise ValueError('工程保存目标已改变，请另存为新文件或重新打开工程。')
             location = None
-            if self._project.path is None or save_as:
+            if self._project.path is None or save_as or legacy_ui:
                 title = str(model.get('case_name') or '运输模型') if isinstance(model,dict) else '运输模型'
                 title = re.sub(r'[\\/:*?"<>|\x00-\x1f]','_',title)[:100].strip(' .') or '运输模型'
                 training = model.get('training_case') if isinstance(model,dict) else None
                 prefix = '练习-' if isinstance(training,str) and training.strip() else ''
-                name = self._project.path.name if self._project.path else f'{prefix}{title}.stab_model'
+                name = (self._project.path.name if self._project.path and not legacy_ui
+                        else f'{prefix}{title}.stab_model')
                 location = self._choose(self._save_dialog,name)
                 if location is None:
                     return None

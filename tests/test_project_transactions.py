@@ -53,6 +53,25 @@ class ProjectTransactions(unittest.TestCase):
         self.b = self.selected = self.root/'B.stab_model'
         self.b.write_text('{"case_name":"B","k1":false}', encoding='utf8')
 
+    def test_ready_legacy_client_explicitly_selects_destination(self):
+        self.api.project_ui_ready()
+        self.selected = self.a
+        opened = self.api.open_project()
+        before = self.a.read_bytes()
+        copy = self.root/'chosen.stab_model'
+        choices = iter([None,str(copy)])
+        self.api._window.create_file_dialog = lambda *a,**kw:next(choices)
+        edit = dict(opened['model'], case_name='legacy edit')
+        self.assertIsNone(self.api.save_project(edit,False))
+        self.assertEqual(self.api._project.path,self.a)
+        self.assertEqual(self.api.save_project(edit,False)['name'],copy.name)
+        self.assertEqual(json.loads(copy.read_bytes())['case_name'],'legacy edit')
+        with self.assertRaises(ValueError):
+            self.api.save_project(edit,False,opened['binding'])
+        with self.assertRaises(ValueError):
+            self.api.save_project(edit,False,None)
+        self.assertEqual(self.a.read_bytes(),before)
+
     def test_rejected_open_preserves_destination(self):
         before = self.b.read_bytes()
         with self.assertRaises(ValueError):
