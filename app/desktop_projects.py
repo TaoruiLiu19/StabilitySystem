@@ -5,12 +5,13 @@ from os import replace
 from pathlib import Path
 import re
 from threading import Lock, Thread
+from time import time_ns
 from typing import Callable, Protocol
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .paths import resource_root
-from .project_file import ProjectFile, staged_file
+from .project_file import ProjectFile, destination_digest, staged_file
 from .project_recovery import ProjectRecovery
 from .library import Library
 
@@ -182,6 +183,7 @@ class DesktopProjects:
             if not save_as and binding is not ... and binding != self._binding:
                 raise ValueError('工程保存目标已改变，请另存为新文件或重新打开工程。')
             location = None
+            selected_digest = None
             if self._project.path is None or save_as or legacy_ui:
                 title = str(model.get('case_name') or '运输模型') if isinstance(model,dict) else '运输模型'
                 title = re.sub(r'[\\/:*?"<>|\x00-\x1f]','_',title)[:100].strip(' .') or '运输模型'
@@ -189,17 +191,24 @@ class DesktopProjects:
                 prefix = '练习-' if isinstance(training,str) and training.strip() else ''
                 name = (self._project.path.name if self._project.path and not legacy_ui
                         else f'{prefix}{title}.stab_model')
+                started = time_ns()
                 location = self._choose(self._save_dialog,name)
                 if location is None:
                     return None
                 chosen = Path(location)
-                if not chosen.suffix:
-                    candidate = chosen.with_suffix('.stab_model')
-                    if candidate.exists() and not self._active_window().create_confirmation_dialog('替换已有模型',f'是否覆盖 {candidate.name}？'):
-                        return None
+                candidate = chosen if chosen.suffix else chosen.with_suffix('.stab_model')
+                self._check_origin()
+                try:
+                    # An appended extension gets its own explicit confirmation below.
+                    selected_digest = destination_digest(candidate, selected_since=started if chosen.suffix else None)
+                except OSError as exc:
+                    raise ValueError('无法核对目标文件，请检查文件权限。') from exc
+                if not chosen.suffix and selected_digest is not None and not self._active_window().create_confirmation_dialog(
+                        '替换已有模型',f'是否覆盖 {candidate.name}？'):
+                    return None
             self._check_origin()
             try:
-                self._folder = str(self._project.save(model,location).parent)
+                self._folder = str(self._project.save(model,location,selected_digest=selected_digest).parent)
                 if location is not None:
                     self._binding = uuid4().hex
                 self._pending_open = None

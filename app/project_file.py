@@ -127,6 +127,17 @@ def decode_project(raw: bytes) -> dict:
     return model
 
 
+def destination_digest(path: Path, *, selected_since=None):
+    """Bind a save dialog to the revision it could have confirmed."""
+    try:
+        with path.open('rb') as stream:
+            if selected_since is not None and os.fstat(stream.fileno()).st_mtime_ns >= selected_since:
+                raise ProjectFileConflict('选择保存位置期间文件已改变，请重新选择。')
+            return sha256(stream.read()).digest()
+    except FileNotFoundError:
+        return None
+
+
 class ProjectFile:
     def __init__(self):
         self.path = None
@@ -149,7 +160,7 @@ class ProjectFile:
         self.path,self._digest = path,sha256(raw).digest()
         return model
 
-    def save(self, model, location=None):
+    def save(self, model, location=None, *, selected_digest=...):
         model = project_snapshot(model)
         path = Path(location).resolve() if location is not None else self.path
         if path is None:
@@ -158,15 +169,13 @@ class ProjectFile:
             path = path.with_suffix('.stab_model')
         if path.suffix.lower() not in MODEL_EXTENSIONS:
             raise ValueError('文件后缀须为 .stab_model 或 .json')
+        expected = self._digest if path == self.path else selected_digest
+        if expected is ...:
+            expected = destination_digest(path)
         data = (json.dumps(model,ensure_ascii=False,indent=2,allow_nan=False)+'\n').encode('utf-8')
         with staged_file(path,data) as temp, _save_lock(path):
-            if path==self.path:
-                try:
-                    existing = sha256(path.read_bytes()).digest()
-                except FileNotFoundError:
-                    existing = None
-                if existing!=self._digest:
-                    raise ProjectFileConflict('文件已被其他程序修改或移动。请另存为新的文件名。')
+            if destination_digest(path) != expected:
+                raise ProjectFileConflict('文件已被其他程序修改或移动。请另存为新的文件名。')
             os.replace(temp,path)
         self.path,self._digest = path,sha256(data).digest()
         return path
