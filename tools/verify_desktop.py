@@ -146,6 +146,43 @@ class DesktopAcceptance:
                      "document.querySelector('#result [data-result-key=ak_deg] strong')?.textContent"
                      f"==={json.dumps(expected)}", f"{lesson_name} 允许横坡与练习基准 {expected} 不一致")
 
+    def check_restore_lifecycle(self):
+        from app.project_recovery import ProjectRecovery
+        from tools.verify_delivery import require
+        source = ProjectRecovery(self.folder/'recovery')
+        try:
+            source.checkpoint({'case_name':'native draft'},0,'old')
+        finally:
+            source.close()
+        js = self.window.evaluate_js
+        js("""(()=>{
+            const api=window.pywebview.api, confirm=api.confirm_recovery;
+            api.confirm_recovery=async(...args)=>{
+                api.confirm_recovery=confirm;
+                await new Promise(resolve=>window.finishClaim=resolve);
+                return confirm(...args);
+            };
+            openProjectRecovery();return true;
+        })()""")
+        self.wait_js("!recoveryLoading && !!selectedRecovery",'没有列出旧草稿')
+        self.click('#recovery-restore')
+        self.wait_js("typeof window.finishClaim==='function'",'未进入接管阶段')
+        require(js("recoveryDialog.open && editor.projectBusy"),'接管未结束已开放表单')
+        js("window.finishClaim();true")
+        self.wait_js("!editor.projectBusy && !recoveryDialog.open && editor.changed && "
+                     "editor.model.case_name==='native draft'",'草稿未恢复')
+        self.fill('#field-case_name','after-claim')
+        self.click('#save')
+        self.wait_js("!editor.projectBusy && !editor.changed",'恢复副本未保存')
+        require(self.model_path and json.loads(self.model_path.read_bytes())['case_name']=='after-claim',
+                '恢复草稿后编辑内容未写入副本')
+        require(not list((self.folder/'recovery').glob('*.json')),'已保存副本留下重复草稿')
+        self.click('#new-model')
+        self.wait_js('!editor.projectBusy && !editor.projectLocation','未解除临时文件绑定')
+        self.files.clear()
+        self.model_path = None
+        print('通过 · WebView2 草稿接管、编辑和保存副本',flush=True)
+
     def check_close_edit(self):
         """Delay draft cleanup and intercept only the final window destruction."""
         from tools.verify_delivery import require
@@ -212,6 +249,7 @@ class DesktopAcceptance:
         require(js("!document.querySelector('#input-page').hidden"), '桌面启动后未进入参数页')
         self.check_reload_save()
         self.check_close_edit()
+        self.check_restore_lifecycle()
         if '--reload-only' in sys.argv:
             return
         self.click('#next')
