@@ -72,9 +72,9 @@ function beamZoneProblem(): {index:number;key:string;message:string}|undefined{
    return error(sections[i].index,'start_m',`与第 ${sections[i-1].index+1} 段重叠，请拆成相邻区间`);
  }
 }
-function setBeamZoneRows(rows:Model[]){
- editor.model.beam_reinforcements=rows;
- for(const key of ['beam_reinforcement_front_m','beam_reinforcement_rear_m','beam_reinforcement_ei'])delete editor.model[key];
+function setBeamZoneRows(input:Model,rows:Model[]){
+ input.beam_reinforcements=rows;
+ for(const key of ['beam_reinforcement_front_m','beam_reinforcement_rear_m','beam_reinforcement_ei'])delete input[key];
 }
 function beamZonesHTML(label:string):string{
  const rows=beamZoneRows().map((row,index)=>`<tr><th scope="row">${index+1}</th>${beamZoneFields.map(([key,name])=>

@@ -124,19 +124,19 @@ function prepareProject(input:Model){
 function displayProject(input:Model,location:ProjectLocation|null,recovered?:RecoveryRecord){
  installProject(prepareProject(input),location,recovered);
 }
-function installCopy(prepared:Model){
- return commitProjectSwitch(async()=>desktopProjects()?.clear_project(),()=>installProject(prepared,null));
+function installCopy(prepared:Model,edited=false){
+ return commitProjectSwitch(async()=>desktopProjects()?.clear_project(),()=>installProject(prepared,null,undefined,edited));
 }
-function installProject(input:Model,location:ProjectLocation|null,recovered?:RecoveryRecord){
+function installProject(input:Model,location:ProjectLocation|null,recovered?:RecoveryRecord,edited=!!recovered){
  inputIssuesRequested=false;
  paintInputIssues([]);
- editor.replaceModel(input,location);
+ editor.replaceModel(input,location,edited);
  recoverySource=recovered?.source_name??'';
  page=recovered&&availablePages().includes(recovered.page)?recovered.page:0;
  overviewMode=false;invalidKeys=new Set();
  $('#toggle-view').textContent='分组总览';
- $('#back-input').click();invalidate(!!recovered);
  if(!recovered)void clearActiveRecovery();
+ $('#back-input').click();refreshModelView();
  $('#status').textContent='待计算';$('#status').className='status';
  $('#page-error').hidden=true;
  render();paintProjectState();

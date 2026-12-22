@@ -940,7 +940,8 @@ const windTableKeys = new Set(['route_wind_area_m2', 'route_wind_shape', 'route_
 // No DOM, dialog or transport access. Each window owns one independent session.
 class WorkbenchSession {
     constructor() {
-        this.input = {};
+        this.input = Object.freeze({});
+        this.documentStart = 0;
         this.calculation = null;
         this.generation = 0;
         this.edits = 0;
@@ -959,10 +960,29 @@ class WorkbenchSession {
     get changed() { return this.dirty; }
     get projectLocation() { return this.location; }
     get projectBusy() { return this.busy; }
-    replaceModel(input, location = this.location) {
-        this.input = input;
-        this.location = location;
+    own(input) {
+        function freeze(value) {
+            if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+                Object.freeze(value);
+                Object.values(value).forEach(freeze);
+            }
+        }
+        const copy = structuredClone(input);
+        freeze(copy);
+        return copy;
+    }
+    replaceModel(input, location = null, edited = false) {
+        this.input = this.own(input);
+        this.location = location && Object.freeze({ ...location });
         this.axleCountPending = false;
+        this.invalidate(edited);
+        if (this.documentStart || this.navigation)
+            this.navigation++;
+        this.documentStart = this.edits;
+    }
+    edit(input) {
+        this.input = this.own(input);
+        this.invalidate(true);
     }
     nextNavigation() { return ++this.navigation; }
     beginCalculation() { return ++this.generation; }
@@ -979,9 +999,11 @@ class WorkbenchSession {
         this.calculation = null;
     }
     saved(location, observed, coefficient) {
-        this.location = location;
+        if (observed < this.documentStart)
+            return;
+        this.location = Object.freeze({ ...location });
         if (observed === this.edits) {
-            this.input.k1 = coefficient;
+            this.input = Object.freeze({ ...this.input, k1: coefficient });
             this.dirty = false;
         }
     }
@@ -1043,8 +1065,11 @@ let inputIssuesRequested = false;
 let overviewMode = false;
 let checkTimer;
 let checkRequest = 0;
-function invalidate(edited = true) {
-    editor.invalidate(edited);
+function applyEdit(next) {
+    editor.edit(next);
+    refreshModelView();
+}
+function refreshModelView() {
     clearDrawings();
     if (inputIssuesRequested)
         paintInputIssues(collectInputIssues());
@@ -1053,7 +1078,7 @@ function invalidate(edited = true) {
     $('#status').className = 'status';
     $('#result').innerHTML = '<div class="empty-icon">↗</div><h3>参数已修改</h3><p>请重新计算，以查看与当前参数对应的结果。</p>';
     paintProjectState();
-    if (edited)
+    if (editor.changed)
         scheduleRecovery();
     updateStepStates();
     scheduleCheck();
@@ -1101,7 +1126,9 @@ function commitAxleCount() {
     if (!editor.axleCountPending)
         return;
     editor.axleCountPending = false;
-    alignLayoutRows(editor.model);
+    const next = { ...editor.model };
+    alignLayoutRows(next);
+    applyEdit(next);
 }
 function firstUnassignedSuspension() {
     const size = layoutSize(), allowed = usableCircuits() + '-';
@@ -1191,7 +1218,7 @@ function standardInput(input) {
     return !input.explicit_layout && !input.twin_trailer_enabled && String(input.column_count ?? '2').replace('纵列', '') === '2'
         && !['4', '6'].includes(String(input.circuit_count ?? '3').replace('回路', ''));
 }
-function syncDerivedStandard(input = editor.model) {
+function syncDerivedStandard(input) {
     if (!standardInput(input))
         return;
     const n = Number(input.n), n1 = Number(input.n1);
@@ -1998,10 +2025,10 @@ function beamZoneProblem() {
             return error(sections[i].index, 'start_m', `与第 ${sections[i - 1].index + 1} 段重叠，请拆成相邻区间`);
     }
 }
-function setBeamZoneRows(rows) {
-    editor.model.beam_reinforcements = rows;
+function setBeamZoneRows(input, rows) {
+    input.beam_reinforcements = rows;
     for (const key of ['beam_reinforcement_front_m', 'beam_reinforcement_rear_m', 'beam_reinforcement_ei'])
-        delete editor.model[key];
+        delete input[key];
 }
 function beamZonesHTML(label) {
     const rows = beamZoneRows().map((row, index) => `<tr><th scope="row">${index + 1}</th>${beamZoneFields.map(([key, name]) => `<td><input type="number" step="any" min="0" data-beam-zone="${index}" data-zone-key="${key}" aria-label="第 ${index + 1} 段${esc(name)}" value="${esc(row?.[key] ?? '')}"></td>`).join('')}
@@ -2255,34 +2282,35 @@ function bindFormEvents(editor) {
         void openInputPage(Number(button.dataset.page));
     };
     $('#form').oninput = e => {
+        const next = { ...editor.model };
         let key = e.target.dataset.key;
         if (e.target.dataset.beamZone !== undefined) {
             key = 'beam_reinforcements';
             const rows = [...beamZoneRows()], i = Number(e.target.dataset.beamZone);
             rows[i] = { ...rows[i], [e.target.dataset.zoneKey]: e.target.value };
-            setBeamZoneRows(rows);
+            setBeamZoneRows(next, rows);
         }
         else if (e.target.dataset.routeRow !== undefined) {
             key = 'route_sections';
             const rows = [...routeRows()], i = Number(e.target.dataset.routeRow);
             rows[i] = { ...rows[i], [e.target.dataset.routeKey]: e.target.value };
-            editor.model[key] = rows;
+            next[key] = rows;
         }
         else if (e.target.dataset.circuitRating !== undefined) {
             key = 'circuit_suspension_limits_kN';
-            const value = editor.model[key];
+            const value = next[key];
             const ratings = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-            editor.model[key] = { ...ratings, [e.target.dataset.circuitRating]: e.target.value };
+            next[key] = { ...ratings, [e.target.dataset.circuitRating]: e.target.value };
         }
         else if (e.target.dataset.spring !== undefined) {
             key = 'circuit_springs';
             const group = e.target.dataset.spring, property = e.target.dataset.property;
-            const current = editor.model[key] || {};
-            editor.model[key] = { ...current, [group]: { ...current[group], [property]: e.target.value } };
+            const current = next[key] || {};
+            next[key] = { ...current, [group]: { ...current[group], [property]: e.target.value } };
         }
         else if (e.target.dataset.stopPropertyRow !== undefined) {
             key = 'collapse_stop_properties';
-            const rows = [...editor.model[key]], index = Number(e.target.dataset.stopPropertyRow);
+            const rows = [...next[key]], index = Number(e.target.dataset.stopPropertyRow);
             const property = e.target.dataset.stopPropertyKey;
             if (property === 'position') {
                 const [axle, column] = e.target.value.split(':').map(Number);
@@ -2290,15 +2318,15 @@ function bindFormEvents(editor) {
             }
             else
                 rows[index] = { ...rows[index], [property]: e.target.value };
-            editor.model[key] = rows;
+            next[key] = rows;
         }
         else if (e.target.dataset.stopStation !== undefined) {
             key = 'collapse_stop_grid';
-            const n = Number(editor.model.n), columns = columnCount(), station = Number(e.target.dataset.stopStation), column = Number(e.target.dataset.column);
-            const current = Array.isArray(editor.model[key]) ? editor.model[key] : [];
+            const n = Number(next.n), columns = columnCount(), station = Number(e.target.dataset.stopStation), column = Number(e.target.dataset.column);
+            const current = Array.isArray(next[key]) ? next[key] : [];
             const rows = Array.from({ length: n }, (_, i) => Array.isArray(current[i]) && current[i].length === columns ? [...current[i]] : Array(columns).fill(null));
             rows[station][column] = String(e.target.value).trim();
-            editor.model[key] = rows;
+            next[key] = rows;
         }
         else if (e.target.dataset.station !== undefined || e.target.dataset.suspensionRow !== undefined) {
             const size = layoutSize();
@@ -2308,7 +2336,7 @@ function bindFormEvents(editor) {
             key = 'suspension_grid';
             const { axles, columns } = size, batch = e.target.dataset.suspensionRow !== undefined;
             const station = Number(batch ? e.target.dataset.suspensionRow : e.target.dataset.station);
-            const current = Array.isArray(editor.model[key]) ? editor.model[key] : [];
+            const current = Array.isArray(next[key]) ? next[key] : [];
             const rows = Array.from({ length: axles }, (_, i) => typeof current[i] === 'string' ? current[i].slice(0, columns).padEnd(columns, '?') : '?'.repeat(columns));
             if (batch)
                 rows[station] = assignment.repeat(columns);
@@ -2316,7 +2344,7 @@ function bindFormEvents(editor) {
                 const column = Number(e.target.dataset.column), row = rows[station];
                 rows[station] = row.slice(0, column) + assignment + row.slice(column + 1);
             }
-            editor.model[key] = rows;
+            next[key] = rows;
             document.querySelectorAll(`[data-station="${station}"]`).forEach(select => {
                 const state = suspensionState(rows[station][Number(select.dataset.column)]);
                 select.value = state;
@@ -2324,6 +2352,39 @@ function bindFormEvents(editor) {
             });
             if (batch)
                 e.target.value = '';
+        }
+        else {
+            if (!key)
+                return;
+            const previous = next[key];
+            next[key] = ['manual', 'acc_on', 'beam_enabled', 'explicit_layout', 'collapse_enabled', 'route_loads_enabled', 'trailer_outline_enabled', 'twin_trailer_enabled'].includes(key) ? e.target.value === 'true' : e.target.value;
+            if (key === 'twin_trailer_enabled' && next[key] === true) {
+                next.column_count = '4纵列';
+                next.circuit_count = '6回路';
+                next.explicit_layout = true;
+                if (!next.hydraulic_interconnects)
+                    next.hydraulic_interconnects = '';
+                alignLayoutRows(next);
+            }
+            if (key === 'circuit_count' && next[key] === '6回路') {
+                next.column_count = '4纵列';
+                next.explicit_layout = true;
+                alignLayoutRows(next);
+            }
+            if (key === 'n' && Number(previous) !== Number(next.n))
+                editor.axleCountPending = true;
+            if (key === 'column_count' && previous !== next[key]) {
+                alignLayoutRows(next);
+                const prevColumns = Number(String(previous ?? '').replace(/[^0-9]/g, ''));
+                if (next.column_count === '2纵列' && prevColumns > 2)
+                    next.explicit_layout = true;
+            }
+            if (key === 'collapse_gap_mm')
+                document.querySelectorAll('[data-stop-station]').forEach(input => input.placeholder = e.target.value || '—');
+        }
+        syncDerivedStandard(next);
+        applyEdit(next);
+        if (key === 'suspension_grid') {
             $('#suspension-counts').innerHTML = suspensionCountsHTML();
             const stopGrid = $('[data-field="collapse_stop_grid"]');
             if (stopGrid)
@@ -2332,40 +2393,9 @@ function bindFormEvents(editor) {
             if (stopProperties)
                 stopProperties.outerHTML = stopPropertiesHTML('分位置填写限位参数');
         }
-        else {
-            if (!key)
-                return;
-            const previous = editor.model[key];
-            editor.model[key] = ['manual', 'acc_on', 'beam_enabled', 'explicit_layout', 'collapse_enabled', 'route_loads_enabled', 'trailer_outline_enabled', 'twin_trailer_enabled'].includes(key) ? e.target.value === 'true' : e.target.value;
-            if (key === 'twin_trailer_enabled' && editor.model[key] === true) {
-                editor.model.column_count = '4纵列';
-                editor.model.circuit_count = '6回路';
-                editor.model.explicit_layout = true;
-                if (!editor.model.hydraulic_interconnects)
-                    editor.model.hydraulic_interconnects = '';
-                alignLayoutRows(editor.model);
-            }
-            if (key === 'circuit_count' && editor.model[key] === '6回路') {
-                editor.model.column_count = '4纵列';
-                editor.model.explicit_layout = true;
-                alignLayoutRows(editor.model);
-            }
-            if (key === 'n' && Number(previous) !== Number(editor.model.n))
-                editor.axleCountPending = true;
-            if (key === 'column_count' && previous !== editor.model[key]) {
-                alignLayoutRows(editor.model);
-                const prevColumns = Number(String(previous ?? '').replace(/[^0-9]/g, ''));
-                if (editor.model.column_count === '2纵列' && prevColumns > 2)
-                    editor.model.explicit_layout = true;
-            }
-            if (key === 'collapse_gap_mm')
-                document.querySelectorAll('[data-stop-station]').forEach(input => input.placeholder = e.target.value || '—');
-        }
-        syncDerivedStandard();
         const derived = $('#field-n2');
         if (derived && !explicitLayout())
             derived.value = String(editor.model.n2 ?? '');
-        invalidate();
         $('#step-check-status').textContent = '';
         const layoutPreview = $('#layout-preview');
         if (layoutPreview) {
@@ -2398,11 +2428,12 @@ function bindFormEvents(editor) {
             openLibrary('vehicle');
             return;
         }
+        const next = { ...editor.model };
         if (e.target.closest('[data-reset-standard-offset]')) {
             if (standardInput(editor.model)) {
-                delete editor.model.yg_mm;
+                delete next.yg_mm;
                 invalidKeys.delete('yg_mm');
-                invalidate();
+                applyEdit(next);
                 render();
                 $('#field-yg_mm')?.focus();
             }
@@ -2417,9 +2448,9 @@ function bindFormEvents(editor) {
                 rows.push({});
             else if (removeStop)
                 rows.splice(Number(removeStop.dataset.removeStopProperty), 1);
-            editor.model[key] = clearStops ? [] : rows;
+            next[key] = clearStops ? [] : rows;
             invalidKeys.delete(key);
-            invalidate();
+            applyEdit(next);
             render();
             $('[data-field="collapse_stop_properties"]').open = true;
             if (addStop)
@@ -2429,9 +2460,9 @@ function bindFormEvents(editor) {
             return;
         }
         if (e.target.closest('[data-reset-circuit-ratings]')) {
-            delete editor.model.circuit_suspension_limits_kN;
+            delete next.circuit_suspension_limits_kN;
             invalidKeys.delete('circuit_suspension_limits_kN');
-            invalidate();
+            applyEdit(next);
             render();
             $('#field-circuit_suspension_limits_kN')?.focus();
             return;
@@ -2457,10 +2488,10 @@ function bindFormEvents(editor) {
                 rows.push({ start_m: '', end_m: '', added_ei_kNm2: '' });
             else
                 rows.splice(Number(removeZone.dataset.zoneRemove), 1);
-            setBeamZoneRows(rows);
+            setBeamZoneRows(next, rows);
+            applyEdit(next);
             if (!beamZoneProblem())
                 invalidKeys.delete('beam_reinforcements');
-            invalidate();
             render();
             showPageError(visibleFields(fields[page]).filter(field => invalidKeys.has(field[0])));
             (addZone ? $(`[data-beam-zone="${rows.length - 1}"][data-zone-key="start_m"]`) : $('#field-beam_reinforcements'))?.focus();
@@ -2474,9 +2505,9 @@ function bindFormEvents(editor) {
             rows.push({ name: '', longitudinal_pct: '', cross_pct: '' });
         else
             rows.splice(Number(remove.dataset.routeRemove), 1);
-        editor.model.route_sections = rows;
+        next.route_sections = rows;
         invalidKeys.delete('route_sections');
-        invalidate();
+        applyEdit(next);
         render();
         showPageError(visibleFields(fields[page]).filter(f => invalidKeys.has(f[0])));
         if (add)
@@ -2588,10 +2619,9 @@ routeImportApply.onclick = () => {
     const draft = routeImportDraft();
     if (!draft)
         return;
-    editor.model.route_sections = draft.rows;
     invalidKeys.delete('route_sections');
     routeImportDialog.close();
-    invalidate();
+    applyEdit({ ...editor.model, route_sections: draft.rows });
     render();
     showPageError(visibleFields(fields[page]).filter(field => invalidKeys.has(field[0])));
     $(`[data-route-row="${draft.first}"][data-route-key="name"]`)?.focus();
@@ -2657,13 +2687,14 @@ $('#support-conversion-apply').onclick = () => {
     if (!supportConversion || supportConversion.modelRevision !== editor.revision || !supportConversionDialog.open)
         return;
     const values = supportConversion.result.fields;
+    const next = { ...editor.model };
     for (const key of ['beam_front_m', 'beam_rear_m', 'beam_extra_supports']) {
-        editor.model[key] = values[key];
+        next[key] = values[key];
         invalidKeys.delete(key);
     }
     resetSupportConversion();
     supportConversionDialog.close();
-    invalidate();
+    applyEdit(next);
     render();
     showPageError(visibleFields(fields[page]).filter(field => invalidKeys.has(field[0])));
     focusInvalidField('beam_front_m');
@@ -2815,22 +2846,22 @@ function prepareProject(input) {
 function displayProject(input, location, recovered) {
     installProject(prepareProject(input), location, recovered);
 }
-function installCopy(prepared) {
-    return commitProjectSwitch(async () => desktopProjects()?.clear_project(), () => installProject(prepared, null));
+function installCopy(prepared, edited = false) {
+    return commitProjectSwitch(async () => desktopProjects()?.clear_project(), () => installProject(prepared, null, undefined, edited));
 }
-function installProject(input, location, recovered) {
+function installProject(input, location, recovered, edited = !!recovered) {
     inputIssuesRequested = false;
     paintInputIssues([]);
-    editor.replaceModel(input, location);
+    editor.replaceModel(input, location, edited);
     recoverySource = recovered?.source_name ?? '';
     page = recovered && availablePages().includes(recovered.page) ? recovered.page : 0;
     overviewMode = false;
     invalidKeys = new Set();
     $('#toggle-view').textContent = '分组总览';
-    $('#back-input').click();
-    invalidate(!!recovered);
     if (!recovered)
         void clearActiveRecovery();
+    $('#back-input').click();
+    refreshModelView();
     $('#status').textContent = '待计算';
     $('#status').className = 'status';
     $('#page-error').hidden = true;
@@ -3197,7 +3228,6 @@ async function run() {
         return;
     editor.nextNavigation();
     commitAxleCount();
-    syncDerivedStandard();
     inputIssuesRequested = true;
     const issues = collectInputIssues();
     if (issues.length) {
@@ -4491,15 +4521,14 @@ function previewVehicle(title, source, training, category = 'project_file') {
             libraryStatus('当前参数已改变，请重新预览后再套用。');
             return;
         }
-        editor.replaceModel(next);
+        editor.replaceModel(next, editor.projectLocation, true);
         page = availablePages().includes(previousPage) ? previousPage : 2;
         overviewMode = false;
         $('#toggle-view').textContent = '分组总览';
         invalidKeys.clear();
-        editor.nextNavigation();
         libraryDialog.close();
         $('#back-input').click();
-        invalidate();
+        refreshModelView();
         render();
         paintProjectState('已套用 ' + title + ' · 未保存');
     });
@@ -4533,8 +4562,7 @@ $('#library-list').onclick = event => libraryWork(async () => {
         await projectAction(async () => {
             if (!await confirmProjectChange('打开工程版本'))
                 return;
-            await installCopy(input);
-            invalidate();
+            await installCopy(input, true);
             paintProjectState('版本副本 · 未保存');
         });
     }

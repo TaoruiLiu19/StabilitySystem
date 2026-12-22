@@ -8,6 +8,31 @@ const root = path.resolve(__dirname, '../frontend');
 const source = fs.readFileSync(path.join(root, 'session.ts'), 'utf8');
 const js = ts.transpile(source, {target:ts.ScriptTarget.ES2020});
 
+test('replacing a document retires all work and ownership from the old model', () => {
+  const Session = Function(js + '\nreturn WorkbenchSession')();
+  const s = new Session();
+  const a = {case_name:'A'}, b = {case_name:'B', grid:[1]};
+  s.replaceModel(a,{name:'A',binding:'A'});
+  s.invalidate(true);
+  const edit = s.editVersion, nav = s.navigationId, id = s.beginCalculation();
+  s.acceptCalculation(id,a,{results:{}});
+  s.axleCountPending = true;
+  s.replaceModel(b);
+  assert.equal(s.result, null);
+  assert.equal(s.resultModel, null);
+  assert.equal(s.changed, false);
+  assert.equal(s.axleCountPending, false);
+  assert.equal(s.projectLocation, null);
+  assert.ok(s.navigationId > nav && s.editVersion > edit);
+  assert.equal(s.acceptCalculation(id,a,{results:{}}), false);
+  s.saved({name:'A',binding:'A'},edit,3);
+  assert.equal(s.projectLocation, null);
+  b.grid[0]=2;
+  assert.equal(s.model.grid[0],1);
+  assert.equal(Reflect.set(s.model, 'case_name', 'bad'),false);
+  assert.equal(Reflect.set(s.model.grid, '0', 5),false);
+});
+
 test('independent editors ignore stale calculations and late saves', () => {
   const Session = Function(js + '\nreturn WorkbenchSession')();
   const a = new Session(), b = new Session();

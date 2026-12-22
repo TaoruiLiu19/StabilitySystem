@@ -48,43 +48,44 @@ $('#nav').onclick=e=>{
  void openInputPage(Number(button.dataset.page));
 };
 $('#form').oninput=e=>{
+ const next:Model={...editor.model};
  let key=e.target.dataset.key;
  if(e.target.dataset.beamZone!==undefined){
   key='beam_reinforcements';
   const rows=[...beamZoneRows()], i=Number(e.target.dataset.beamZone);
   rows[i]={...rows[i],[e.target.dataset.zoneKey]:e.target.value};
-  setBeamZoneRows(rows);
+  setBeamZoneRows(next,rows);
  }else if(e.target.dataset.routeRow!==undefined){
   key='route_sections';
   const rows=[...routeRows()], i=Number(e.target.dataset.routeRow);
   rows[i]={...rows[i],[e.target.dataset.routeKey]:e.target.value};
-  editor.model[key]=rows;
+  next[key]=rows;
  }else if(e.target.dataset.circuitRating!==undefined){
   key='circuit_suspension_limits_kN';
-  const value=editor.model[key];
+  const value=next[key];
   const ratings=value&&typeof value==='object'&&!Array.isArray(value)?value:{};
-  editor.model[key]={...ratings,[e.target.dataset.circuitRating]:e.target.value};
+  next[key]={...ratings,[e.target.dataset.circuitRating]:e.target.value};
  }else if(e.target.dataset.spring!==undefined){
   key='circuit_springs';
   const group=e.target.dataset.spring,property=e.target.dataset.property;
-  const current=editor.model[key]||{};
-  editor.model[key]={...current,[group]:{...current[group],[property]:e.target.value}};
+  const current=next[key]||{};
+  next[key]={...current,[group]:{...current[group],[property]:e.target.value}};
  }else if(e.target.dataset.stopPropertyRow!==undefined){
   key='collapse_stop_properties';
-  const rows=[...editor.model[key]], index=Number(e.target.dataset.stopPropertyRow);
+  const rows=[...next[key]], index=Number(e.target.dataset.stopPropertyRow);
   const property=e.target.dataset.stopPropertyKey;
   if(property==='position'){
    const [axle,column]=e.target.value.split(':').map(Number);
    rows[index]={...rows[index],axle:axle||0,column:column||0};
   }else rows[index]={...rows[index],[property]:e.target.value};
-  editor.model[key]=rows;
+  next[key]=rows;
  }else if(e.target.dataset.stopStation!==undefined){
   key='collapse_stop_grid';
-  const n=Number(editor.model.n), columns=columnCount(), station=Number(e.target.dataset.stopStation), column=Number(e.target.dataset.column);
-  const current=Array.isArray(editor.model[key])?editor.model[key]:[];
+  const n=Number(next.n), columns=columnCount(), station=Number(e.target.dataset.stopStation), column=Number(e.target.dataset.column);
+  const current=Array.isArray(next[key])?next[key]:[];
   const rows=Array.from({length:n},(_,i)=>Array.isArray(current[i])&&current[i].length===columns?[...current[i]]:Array(columns).fill(null));
   rows[station][column]=String(e.target.value).trim();
-  editor.model[key]=rows;
+  next[key]=rows;
  }else if(e.target.dataset.station!==undefined||e.target.dataset.suspensionRow!==undefined){
   const size=layoutSize();
   const assignment=e.target.value;
@@ -92,47 +93,50 @@ $('#form').oninput=e=>{
   key='suspension_grid';
   const {axles,columns}=size, batch=e.target.dataset.suspensionRow!==undefined;
   const station=Number(batch?e.target.dataset.suspensionRow:e.target.dataset.station);
-  const current=Array.isArray(editor.model[key])?editor.model[key]:[];
+  const current=Array.isArray(next[key])?next[key]:[];
   const rows=Array.from({length:axles},(_,i)=>typeof current[i]==='string'?current[i].slice(0,columns).padEnd(columns,'?'):'?'.repeat(columns));
   if(batch)rows[station]=assignment.repeat(columns);
   else{
    const column=Number(e.target.dataset.column), row=rows[station];
    rows[station]=row.slice(0,column)+assignment+row.slice(column+1);
   }
-  editor.model[key]=rows;
+  next[key]=rows;
   document.querySelectorAll<HTMLSelectElement>(`[data-station="${station}"]`).forEach(select=>{
    const state=suspensionState(rows[station][Number(select.dataset.column)]);
    select.value=state;
    select.dataset.suspensionState=state;
   });
   if(batch)e.target.value='';
+ }else{
+  if(!key)return;
+  const previous=next[key];
+  next[key]=['manual','acc_on','beam_enabled','explicit_layout','collapse_enabled','route_loads_enabled','trailer_outline_enabled','twin_trailer_enabled'].includes(key)?e.target.value==='true':e.target.value;
+  if(key==='twin_trailer_enabled'&&next[key]===true){
+    next.column_count='4纵列'; next.circuit_count='6回路'; next.explicit_layout=true;
+    if(!next.hydraulic_interconnects)next.hydraulic_interconnects='';
+    alignLayoutRows(next);
+  }
+  if(key==='circuit_count'&&next[key]==='6回路'){next.column_count='4纵列';next.explicit_layout=true;alignLayoutRows(next);}
+  if(key==='n'&&Number(previous)!==Number(next.n))editor.axleCountPending=true;
+  if(key==='column_count'&&previous!==next[key]){
+    alignLayoutRows(next);
+    const prevColumns=Number(String(previous??'').replace(/[^0-9]/g,''));
+    if(next.column_count==='2纵列'&&prevColumns>2)next.explicit_layout=true;
+  }
+  if(key==='collapse_gap_mm')document.querySelectorAll<HTMLInputElement>('[data-stop-station]').forEach(input=>input.placeholder=e.target.value||'—');
+ }
+ syncDerivedStandard(next);
+ applyEdit(next);
+ if(key==='suspension_grid'){
   $('#suspension-counts').innerHTML=suspensionCountsHTML();
   const stopGrid=$('[data-field="collapse_stop_grid"]');
   if(stopGrid)stopGrid.outerHTML=mechanicalStopGridHTML('逐悬架限位下沉量');
   const stopProperties=$('[data-field="collapse_stop_properties"]');
   if(stopProperties)stopProperties.outerHTML=stopPropertiesHTML('分位置填写限位参数');
- }else{
-  if(!key)return;
-  const previous=editor.model[key];
-  editor.model[key]=['manual','acc_on','beam_enabled','explicit_layout','collapse_enabled','route_loads_enabled','trailer_outline_enabled','twin_trailer_enabled'].includes(key)?e.target.value==='true':e.target.value;
-  if(key==='twin_trailer_enabled'&&editor.model[key]===true){
-    editor.model.column_count='4纵列'; editor.model.circuit_count='6回路'; editor.model.explicit_layout=true;
-    if(!editor.model.hydraulic_interconnects)editor.model.hydraulic_interconnects='';
-    alignLayoutRows(editor.model);
-  }
-  if(key==='circuit_count'&&editor.model[key]==='6回路'){editor.model.column_count='4纵列';editor.model.explicit_layout=true;alignLayoutRows(editor.model);}
-  if(key==='n'&&Number(previous)!==Number(editor.model.n))editor.axleCountPending=true;
-  if(key==='column_count'&&previous!==editor.model[key]){
-    alignLayoutRows(editor.model);
-    const prevColumns=Number(String(previous??'').replace(/[^0-9]/g,''));
-    if(editor.model.column_count==='2纵列'&&prevColumns>2)editor.model.explicit_layout=true;
-  }
-  if(key==='collapse_gap_mm')document.querySelectorAll<HTMLInputElement>('[data-stop-station]').forEach(input=>input.placeholder=e.target.value||'—');
  }
- syncDerivedStandard();
  const derived=$('#field-n2') as HTMLInputElement|null;
  if(derived&&!explicitLayout())derived.value=String(editor.model.n2??'');
- invalidate();
+
  $('#step-check-status').textContent='';
  const layoutPreview=$('#layout-preview');
  if(layoutPreview){layoutPreview.hidden=true;$('#layout-check-status').textContent=''}
@@ -152,8 +156,9 @@ $('#form').oninput=e=>{
 };
 $('#form').onclick=e=>{
  if(e.target.closest('[data-open-vehicles]')){openLibrary('vehicle');return}
+ const next:Model={...editor.model};
  if(e.target.closest('[data-reset-standard-offset]')){
-  if(standardInput(editor.model)){delete editor.model.yg_mm;invalidKeys.delete('yg_mm');invalidate();render();$('#field-yg_mm')?.focus()}
+  if(standardInput(editor.model)){delete next.yg_mm;invalidKeys.delete('yg_mm');applyEdit(next);render();$('#field-yg_mm')?.focus()}
   return;
  }
  const addStop=e.target.closest('[data-add-stop-property]'), removeStop=e.target.closest('[data-remove-stop-property]');
@@ -163,18 +168,18 @@ $('#form').onclick=e=>{
   const rows=Array.isArray(editor.model[key])?[...editor.model[key]]:[];
   if(addStop)rows.push({});
   else if(removeStop)rows.splice(Number(removeStop.dataset.removeStopProperty),1);
-  editor.model[key]=clearStops?[]:rows;
+  next[key]=clearStops?[]:rows;
   invalidKeys.delete(key);
-  invalidate();render();
+  applyEdit(next);render();
   $('[data-field="collapse_stop_properties"]').open=true;
   if(addStop)$(`[data-stop-property-row="${rows.length-1}"][data-stop-property-key="position"]`)?.focus();
   else $('[data-add-stop-property]')?.focus();
   return;
  }
  if(e.target.closest('[data-reset-circuit-ratings]')){
-  delete editor.model.circuit_suspension_limits_kN;
+  delete next.circuit_suspension_limits_kN;
   invalidKeys.delete('circuit_suspension_limits_kN');
-  invalidate();render();
+  applyEdit(next);render();
   $('#field-circuit_suspension_limits_kN')?.focus();
   return;
  }
@@ -196,9 +201,10 @@ $('#form').onclick=e=>{
   const rows=[...beamZoneRows()];
   if(addZone)rows.push({start_m:'',end_m:'',added_ei_kNm2:''});
   else rows.splice(Number(removeZone.dataset.zoneRemove),1);
-  setBeamZoneRows(rows);
+  setBeamZoneRows(next,rows);
+  applyEdit(next);
   if(!beamZoneProblem())invalidKeys.delete('beam_reinforcements');
-  invalidate();render();
+  render();
   showPageError(visibleFields(fields[page]).filter(field=>invalidKeys.has(field[0])));
   (addZone?$(`[data-beam-zone="${rows.length-1}"][data-zone-key="start_m"]`):$('#field-beam_reinforcements'))?.focus();
   return;
@@ -208,9 +214,9 @@ $('#form').onclick=e=>{
  const rows=[...routeRows()];
  if(add)rows.push({name:'',longitudinal_pct:'',cross_pct:''});
  else rows.splice(Number(remove.dataset.routeRemove),1);
- editor.model.route_sections=rows;
+ next.route_sections=rows;
  invalidKeys.delete('route_sections');
- invalidate();render();
+ applyEdit(next);render();
  showPageError(visibleFields(fields[page]).filter(f=>invalidKeys.has(f[0])));
  if(add)$(`[data-route-row="${rows.length-1}"][data-route-key="name"]`)?.focus();
  else $('#field-route_sections')?.focus();

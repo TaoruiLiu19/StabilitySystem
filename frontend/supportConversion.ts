@@ -53,13 +53,14 @@ supportConversionForm.onsubmit=async event=>{
 $('#support-conversion-apply').onclick=()=>{
  if(!supportConversion||supportConversion.modelRevision!==editor.revision||!supportConversionDialog.open)return;
  const values=supportConversion.result.fields;
+ const next={...editor.model};
  for(const key of ['beam_front_m','beam_rear_m','beam_extra_supports'] as const){
-  editor.model[key]=values[key];
+  next[key]=values[key];
   invalidKeys.delete(key);
  }
  resetSupportConversion();
  supportConversionDialog.close();
- invalidate();
+ applyEdit(next);
  render();
  showPageError(visibleFields(fields[page]).filter(field=>invalidKeys.has(field[0])));
  focusInvalidField('beam_front_m');

@@ -189,11 +189,11 @@ function previewVehicle(title:string,source:Model,training:boolean,category:Vehi
  ];
  confirmLibrary('套用车型「'+title+'」并替换当前车辆配置？',notes.filter(Boolean).join('\n'),async()=>{
    if(before!==editor.revision){libraryStatus('当前参数已改变，请重新预览后再套用。');return}
-   editor.replaceModel(next);
+   editor.replaceModel(next,editor.projectLocation,true);
    page=availablePages().includes(previousPage)?previousPage:2;
    overviewMode=false;$('#toggle-view').textContent='分组总览';
-   invalidKeys.clear();editor.nextNavigation();
-   libraryDialog.close();$('#back-input').click();invalidate();render();
+   invalidKeys.clear();
+   libraryDialog.close();$('#back-input').click();refreshModelView();render();
    paintProjectState('已套用 '+title+' · 未保存');
  });
 }
@@ -218,7 +218,7 @@ $('#library-list').onclick=event=>libraryWork(async()=>{
   libraryDialog.close();
   await projectAction(async()=>{
    if(!await confirmProjectChange('打开工程版本'))return;
-   await installCopy(input);invalidate();paintProjectState('版本副本 · 未保存');
+   await installCopy(input,true);paintProjectState('版本副本 · 未保存');
   });
  }else previewVehicle(item.title,item.model,item.training,item.vehicle_source??'personal');
 });

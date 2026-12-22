@@ -33,7 +33,9 @@ function alignLayoutRows(input: Model){
 function commitAxleCount(){
  if(!editor.axleCountPending)return;
  editor.axleCountPending=false;
- alignLayoutRows(editor.model);
+ const next={...editor.model};
+ alignLayoutRows(next);
+ applyEdit(next);
 }
 
 function firstUnassignedSuspension(): {axle:number;column:number}|undefined {
@@ -108,7 +110,7 @@ function standardInput(input:Model):boolean{
  return !input.explicit_layout&&!input.twin_trailer_enabled&&String(input.column_count??'2').replace('纵列','')==='2'
   && !['4','6'].includes(String(input.circuit_count??'3').replace('回路',''));
 }
-function syncDerivedStandard(input:Model=editor.model){
+function syncDerivedStandard(input:Model){
  if(!standardInput(input))return;
  const n=Number(input.n), n1=Number(input.n1);
  if(Number.isInteger(n)&&Number.isInteger(n1)&&n1>0&&n>n1)input.n2=n-n1;

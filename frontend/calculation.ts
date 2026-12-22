@@ -34,7 +34,6 @@ async function run(){
  if(button.disabled)return;
  editor.nextNavigation();
  commitAxleCount();
- syncDerivedStandard();
  inputIssuesRequested=true;
  const issues=collectInputIssues();
  if(issues.length){paintInputIssues(issues,true);return}

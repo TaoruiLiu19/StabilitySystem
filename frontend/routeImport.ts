@@ -78,10 +78,9 @@ routeImportFile.onchange=async ()=>{
 routeImportApply.onclick=()=>{
  const draft=routeImportDraft();
  if(!draft)return;
- editor.model.route_sections=draft.rows;
  invalidKeys.delete('route_sections');
  routeImportDialog.close();
- invalidate();
+ applyEdit({...editor.model,route_sections:draft.rows});
  render();
  showPageError(visibleFields(fields[page]).filter(field=>invalidKeys.has(field[0])));
  $(`[data-route-row="${draft.first}"][data-route-key="name"]`)?.focus();
