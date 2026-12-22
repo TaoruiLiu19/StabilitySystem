@@ -6,11 +6,11 @@ function showResult(){
  if(r.hydraulic){showHydraulicResult(r);return}
  const state=assessmentStyle(r.assessment.state);
  let metric=(label,key,unit)=>`<div class="metric" data-result-key="${esc(key)}">${label}<strong>${typeof r[key]==='number'?r[key].toFixed(2):'—'} ${unit}</strong></div>`;setVerdict(r.assessment);$('#result').innerHTML=`${assessmentHTML(r.assessment)}<div class="result-level ${state}"><small>稳定性评价</small><br><strong>${esc(r.level==='不足'?'稳定性不足':(r.level||'—')+' 级')}</strong><p>${esc(professionalText(r.level_desc))}</p></div>${r.lateral_ok===false?'<div class="warnings"><strong>当前道路横坡未满足计算条件，请检查运输条件并复核方案。</strong></div>':''}<div class="metrics">${metric('允许横坡','ak_deg','°')}${metric('允许横倾角','psik_deg','°')}${metric('给定横坡下实际ψ','actual_psi_deg','°')}${metric('β1','beta1_deg','°')}${metric('β2','beta2_deg','°')}${metric('组合重心高度','H_mm','mm')}${metric('几何稳定角','phi_deg','°')}${metric('塌点临界重心高度','Hp_mm','mm')}${metric('塌点后倾斜角','theta_deg','°')}</div>${r.beta_calibration_note?`<p class="axle-load-note">横坡倾角标定：${esc(professionalText(r.beta_calibration_note))}（口径：${esc(professionalText(r.lateral_beta_mode||'—'))}）</p>`:''}${r.actual_lateral?`<p class="axle-load-note">给定横坡下：α=${r.actual_lateral.alpha_deg?.toFixed(3)??'—'}°，β1=${r.actual_lateral.beta1_deg?.toFixed(3)??'—'}°，β2=${r.actual_lateral.beta2_deg?.toFixed(3)??'—'}°，ψ实际=${r.actual_lateral.psi_deg?.toFixed(3)??'—'}°，实际车板倾角（不含β0）=${r.actual_lateral.deck_tilt_deg?.toFixed(3)??'—'}°</p>`:''}<div class="collapse-result ${r.collapse_ok===true?'ok':'warn'}"><strong>塌点校核：${r.collapse_ok===true?'满足':r.collapse_ok===false?'不满足':'无法判定'}</strong><span>按 C 回路外端第 ${r.collapse_axle} 轴右侧限位假设计算。</span></div>${result.warnings.length?`<div class="warnings"><strong>计算提示</strong><ul>${result.warnings.map(w=>`<li>${esc(friendlyError(w).replace(/β1/g,'轮胎变形角').replace(/β2/g,'储能器倾斜角'))}</li>`).join('')}</ul></div>`:''}${beamOverview(r.structural)}<div class="result-advice">${(r.level_advice||[]).length?`<strong>控制建议</strong><ul>${r.level_advice.map(a=>`<li>${esc(professionalText(a))}</li>`).join('')}</ul>`:''}</div><div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`;$('#export-result').onclick=saveCalculationData;document.querySelectorAll<HTMLButtonElement>('#result [data-export]').forEach(b=>b.onclick=()=>exportFile(b))}
-function supportTable(supports: any[]): string {
+function supportTable(supports: BeamSupport[]): string {
  if(!supports?.length)return '';
  return `<div class="support-table"><table><caption>货物托架反力</caption><thead><tr><th scope="col">托架</th><th scope="col">距前端 / m</th><th scope="col">反力 / kN</th><th scope="col">间隙 / mm</th><th scope="col">状态</th></tr></thead><tbody>${supports.map((s,i)=>`<tr><th scope="row">${i+1}</th><td>${s.x_m.toFixed(3)}</td><td>${s.force_kN.toFixed(2)}</td><td>${s.gap_mm.toFixed(3)}</td><td>${s.force_kN>1e-6?'承载':s.gap_mm>1e-6?'脱空':'零载'}</td></tr>`).join('')}</tbody></table></div>`;
 }
-function circuitRating(hydraulic:any,group:string):number {
+function circuitRating(hydraulic:CircuitRating,group:string):number {
  return hydraulic.circuit_limits_kN?.[group]??hydraulic.limit_kN;
 }
 function hydraulicStabilityPanel(h:any): string {
@@ -19,7 +19,7 @@ function hydraulicStabilityPanel(h:any): string {
  const a=g.actual||{};
  const low=g.low_side||{};
  const side=g.side||{};
- const fmt=(v:any,n=2)=>typeof v==='number'?v.toFixed(n):'—';
+ const fmt=(v:unknown,n=2)=>typeof v==='number'?v.toFixed(n):'—';
  const limits=g.directional_limits;
  const directions=limits?['左','右'].map(key=>key+'坡 '+fmt(limits[key].ak_deg,4)+'°').join('，')+'。'+esc(g.slope_direction_basis):'';
  const psiActual=typeof a.psi_deg==='number'?`${a.psi_deg.toFixed(3)}°`:(a.state||'未求得');
@@ -94,7 +94,7 @@ function showHydraulicResult(r: any){
   openResultPanel('drawings',{kind:button.dataset.faultDrawing as DrawingKind,circuit:button.dataset.circuit});
  });
 }
-function axleLoadPanel(hydraulic:any):string{
+function axleLoadPanel(hydraulic:{states:Record<AxleLoadPhase,string>;axle_loads:AxleLoads}):string{
  const status=hydraulic.states.route==='支承范围外'?'支承范围外 · 无有效静载':'';
  return `<details class="axle-load-panel" data-export-scope>
   <summary>逐轴与逐悬架静载 <span>车货合计</span></summary>
@@ -118,11 +118,11 @@ function axleLoadTable(data:AxleLoads,phase:AxleLoadPhase):string{
    }).join('')}<td class="axle-load-total">${format(row[phase].force_kN)}</td></tr>`).join('')}</tbody>
   <tfoot><tr><th colspan="${data.columns_m.length+2}" scope="row">全车合计</th><td>${format(data.total_kN[phase])}</td></tr></tfoot></table>`;
 }
-function fourCircuitInputs(circuits: any[]): string {
+function fourCircuitInputs(circuits: CircuitSpring[]): string {
  return `<div class="support-table"><table><caption>多回路支承参数</caption><thead><tr><th scope="col">回路</th><th scope="col">整组刚度 / kN/mm</th><th scope="col">支承高度差 / mm</th></tr></thead><tbody>
  ${circuits.map(c=>`<tr><th scope="row">${esc(c.group)}</th><td>${c.stiffness_kN_mm.toFixed(3)}</td><td>${c.rest_offset_mm.toFixed(2)}</td></tr>`).join('')}</tbody></table></div>`;
 }
-function fourCircuitFailure(cases: any[],groups: string[]): string {
+function fourCircuitFailure(cases: FailureCase[],groups: string[]): string {
  return `<div class="support-table" id="fault-results"><table><caption>单回路失压后的剩余回路 · 单悬架载荷 / kN</caption><thead><tr><th scope="col">失压回路</th>${groups.map(group=>`<th scope="col">${esc(group)} 回路</th>`).join('')}<th scope="col">判定</th><th scope="col">图纸</th></tr></thead>
  <tbody>${cases.map(c=>`<tr><th scope="row">${esc(c.group)}</th>${groups.map(group=>`<td>${c.per_suspension_kN[group]?.toFixed(2)??'—'}</td>`).join('')}<td>${esc(c.state)}</td><td>${groups.length===4?faultDrawingButton('failure',c.group,'看筛查图'):'—'}</td></tr>`).join('')}</tbody></table></div>`;
 }
@@ -257,7 +257,7 @@ function settledSummary(group: string, s: any, expanded: boolean,counts:Record<s
   <p class="settled-export-status" role="status" data-export-status></p>
  </details>`;
 }
-function beamOverview(beam: any): string {
+function beamOverview(beam: BeamResult | undefined): string {
  if(!beam)return '';
  const checks=Object.values(beam.checks);
  const exceeded=checks.filter(value=>value===false).length;
@@ -272,8 +272,8 @@ $('#result').addEventListener('click',(event:MouseEvent)=>{
  const route=target.closest<HTMLButtonElement>('[data-route-drawing]');
  if(route)openResultPanel('drawings',{kind:'route_forces',section:Number(route.dataset.routeDrawing)});
 });
-function beamSummary(b: any): string {
- const check = (v: any) => v===null?'<span class="check na">未校核</span>':v?'<span class="check ok">✓ 满足</span>':'<span class="check bad">✗ 不满足</span>';
+function beamSummary(b: BeamResult): string {
+ const check = (v: boolean | null) => v===null?'<span class="check na">未校核</span>':v?'<span class="check ok">✓ 满足</span>':'<span class="check bad">✗ 不满足</span>';
  const extremes=b.extremes;
  const governingShear=extremes.shear.filter(entry=>Math.abs(Math.abs(entry.value)-b.shear_kN)<1e-8);
  const positions=(entries:BeamExtreme[],includeZero=false)=>{

@@ -59,3 +59,31 @@ type DrawingSpec = {
   kind:string; label:string; caption:string; desktop_stem:string; cad:boolean;
   scope:'base'|'road'|'fault'|'beam';
 };
+
+type BeamSupport = {x_m:number; force_kN:number; gap_mm:number};
+type BeamResult = {
+ shear_steps:{x:number;left_kN:number;right_kN:number}[];
+ curve:{x:number;moment:number;deflection:number;loaded_profile_mm:number}[];
+ extremes:{moment:BeamExtreme[];shear:BeamExtreme[];deflection:BeamExtreme[];loaded_profile?:BeamExtreme[]};
+ positive_moment_kNm:number;
+ negative_moment_kNm:number;
+ shear_kN:number;
+ deflection_mm:number;
+ checks:Record<'positive'|'negative'|'shear'|'deflection',boolean|null>;
+ supports:BeamSupport[];
+ rigidity_sections?:{start_m:number;end_m:number;ei_kNm2:number}[];
+};
+type CircuitRating = {limit_kN:number; circuit_limits_kN?:Record<string,number>};
+type CircuitSpring = {group:string; stiffness_kN_mm:number; rest_offset_mm:number};
+type FailureCase = {group:string; state:string; per_suspension_kN:Record<string,number>};
+type CalculationStep = {
+ sid:string; title:string; formula:string; substituted:string; value:number|null;
+ unit:string; note:string; level:string; block:string;
+};
+type CalculationResponse = {
+ results:Model & {structural?:BeamResult};
+ warnings:string[];
+ steps:CalculationStep[];
+ drawing_catalog:DrawingSpec[];
+};
+interface Window { pywebview?: {api?: ProjectBridge} }

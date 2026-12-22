@@ -2630,10 +2630,19 @@ function checkOpenedProject(data) {
         throw Error('请选择包含输入参数的稳行模型文件。');
     return data;
 }
+var ProjectSnapshots;
+(function (ProjectSnapshots) {
+    function forSave(input, pending) {
+        const snapshot = { ...calculationInput(structuredClone(input)), k1: FIXED_K1,
+            format: MODEL_FORMAT, schema_version: MODEL_VERSION, saved_at: new Date().toISOString() };
+        if (pending)
+            alignLayoutRows(snapshot);
+        return snapshot;
+    }
+    ProjectSnapshots.forSave = forSave;
+})(ProjectSnapshots || (ProjectSnapshots = {}));
 async function saveModel(saveAs = false) {
-    const snapshot = { ...calculationInput(structuredClone(model)), k1: FIXED_K1, format: MODEL_FORMAT, schema_version: MODEL_VERSION, saved_at: new Date().toISOString() };
-    if (axleCountPending)
-        alignLayoutRows(snapshot);
+    const snapshot = ProjectSnapshots.forSave(model, axleCountPending);
     const api = desktopProjects(), observed = editVersion;
     if (!api) {
         download(projectFileStem(snapshot) + '.stab_model', snapshot);
@@ -3968,6 +3977,28 @@ $('#practice-load').onclick = () => projectAction(async () => {
     displayProject({ ...structuredClone(item.model), training_case: item.name }, null);
     $('#field-case_name')?.focus();
 });
+function loadExamples() {
+    fetch('/api/examples').then(async (response) => {
+        const data = await response.json();
+        if (!response.ok || !Array.isArray(data) || !data.length)
+            throw Error(data.error || '未找到练习案例，请检查项目文件是否齐全。');
+        examples = data;
+        comparisonExample.append(...examples.map(example => {
+            const state = example.lesson?.preview?.state;
+            return new Option((example.lesson?.title || example.name) + (state ? ' · 预期' + state : ''), example.name);
+        }));
+        comparisonExample.hidden = false;
+        renderPracticeNotice();
+        if (practiceDialog.open)
+            renderPractice();
+        if (resultModel && result?.results && !$('#results-page').hidden)
+            renderPracticeResult(result.results);
+    }).catch(error => {
+        practiceError = error instanceof TypeError ? '无法读取练习案例。' : String(error.message);
+        if (practiceDialog.open)
+            renderPractice();
+    });
+}
 const basisDocs = (window.STABILITY_DOCS || []);
 let basisIndex = 0;
 let lastModalFocus = null;
@@ -4088,26 +4119,7 @@ $('#back-input').onclick = () => { $('#results-page').hidden = true; $('#input-p
 $('#calculate').onclick = run;
 replaceModel(normalizeModel(blankModel()));
 render();
-fetch('/api/examples').then(async (response) => {
-    const data = await response.json();
-    if (!response.ok || !Array.isArray(data) || !data.length)
-        throw Error(data.error || '未找到练习案例，请检查项目文件是否齐全。');
-    examples = data;
-    comparisonExample.append(...examples.map(example => {
-        const state = example.lesson?.preview?.state;
-        return new Option((example.lesson?.title || example.name) + (state ? ' · 预期' + state : ''), example.name);
-    }));
-    comparisonExample.hidden = false;
-    renderPracticeNotice();
-    if (practiceDialog.open)
-        renderPractice();
-    if (resultModel && result?.results && !$('#results-page').hidden)
-        renderPracticeResult(result.results);
-}).catch(error => {
-    practiceError = error instanceof TypeError ? '无法读取练习案例。' : String(error.message);
-    if (practiceDialog.open)
-        renderPractice();
-});
+loadExamples();
 // The same assessment rows are used by Word and the comparison service.
 function assessmentStyle(state) {
     return state === '不满足' ? 'fail' : state === '待核' ? 'warn' : state === '满足' ? 'ok' : 'off';

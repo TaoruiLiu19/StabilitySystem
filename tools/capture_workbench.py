@@ -30,6 +30,13 @@ def capture(page, folder):
     snap('process')
     page.click('#result-tab-drawings')
     page.wait_for_function("document.querySelector('#drawing-image').naturalWidth>0")
+    page.evaluate("""async () => {
+        await document.querySelector('#drawing-image').decode();
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }""")
+    blob = page.evaluate("""async () => Array.from(new Uint8Array(await
+        (await fetch(document.querySelector('#drawing-image').src)).arrayBuffer()))""")
+    (folder/'support.png').write_bytes(bytes(blob))
     snap('drawing')
     page.click('#zoom-in')
     assert page.evaluate('drawingScale') == 1.25
@@ -93,7 +100,80 @@ def delayed_actions(page, folder):
     }""")
     page.locator('#field-m1_t').wait_for()
     assert page.evaluate("changed && page===1 && !projectLocation && model.case_name==='等待保存时编辑'")
+    # A full repaint avoids cached fractional antialiasing on the sidebar after the modal closes.
+    page.mouse.move(0, 0)
+    page.set_viewport_size({'width':1440,'height':902})
+    page.set_viewport_size({'width':1440,'height':900})
+    page.wait_for_function("document.querySelector('#live-check').textContent.length>0")
+    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
     page.screenshot(path=str(folder/'recovered.png'), animations='disabled', caret='hide')
+
+
+def check_legacy(page, folder, archive):
+    """Drive the same bridge callbacks as the desktop with an isolated saved copy."""
+    from app.project_file import ProjectFile
+    from backend.review_archive import verify_review_archive
+    review = verify_review_archive(archive)
+    assert review['replay'] == 'match'
+    page.evaluate("""review => {
+        Object.assign(window.pywebview.api, {
+            verify_review: async () => review,
+            clear_project: async () => {},
+            clear_recovery: async () => null,
+            save_project: async data => {
+                window.savedCopy = data;
+                return {name:'copy.stab_model',path:'copy.stab_model'};
+            }
+        });
+        openReviewVerify();
+    }""", review)
+    page.click('#review-verify-choose')
+    page.locator('#review-verify-details').wait_for()
+    engine = '与导出时一致' if review['same_engine'] else '与导出时不同'
+    assert page.inner_text('#review-verify-engine') == engine
+    assert page.inner_text('#review-verify-replay') == '结果、步骤和提示均一致'
+    page.click('#review-verify-open')
+    page.click('#project-unsaved button[value=discard]')
+    page.wait_for_function("!projectBusy && !changed && !projectLocation")
+    assert page.evaluate("model.case_name") == review['model']['case_name']
+    # A historical value must survive opening, then be normalized only on explicit save.
+    page.evaluate("""() => displayProject({...model,k1:2,external_note:'保留'},null)""")
+    assert page.evaluate('model.k1') == 2
+    page.click('[data-page="7"]')
+    assert page.locator('#field-k1').input_value() == '3'
+    assert page.locator('#field-k1').evaluate('(e)=>e.readOnly')
+    page.keyboard.press('Control+s')
+    page.wait_for_function('!projectBusy && !!window.savedCopy')
+    saved = page.evaluate('window.savedCopy')
+    assert saved['k1'] == 3 and saved['external_note'] == '保留'
+    assert saved['training_case'] == review['model']['training_case']
+    path = folder/'copy.stab_model'
+    ProjectFile().save(saved, path)
+    assert ProjectFile().open(path) == saved
+    page.evaluate("() => {window.pywebview=undefined}")
+    page.click('#calculate')
+    page.locator('[data-result-key="ak_deg"]').first.wait_for()
+    with page.expect_download(timeout=60000) as event:
+        page.locator('#result [data-export="report"]').first.click()
+    event.value.save_as(folder/'report.docx')
+    from zipfile import ZipFile
+    with ZipFile(folder/'report.docx') as doc:
+        assert doc.testzip() is None and 'word/document.xml' in doc.namelist()
+
+
+def compare_capture(old, new):
+    from PIL import Image
+    for name in ('input', 'support', 'error', 'practice', 'result', 'process', 'drawing', 'recovered'):
+        with Image.open(old/(name+'.png')) as a, Image.open(new/(name+'.png')) as b:
+            if a.size != b.size or a.convert('RGBA').tobytes() != b.convert('RGBA').tobytes():
+                raise ValueError(f'{name} 截图不同')
+    assert (old/'environment.json').read_bytes() == (new/'environment.json').read_bytes()
+    a, b = (json.loads((p/'copy.stab_model').read_bytes()) for p in (old, new))
+    from datetime import datetime
+    for model in (a, b):
+        assert datetime.fromisoformat(model.pop('saved_at').replace('Z', '+00:00')).tzinfo
+    assert a == b
+    print('7 张截图与另存模型一致')
 
 
 def main():
@@ -103,16 +183,22 @@ def main():
     folder.mkdir(parents=True, exist_ok=True)
     with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, sync_playwright() as pw:
         Thread(target=server.serve_forever, daemon=True).start()
-        browser = pw.chromium.launch(channel='msedge', headless=True)
+        browser = pw.chromium.launch(channel='msedge', headless=True, args=['--disable-gpu', '--disable-partial-raster', '--disable-lcd-text', '--disable-skia-runtime-opts'])
         page = browser.new_page(viewport={'width': 1440, 'height': 900}, device_scale_factor=1)
         page.goto(f'http://127.0.0.1:{server.server_port}')
         environment = page.evaluate('({dpi:96*devicePixelRatio, width:innerWidth, height:innerHeight, font:getComputedStyle(document.body).fontFamily})')
         environment['browser'] = browser.version
         (folder/'environment.json').write_text(json.dumps(environment), encoding='utf-8')
-        capture(page, folder)
-        delayed_actions(page, folder)
-        browser.close()
-        server.shutdown()
+        try:
+            capture(page, folder)
+            delayed_actions(page, folder)
+            if len(sys.argv) > 3:
+                check_legacy(page, folder, Path(sys.argv[3]))
+            if len(sys.argv) > 4:
+                compare_capture(Path(sys.argv[4]), folder)
+        finally:
+            browser.close()
+            server.shutdown()
 
 
 if __name__ == '__main__':

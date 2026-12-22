@@ -12,7 +12,7 @@ const recoveryDialog=document.querySelector<HTMLDialogElement>('#project-recover
 let recoveryItems:RecoveryItem[]=[],selectedRecovery='',recoveryLoading=false;
 let verifiedReview:ReviewVerification|null=null;
 function desktopProjects():ProjectBridge|undefined {
- const api=(window as any).pywebview?.api;
+ const api=window.pywebview?.api;
  return typeof api?.open_project==='function'?api:undefined;
 }
 function paintProjectState(message='',error=false){
@@ -52,7 +52,7 @@ function clearActiveRecovery(){
   if(response?.error)throw Error(response.error);
  },'无法清理上次的自动草稿。');
 }
-function checkOpenedProject(data:any):Model {
+function checkOpenedProject(data:Model):Model {
  if(!data||Array.isArray(data)||typeof data!=='object')throw Error('模型格式无效');
  if(data.format&&data.format!==MODEL_FORMAT)throw Error('请选择稳行模型文件');
  const raw=data.schema_version??1, version=Number(raw);
@@ -61,9 +61,17 @@ function checkOpenedProject(data:any):Model {
  if(data.format!==MODEL_FORMAT&&!legacyProjectKeys.some(key=>Object.prototype.hasOwnProperty.call(data,key)))throw Error('请选择包含输入参数的稳行模型文件。');
  return data;
 }
+namespace ProjectSnapshots {
+  export function forSave(input:Model, pending:boolean) {
+    const snapshot={...calculationInput(structuredClone(input)), k1:FIXED_K1,
+      format:MODEL_FORMAT, schema_version:MODEL_VERSION, saved_at:new Date().toISOString()};
+    if(pending) alignLayoutRows(snapshot);
+    return snapshot;
+  }
+}
+
 async function saveModel(saveAs=false):Promise<boolean>{
- const snapshot={...calculationInput(structuredClone(model)),k1:FIXED_K1,format:MODEL_FORMAT,schema_version:MODEL_VERSION,saved_at:new Date().toISOString()};
- if(axleCountPending)alignLayoutRows(snapshot);
+ const snapshot=ProjectSnapshots.forSave(model, axleCountPending);
  const api=desktopProjects(), observed=editVersion;
  if(!api){
   download(projectFileStem(snapshot)+'.stab_model',snapshot);

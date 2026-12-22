@@ -1,5 +1,5 @@
 function drawingSpec(kind: string): DrawingSpec|undefined {
-  return (result?.drawing_catalog as DrawingSpec[]|undefined)?.find(entry=>entry.kind===kind);
+  return result?.drawing_catalog?.find(entry=>entry.kind===kind);
 }
 let drawingKind: DrawingKind = 'support', drawingCircuit='', drawingSection=0;
 let drawingUrls: Record<string,string> = {}, drawingToken=0;
@@ -12,8 +12,8 @@ const retryDrawing=document.querySelector<HTMLButtonElement>('#retry-drawing')!;
 function drawingGroups(kind: DrawingKind): string[] {
  const hydraulic=result?.results.hydraulic;
  if(!hydraulic)return [];
- if(kind==='failure')return hydraulic.failure_cases.map((c:any)=>c.group);
- if(kind==='collapse'||kind==='settled')return hydraulic.collapse.map((c:any)=>c.group);
+ if(kind==='failure')return hydraulic.failure_cases.map((c:{group:string})=>c.group);
+ if(kind==='collapse'||kind==='settled')return hydraulic.collapse.map((c:{group:string})=>c.group);
  return [];
 }
 function drawingKey(kind: DrawingKind, circuit: string, section: number): string {return `${kind}:${circuit}:${section}`}
@@ -70,7 +70,7 @@ async function showDrawing(kind: DrawingKind, snapshot: Model, token: number,
   drawingCircuitSelect.value=selectedCircuit;
   drawingRouteSelect.parentElement!.hidden=!routeSections.length;
   drawingRouteSelect.replaceChildren(new Option('给定坡面','0'),
-   ...routeSections.map((row:any,index:number)=>new Option(row.name,String(index+1))));
+   ...routeSections.map((row:{name:string},index:number)=>new Option(row.name,String(index+1))));
   drawingRouteSelect.value=String(selectedSection);
   resetView();
   document.querySelectorAll<HTMLButtonElement>('[data-drawing]').forEach(button=>{
@@ -116,7 +116,7 @@ function prepareDrawings(){
   $('[data-drawing="route_forces"]').hidden=!loss?.road_loads && !loss?.route_sections?.sections?.length;
   $('[data-drawing="collapse"]').hidden=!loss?.collapse.length;
   $('[data-drawing="failure"]').hidden=!loss?.failure_cases.length;
-  $('[data-drawing="settled"]').hidden=!loss?.collapse.some((entry:any)=>entry.settled?.support_m);
+  $('[data-drawing="settled"]').hidden=!loss?.collapse.some((entry:{settled?:{support_m?:unknown}})=>entry.settled?.support_m);
   document.querySelectorAll<HTMLButtonElement>('[data-drawing]').forEach(button=>{
     const spec=drawingSpec(button.dataset.drawing!);
     if(spec)button.textContent=spec.label;

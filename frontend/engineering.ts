@@ -18,11 +18,7 @@ function clearEngineering(){
 function beamRegions(entry:BeamExtreme):[number,number][]{
  return entry.regions_m??[[entry.x_m,entry.x_m]];
 }
-function beamSectionDetails(beam: {
- shear_steps:{x:number;left_kN:number;right_kN:number}[];
- curve:{x:number;moment:number;deflection:number;loaded_profile_mm:number}[];
- extremes:{deflection:BeamExtreme[];loaded_profile?:BeamExtreme[]};
-}): string {
+function beamSectionDetails(beam: BeamResult): string {
  const points=new Map(beam.curve.map(point=>[point.x,point]));
  const display=(value:number)=>(Math.abs(value)<.0005?0:value).toFixed(3);
  const controlPoints=new Set([...beam.extremes.deflection,...beam.extremes.loaded_profile??[]].flatMap(beamRegions).flat());
@@ -47,7 +43,7 @@ function beamSectionDetails(beam: {
   </div><p class="engineering-export-status" role="status" data-export-status></p>
  </details>`;
 }
-function renderEngineering(snapshot: Model, current: number, structural: any){
+function renderEngineering(snapshot: Model, current: number, structural: BeamResult | undefined){
  clearEngineering();
  const content=document.querySelector<HTMLElement>('#engineering-content')!;
  if(!structural){content.innerHTML='<div class="engineering-empty"><strong>尚未计算车架受力</strong><p>返回参数页，在“挂车受力与变形”中启用计算，填写货物支点和车架刚度后重新计算。</p></div>';return}
