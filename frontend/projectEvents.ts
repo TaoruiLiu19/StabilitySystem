@@ -75,12 +75,21 @@ $('#file').onchange=e=>{
    if(await confirmProjectChange('打开其他模型'))await installCopy(data);
  });
 };
-(window as any).requestProjectClose=async():Promise<boolean>=>{
+(window as any).requestProjectClose=async(nativeClose=false):Promise<boolean>=>{
  if(editor.projectBusy)return false;
  let allowed=false;
  await projectAction(async()=>{
-  allowed=await confirmProjectChange('关闭工作台');
-  if(allowed)await clearActiveRecovery();
+  const version=editor.editVersion;
+  if(!await confirmProjectChange('关闭工作台'))return;
+  await clearActiveRecovery();
+  if(version!==editor.editVersion){
+   scheduleRecovery();
+   paintProjectState('关闭期间出现新修改，已取消关闭。');
+   return;
+  }
+  // No more edits between returning permission and native destruction.
+  if(nativeClose)document.body.inert=true;
+  allowed=true;
  });
  return allowed;
 };

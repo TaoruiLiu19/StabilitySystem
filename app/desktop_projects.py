@@ -330,7 +330,7 @@ class DesktopProjects:
         try:
             self._check_origin()
             if self._active_window().evaluate_js(
-                'Promise.resolve().then(() => window.requestProjectClose())',
+                'Promise.resolve().then(() => window.requestProjectClose(true))',
                 callback=self._receive_close_decision,
             ):
                 return

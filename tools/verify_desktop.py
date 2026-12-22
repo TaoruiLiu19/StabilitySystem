@@ -146,6 +146,35 @@ class DesktopAcceptance:
                      "document.querySelector('#result [data-result-key=ak_deg] strong')?.textContent"
                      f"==={json.dumps(expected)}", f"{lesson_name} 允许横坡与练习基准 {expected} 不一致")
 
+    def check_close_edit(self):
+        """Delay draft cleanup and intercept only the final window destruction."""
+        from tools.verify_delivery import require
+        js = self.window.evaluate_js
+        js("""(()=>{
+            const api=window.pywebview.api, clear=api.clear_recovery;
+            api.clear_recovery=async()=>{
+                api.clear_recovery=clear;
+                await new Promise(resolve=>window.releaseClear=resolve);
+                return clear();
+            };return true;
+        })()""")
+        with patch.object(self.api, '_answer_close') as decision:
+            require(self.api._on_closing() is False, '关闭请求没有等待页面决定')
+            self.wait_js("typeof window.releaseClear==='function'", '没有进入草稿清理')
+            self.fill('#field-case_name','late-edit')
+            js("window.releaseClear();true")
+            self.wait_for(lambda:decision.called,'没有收到关闭决定')
+            decision.assert_called_once_with(False)
+        self.api._answer_close(False)
+        require(js("editor.changed && editor.model.case_name==='late-edit'"), '关闭期间的新输入丢失')
+        self.wait_for(lambda:any(json.loads(p.read_bytes())['model']['case_name']=='late-edit'
+                                 for p in (self.folder/'recovery').glob('*.json')), '没有保留新输入的草稿')
+        self.click('#new-model')
+        self.wait_js('projectDialog.open','新输入未要求保存')
+        self.click('#project-unsaved button[value=discard]')
+        self.wait_js('!editor.projectBusy && !editor.changed','验收工程未清空')
+        print('通过 · WebView2 关闭期间继续编辑会取消关闭并保存草稿',flush=True)
+
     def check_reload_save(self):
         """Keep the native bridge alive while replacing the real WebView2 document."""
         from tools.verify_delivery import require
@@ -182,6 +211,7 @@ class DesktopAcceptance:
                      '桌面桥接未加载')
         require(js("!document.querySelector('#input-page').hidden"), '桌面启动后未进入参数页')
         self.check_reload_save()
+        self.check_close_edit()
         if '--reload-only' in sys.argv:
             return
         self.click('#next')
