@@ -52,7 +52,6 @@ class StabilitySolver:
     # =================================================================
     def _geometry(self):
         p = self.p
-        L = self.log
 
         m1 = U.t2kg(p["m1_t"])
         m2 = U.t2kg(p["m2_t"])
@@ -71,16 +70,7 @@ class StabilitySolver:
         H = Ha - H0
         self.Ha, self.H = Ha, H
 
-        L.add("3-1", "车货组合重心距地面高度 Ha",
-              "Ha = (m1·g·H1 + m2·g·H2) / (m1·g + m2·g)",
-              f"({p['m1_t']}×9.8×{H1:.12g} + {p['m2_t']}×9.8×{H2:.12g}) / "
-              f"({p['m1_t']}×9.8 + {p['m2_t']}×9.8) ≈ {Ha:.6f} m",
-              round(Ha * 1000, 1), "mm", block="重心与几何")
-        L.add("3-2", "组合重心距稳定面高 H",
-              "H = Ha − H0",
-              f"{Ha*1000:.1f} − {H0*1000:.1f}",
-              round(H * 1000, 1), "mm", block="重心与几何")
-
+        self._log_heights(H1, H2, H0, Ha, H)
         # 风载作用点（默认取重心高度，允许用户覆盖）
         Hw = p.get("Hw_m")
         if Hw is None:
@@ -96,6 +86,36 @@ class StabilitySolver:
         self.xg = U.mm2m(p.get("xg_mm", 0.0))
         self.yg = U.mm2m(p.get("yg_mm", 0.0))
 
+        self._support_points()
+        self.R["mg_kN"] = self.mg / 1000.0
+        self.xA, self.yA = self.A
+        self.xB, self.yB = self.B
+        self.xC, self.yC = self.C
+        self.a_m, self.b_m, self.n = p["a_m"], p["b_m"], int(p["n"])
+        self.n1, self.n2 = int(p["n1"]), int(p["n2"])
+        self.mode = p["mode"]
+
+        self.R.update({"Ha_mm": Ha * 1000, "H_mm": H * 1000, "Hw_mm": Hw * 1000,
+                       "xA_mm": self.xA * 1000, "yA_mm": self.yA * 1000,
+                       "xB_mm": self.xB * 1000, "yB_mm": self.yB * 1000,
+                       "xC_mm": self.xC * 1000, "yC_mm": self.yC * 1000,
+                       "xg_mm": self.xg * 1000, "yg_mm": self.yg * 1000,
+                       "mode": self.mode})
+
+    def _log_heights(self, H1, H2, H0, Ha, H):
+        p, L = self.p, self.log
+        L.add("3-1", "车货组合重心距地面高度 Ha",
+              "Ha = (m1·g·H1 + m2·g·H2) / (m1·g + m2·g)",
+              f"({p['m1_t']}×9.8×{H1:.12g} + {p['m2_t']}×9.8×{H2:.12g}) / "
+              f"({p['m1_t']}×9.8 + {p['m2_t']}×9.8) ≈ {Ha:.6f} m",
+              round(Ha * 1000, 1), "mm", block="重心与几何")
+        L.add("3-2", "组合重心距稳定面高 H",
+              "H = Ha − H0",
+              f"{Ha*1000:.1f} − {H0*1000:.1f}",
+              round(H * 1000, 1), "mm", block="重心与几何")
+
+    def _support_points(self):
+        p, L = self.p, self.log
         # 编点合力位置
         if p.get("manual_points"):
             mp = p["manual_points"]
@@ -120,21 +140,6 @@ class StabilitySolver:
                   f"C({self.C[0]*1000:.0f}, {self.C[1]*1000:.0f})  [mm]",
                   None, "", block="重心与几何",
                   note="算法已验证：复现例3-1/例3-3，并与式(3-34)的 n·a/3、−n·a/6 吻合")
-
-        self.R["mg_kN"] = self.mg / 1000.0
-        self.xA, self.yA = self.A
-        self.xB, self.yB = self.B
-        self.xC, self.yC = self.C
-        self.a_m, self.b_m, self.n = p["a_m"], p["b_m"], int(p["n"])
-        self.n1, self.n2 = int(p["n1"]), int(p["n2"])
-        self.mode = p["mode"]
-
-        self.R.update({"Ha_mm": Ha * 1000, "H_mm": H * 1000, "Hw_mm": Hw * 1000,
-                       "xA_mm": self.xA * 1000, "yA_mm": self.yA * 1000,
-                       "xB_mm": self.xB * 1000, "yB_mm": self.yB * 1000,
-                       "xC_mm": self.xC * 1000, "yC_mm": self.yC * 1000,
-                       "xg_mm": self.xg * 1000, "yg_mm": self.yg * 1000,
-                       "mode": self.mode})
 
     # =================================================================
     # 2. 环境载荷：风（式3-15）、制动（式3-16、3-17）
@@ -353,17 +358,18 @@ class StabilitySolver:
                      round(math.degrees(angle), 2), "°", block="横向稳定性", note=basis)
 
     def _lateral(self):
-        p = self.p
-        L = self.log
-        mg, H = self.mg, self.H
-        xA, yA = self.xA, self.yA
-        xB, yB = self.xB, self.yB
-        xC, yC = self.xC, self.yC
         Fw, Hw, Fj = self.Fw, self.Hw, self.Fj
-        k1 = p["k1"]
-        k2 = p["k2"]
-        kc = p["kc"]
+        strict, generic, beta1, beta2 = self._overturn_limit(Fw, Hw, Fj)
+        self._overload_limit(Fw, Hw, Fj, strict, generic, beta1, beta2)
+        main, ak, psik = self._controlling_limit(strict, generic, beta1, beta2)
+        alpha, actual, ok = self._check_cross_slope(strict, generic, ak)
+        self._lateral_results(strict, generic, main, ak, psik, alpha, actual, ok)
 
+    def _overturn_limit(self, Fw, Hw, Fj):
+        p, L = self.p, self.log
+        mg, H, k1 = self.mg, self.H, p["k1"]
+        xA, yA = self.xA, self.yA
+        xC, yC = self.xC, self.yC
         # ---------- 分支一：倾覆失稳 ----------
         tg, use_Fj, why = self._branch_gamma("overturn")
         Fj_u = Fj if use_Fj else 0.0
@@ -388,7 +394,6 @@ class StabilitySolver:
         if strict:
             self._beta1_for(Rc1, "倾覆临界状态，仅供对照")
             overturn = generic['branches']['overturn']
-            overload = generic['branches']['overload']
             beta1, beta2 = overturn['beta1'], overturn['beta2']
         else:
             beta1 = self._beta1_for(Rc1, "倾覆临界状态")
@@ -408,7 +413,17 @@ class StabilitySolver:
               round(math.degrees(psi1), 2), "°", block="横向稳定性")
         self._allowable_step("3-25", 1, "倾覆", k1, psi1, beta1, beta2, ak1, strict)
         self.psi1, self.ak1 = psi1, ak1
+        return strict, generic, beta1, beta2
 
+    def _overload_limit(self, Fw, Hw, Fj, strict, generic, beta1, beta2):
+        p = self.p
+        L = self.log
+        mg, H = self.mg, self.H
+        xA, yA = self.xA, self.yA
+        xB, yB = self.xB, self.yB
+        xC, yC = self.xC, self.yC
+        k2 = p["k2"]
+        kc = p["kc"]
         # ---------- 分支二：悬架超载失稳 ----------
         Nmax = U.kN2N(p["Nmax_kN"])
         Rc2 = self.n2 * kc * Nmax / 2.0
@@ -439,6 +454,7 @@ class StabilitySolver:
         num2 = Rb2 * (yB - yA) + Rc2 * (yC - yA) + mg * yA - Fw * Hw
         psi2 = math.atan(num2 / (mg * H))
         if strict:
+            overload = generic['branches']['overload']
             psi2, ak2 = overload['psi_crit'], overload['alpha']
             beta1, beta2 = overload['beta1'], overload['beta2']
         else:
@@ -453,24 +469,20 @@ class StabilitySolver:
         self._allowable_step("3-29", 2, "悬架超载", k2, psi2, beta1, beta2, ak2, strict)
         self.psi2, self.ak2 = psi2, ak2
 
+    def _controlling_limit(self, strict, generic, beta1, beta2):
+        L, mg = self.log, self.mg
+        ak1, ak2 = self.ak1, self.ak2
+        Rc1, Rb2, Rc2 = self.Rc1, self.Rb2, self.Rc2
         # ---------- 合成 ----------
         if strict:
+            overturn, overload = generic['branches']['overturn'], generic['branches']['overload']
             reactions = overload['reactions']
             valid2 = overload['valid']
             main = generic['main_mode']
             control = generic['branches'][generic['main_branch_key']]
             ak, beta1, beta2 = control['alpha'], control['beta1'], control['beta2']
             note = f"严格口径，{main}控制，按允许横坡下两侧反力差与位移差求解"
-            summary = []
-            for label, branch in (("倾覆", overturn), ("超载", overload)):
-                summary.append(f"{label}目标 {branch['target_deg']:.6f}°，反算 {branch['forward_deg']:.6f}°，"
-                               f"差值 {branch['difference_deg']:.2e}°，迭代 {branch['iterations']} 次，"
-                               f"反算残差 {branch['residual_deg']:.2e}°")
-            L.add("3-25/3-29", "严格口径联立求解与反算复核",
-                  "ψ目标 = (ψ临界 − β0)/k + β0，ψ反算 = αk + β1 + β2 + β0",
-                  "；".join(summary), block="横向稳定性",
-                  note="；".join(b['diagnostic'] for b in (overturn, overload) if b['diagnostic']),
-                  level="warn" if any(b['diagnostic'] for b in (overturn, overload)) else "info")
+            self._log_strict_checks(overturn, overload)
         else:
             reactions = {'A': mg-Rb2-Rc2, 'B': Rb2, 'C': Rc2}
             valid2 = min(reactions.values()) >= -1e-6
@@ -492,7 +504,24 @@ class StabilitySolver:
               f"{math.degrees(ak):.6f} + {math.degrees(beta1):.6f} + {math.degrees(beta2):.6f}",
               round(math.degrees(psik), 6), "°", block="横向稳定性", note=note,
               level="info" if strict else "warn")
+        return main, ak, psik
 
+    def _log_strict_checks(self, overturn, overload):
+        L = self.log
+        summary = []
+        for label, branch in (("倾覆", overturn), ("超载", overload)):
+            summary.append(f"{label}目标 {branch['target_deg']:.6f}°，反算 {branch['forward_deg']:.6f}°，"
+                           f"差值 {branch['difference_deg']:.2e}°，迭代 {branch['iterations']} 次，"
+                           f"反算残差 {branch['residual_deg']:.2e}°")
+        L.add("3-25/3-29", "严格口径联立求解与反算复核",
+              "ψ目标 = (ψ临界 − β0)/k + β0，ψ反算 = αk + β1 + β2 + β0",
+              "；".join(summary), block="横向稳定性",
+              note="；".join(b['diagnostic'] for b in (overturn, overload) if b['diagnostic']),
+              level="warn" if any(b['diagnostic'] for b in (overturn, overload)) else "info")
+
+    def _check_cross_slope(self, strict, generic, ak):
+        p, L = self.p, self.log
+        Fw, Hw, Fj = self.Fw, self.Hw, self.Fj
         # ---------- 校核 ----------
         alpha = math.atan(abs(U.pct2tan(p["tan_alpha_pct"])))
         actual = generic['actual'] if strict else self._actual_tilt(Fw, Hw, Fj)
@@ -511,7 +540,12 @@ class StabilitySolver:
               None, "", block="校核与评价",
               note="合格" if ok else ("不合格：道路横坡超过允许横坡" if not within else actual['state']),
               level="ok" if ok else "danger")
+        return alpha, actual, ok
 
+    def _lateral_results(self, strict, generic, main, ak, psik, alpha, actual, ok):
+        L, p = self.log, self.p
+        psi1, psi2, ak1, ak2 = self.psi1, self.psi2, self.ak1, self.ak2
+        Rc1, Rc2, Rb2 = self.Rc1, self.Rc2, self.Rb2
         self.ak, self.psik, self.alpha = ak, psik, alpha
         calibration = CAL.calibration_summary(p)
         self.R.update({
@@ -639,6 +673,16 @@ class StabilitySolver:
                     f"RC={Rc_1/1000:.1f} kN），该失效形式不成立，结果不参与取值"),
               level="info" if valid1 else "warn")
 
+        gk2, valid2 = self._longitudinal_overload(Fj, k2)
+        self._directional_grades(Fj, k1, k2)
+        self.gk1, self.gk2 = gk1, gk2
+        self.R.update({"gk1_deg": math.degrees(gk1), "gk2_deg": math.degrees(gk2),
+                       "gk1_valid": valid1, "gk2_valid": valid2})
+
+    def _longitudinal_overload(self, Fj, k2):
+        L, mg, H = self.log, self.mg, self.H
+        xA, xB, xC = self.xA, self.xB, self.xC
+        yB, yC = self.yB, self.yC
         # ---- 超载分支：Rc = n2·kc·Nmax/2 ----
         Rc2 = self.Rc2
         Rb2 = -Rc2 * yC / yB if abs(yB) > 1e-9 else 0.0
@@ -660,6 +704,11 @@ class StabilitySolver:
                     f"结果不参与取值"),
               level="info" if valid2 else "warn")
 
+        return gk2, valid2
+
+    def _directional_grades(self, Fj, k1, k2):
+        p, L = self.p, self.log
+        xA, xB, H, mg, Rc2 = self.xA, self.xB, self.H, self.mg, self.Rc2
         # The textbook branches refer to the BC side only. Compute both edges
         # for positive uphill grade using x_eff = xg + H*(Fj/mg - tan(gamma)).
         left,right = sorted((xA,xB))
@@ -692,16 +741,11 @@ class StabilitySolver:
               note="两端分别取不利制动状态。非正边界表示水平已无余量。" + ("满足" if ok else "不满足"),
               level="ok" if ok else "danger")
 
-        self.gk1, self.gk2 = gk1, gk2
-        self.R.update({"gk1_deg": math.degrees(gk1), "gk2_deg": math.degrees(gk2),
-                       "gk1_valid": valid1, "gk2_valid": valid2})
-
     # =================================================================
     # 6. 极限侧风校核（式3-35）
     # =================================================================
     def _wind_limit(self):
         p = self.p
-        L = self.log
         mg, H = self.mg, self.H
         xA, xC, yC = self.xA, self.xC, self.yC
         den = (xA - xC)
@@ -727,6 +771,14 @@ class StabilitySolver:
                 Rc,Fw_crit = textbook,legacy
         self.R["wind_balance_kN"] = (equilibrium*yC - mg*H*math.tan(inner))/self.Hw/1000/p["k1"]
         allow = Fw_crit / p["k1"]
+        self._log_wind_limit(Rc, Fw_crit, allow)
+        self.Fw_crit, self.Fw_allow = Fw_crit, allow
+        self.R.update({"Fw_crit_kN": Fw_crit / 1000.0,
+                       "Fw_allow_kN": allow / 1000.0,
+                       "wind_ok": self.Fw <= allow})
+
+    def _log_wind_limit(self, Rc, Fw_crit, allow):
+        p, L = self.p, self.log
         L.add("3-35", "失稳临界风力 Fw（停车抗风）",
               "Rc = m·g·(xA ± xg)/(xA − xC)，对照式 3-23 与停车原式，取有效较小风力；"
               "Fw = [ Rc·yC − m·g·H·tan(|α| + β1 + β2 + β0) ] / Hw",
@@ -738,10 +790,6 @@ class StabilitySolver:
               note=f"实际风力 {self.Fw/1000:.2f} kN "
                    f"{'≤' if self.Fw <= allow else '>'} 允许值 → "
                    f"{'满足' if self.Fw <= allow else '不满足'}")
-        self.Fw_crit, self.Fw_allow = Fw_crit, allow
-        self.R.update({"Fw_crit_kN": Fw_crit / 1000.0,
-                       "Fw_allow_kN": allow / 1000.0,
-                       "wind_ok": self.Fw <= allow})
 
     # =================================================================
     # 7. 塌点稳定性
