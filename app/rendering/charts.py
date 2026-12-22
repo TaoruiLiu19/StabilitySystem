@@ -14,6 +14,7 @@ import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch, Polygon as MplPolygon
 
+from .drawing_data import centre_m, standard_points_m
 from config import CHART_DPI, EXPORT_DPI, g
 from ..drawing_catalog import DRAWINGS_BY_KIND
 from ..core.suspension_rating import hydraulic_ratings, suspension_rating
@@ -185,13 +186,10 @@ def draw_stability_3d(p, R, save_path="stability_3d.png", dpi=CHART_DPI):
         return sx, sy
 
     b = p["b_m"]
-    A = (R["xA_mm"] / 1000.0, R["yA_mm"] / 1000.0)
-    B = (R["xB_mm"] / 1000.0, R["yB_mm"] / 1000.0)
-    C = (R["xC_mm"] / 1000.0, R["yC_mm"] / 1000.0)
+    A, B, C = standard_points_m(R).values()
     H = R["H_mm"] / 1000.0
     Hw = R["Hw_mm"] / 1000.0
-    xg = R["xg_mm"] / 1000.0
-    yg = R["yg_mm"] / 1000.0
+    xg, yg = centre_m(R)
 
     # ---- 支承平面（蓝色）----
     tri = [proj(A[0], A[1], 0.0), proj(B[0], B[1], 0.0), proj(C[0], C[1], 0.0)]

@@ -7,6 +7,7 @@ import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.patches import Polygon
 
+from .drawing_data import centre_m, circuit_points_m, standard_points_m
 from config import CHART_DPI
 from ..core.plane import convex_hull
 
@@ -62,10 +63,10 @@ def _angle(value):
 def draw_geometry(result, path, dpi=CHART_DPI):
     """Render a dedicated geometry sheet without reusing the suspension-assignment CAD."""
     h = result.get('hydraulic')
-    reference = (result['xg_mm']/1000, result['yg_mm']/1000)
+    reference = centre_m(result)
     current = None
     if h is not None:
-        named = {c['group']: (c['x_m'], c['y_m']) for c in h['circuits']}
+        named = circuit_points_m(h)
         hull = [tuple(point) for point in h['footprint_m']]
         height = h['height_m']
         projection = (h.get('projected_x_m'), h.get('projected_y_m'))
@@ -73,7 +74,7 @@ def draw_geometry(result, path, dpi=CHART_DPI):
             current = projection
         reference_edge, _ = _least_edge(hull, reference)
     else:
-        named = {key: (result[f'x{key}_mm']/1000, result[f'y{key}_mm']/1000) for key in 'ABC'}
+        named = standard_points_m(result)
         hull = convex_hull(named.values())
         height = result['H_mm']/1000
         reference_edge = tuple(named[key] for key in result['critical_edge'])
