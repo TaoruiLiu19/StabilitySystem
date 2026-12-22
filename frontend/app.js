@@ -1135,12 +1135,18 @@ function normalizeModel(input) {
     // Leave missing values on the wire so the solver records their source.
     if (m.k1 != null && m.k1 !== '') {
         const raw = m.k1;
-        const decimal = typeof raw === 'string' ? raw.trim().replace(/(?<=\d)_(?=\d)/g, '') : raw;
+        const decimal = typeof raw === 'string' ? raw.trim()
+            .replace(/[０-９]/g, d => String(d.charCodeAt(0) - 0xff10))
+            .replace(/(?<=\d)_(?=\d)/g, '') : raw;
         if (!(typeof decimal === 'number' || (typeof decimal === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(decimal)))
             || !Number.isFinite(Number(decimal)) || Number(decimal) < 1)
             throw new Error('原模型的 k1 无效，请检查模型文件。');
-        if (typeof raw === 'string' && raw.includes('_'))
+        if (typeof raw === 'string' && raw.trim() !== decimal)
             m.k1 = decimal;
+    }
+    for (const key of ['beta1_mode', 'eval_boundary']) {
+        if (key in m && !['严格口径', '原书口径'].includes(m[key]))
+            throw Error('计算口径无效');
     }
     // Older forms also wrote placeholders for controls outside the selected layout.
     const standard = standardInput({ ...m, twin_trailer_enabled: m.twin_trailer_enabled === true });
@@ -1199,7 +1205,7 @@ function calculationInput(input = editor.model) {
     syncDerivedStandard(snapshot);
     if (standardInput(snapshot) && !('acc_on' in snapshot))
         snapshot.acc_on = false;
-    if (standardInput(snapshot) && String(snapshot.yg_mm ?? '').trim() === '')
+    if (standardInput(snapshot) && (snapshot.yg_mm == null || snapshot.yg_mm === ''))
         snapshot.yg_mm = '0';
     return snapshot;
 }
@@ -2794,7 +2800,17 @@ async function projectAction(work) {
     }
 }
 function prepareProject(input) {
-    return normalizeModel(checkOpenedProject(input));
+    const prepared = normalizeModel(checkOpenedProject(input));
+    // Only compare a supplied value on import. During live editing n2 is derived.
+    if (standardInput(prepared)) {
+        const n2 = input.n2;
+        if (n2 != null && n2 !== '' && prepared.n2 !== undefined &&
+            (!['number', 'string'].includes(typeof n2) || Number(n2) !== prepared.n2))
+            throw Error('编点轴数 n1 + n2 必须等于总轴数 n');
+        if (input.yg_mm != null && !['number', 'string'].includes(typeof input.yg_mm))
+            throw Error('yg_mm 请填写有效数字');
+    }
+    return prepared;
 }
 function displayProject(input, location, recovered) {
     installProject(prepareProject(input), location, recovered);

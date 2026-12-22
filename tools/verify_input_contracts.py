@@ -188,6 +188,22 @@ class BrowserInputs(unittest.TestCase):
                 return ['beta1_mode','eval_boundary'].filter(k=>k in saved)
             }"""), [])
 
+    def test_import_does_not_silently_repair(self):
+        for key,value in [('beta1_mode',''),('eval_boundary',None),('n2',222),('n2',True),('yg_mm',[])]:
+            with self.subTest(key=key):
+                model = dict(load('例3-1'), **{key:value})
+                with self.assertRaises(ValueError):
+                    calculate(model)
+                rejected = self.page.evaluate("""m=>{
+                    try{displayProject(m,null);return false}catch(e){return true}
+                }""", model)
+                self.assertTrue(rejected)
+        model = dict(load('例3-1'), k1='３')
+        basis = self.page.evaluate("""async m=>{
+            displayProject(m,null);await run();return editor.result.results.calculation_basis
+        }""",model)
+        self.assertEqual(basis, calculate(model)['results']['calculation_basis'])
+
     def test_invalid_values(self):
         for key, value in [('k1', []), ('k1', '  '), ('k1', '0x2'), ('k1', False),
                            ('acc_on', 1), ('beam_enabled', 1), ('manual', 'false'),

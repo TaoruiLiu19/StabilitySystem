@@ -109,7 +109,17 @@ async function projectAction(work:()=>Promise<void>){
  try{await editor.projectAction(work)}catch(error){paintProjectState(friendlyError(error.message),true)}
 }
 function prepareProject(input:Model){
- return normalizeModel(checkOpenedProject(input));
+ const prepared=normalizeModel(checkOpenedProject(input));
+ // Only compare a supplied value on import. During live editing n2 is derived.
+ if(standardInput(prepared)){
+  const n2=input.n2;
+  if(n2!=null&&n2!==''&&prepared.n2!==undefined&&
+     (!['number','string'].includes(typeof n2)||Number(n2)!==prepared.n2))
+   throw Error('编点轴数 n1 + n2 必须等于总轴数 n');
+  if(input.yg_mm!=null&&!['number','string'].includes(typeof input.yg_mm))
+   throw Error('yg_mm 请填写有效数字');
+ }
+ return prepared;
 }
 function displayProject(input:Model,location:ProjectLocation|null,recovered?:RecoveryRecord){
  installProject(prepareProject(input),location,recovered);

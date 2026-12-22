@@ -67,11 +67,16 @@ function normalizeModel(input: Model): Model {
   // Leave missing values on the wire so the solver records their source.
   if(m.k1!=null && m.k1!==''){
     const raw=m.k1;
-    const decimal=typeof raw==='string' ? raw.trim().replace(/(?<=\d)_(?=\d)/g,'') : raw;
+    const decimal=typeof raw==='string' ? raw.trim()
+      .replace(/[０-９]/g,d=>String(d.charCodeAt(0)-0xff10))
+      .replace(/(?<=\d)_(?=\d)/g,'') : raw;
     if(!(typeof decimal==='number'||(typeof decimal==='string'&&/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(decimal)))
        ||!Number.isFinite(Number(decimal))||Number(decimal)<1)
       throw new Error('原模型的 k1 无效，请检查模型文件。');
-    if(typeof raw==='string' && raw.includes('_'))m.k1=decimal;
+    if(typeof raw==='string' && raw.trim()!==decimal)m.k1=decimal;
+  }
+  for(const key of ['beta1_mode','eval_boundary']){
+    if(key in m&&!['严格口径','原书口径'].includes(m[key]))throw Error('计算口径无效');
   }
   // Older forms also wrote placeholders for controls outside the selected layout.
   const standard=standardInput({...m,twin_trailer_enabled:m.twin_trailer_enabled===true});
@@ -113,6 +118,6 @@ function calculationInput(input:Model=editor.model):Model{
  const snapshot={...input};
  syncDerivedStandard(snapshot);
  if(standardInput(snapshot)&&!('acc_on' in snapshot))snapshot.acc_on=false;
- if(standardInput(snapshot)&&String(snapshot.yg_mm??'').trim()==='')snapshot.yg_mm='0';
+ if(standardInput(snapshot)&&(snapshot.yg_mm==null||snapshot.yg_mm===''))snapshot.yg_mm='0';
  return snapshot;
 }
