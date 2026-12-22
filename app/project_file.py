@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 import os
 from tempfile import NamedTemporaryFile
+from types import EllipsisType
 from config import K1
 
 
@@ -160,7 +161,7 @@ class ProjectFile:
         self.path,self._digest = path,sha256(raw).digest()
         return model
 
-    def save(self, model, location=None, *, selected_digest=...):
+    def save(self, model, location=None, *, selected_digest: bytes | None | EllipsisType = ...):
         model = project_snapshot(model)
         path = Path(location).resolve() if location is not None else self.path
         if path is None:
