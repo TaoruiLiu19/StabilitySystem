@@ -21,7 +21,7 @@ def state_base():
         'm1_t': 80, 'm2_t': 20, 'd_m': 1.5, 'hg_m': 2, 'H2_m': 1, 'H0_m': 0.5,
         'n': 4, 'a_m': 1.5, 'xg_mm': 0, 'yg_mm': 0,
         'q_tyre': 4, 'Kp_mm_per_kN': 1.25, 'tyre_rated_kN': 45, 'acc_on': False,
-        'suspension_limit_kN': 130, 'eps_pct': 10, 'k1': 2, 'k2': 1, 'kc': 1.15,
+        'suspension_limit_kN': 130, 'eps_pct': 10, 'k1': 3, 'k2': 1, 'kc': 1.15,
         'beta1_mode': '严格口径', 'eval_boundary': '原书口径',
         'tan_gamma_pct': 3, 'tan_alpha_pct': 3,
         'cargo_L': 12, 'cargo_W': 6, 'cargo_H': 4, 'shape': '矩形（箱体、变压器等）',

@@ -5,6 +5,8 @@ from pathlib import Path
 import json
 import math
 import sqlite3
+import threading
+import time
 from uuid import uuid4
 
 from .core.calibration import CURVE_KEYS, parse_calibration
@@ -31,6 +33,7 @@ LEGACY_VEHICLE_KEYS = frozenset(('vehicle_name','column_count','a_m','b_m','d_m'
                                 'q_tyre','case_vehicle_source'))
 VEHICLE_BASE_KEYS = ('n','a_m','m2_t','d_m','H2_m','H0_m')
 LEGACY_TITLE_SUFFIX = '｜旧库参考'
+_SCHEMA_LOCK = threading.Lock()
 
 
 def _legacy_reference(row):
@@ -59,12 +62,30 @@ class Library:
 
     def _connect(self):
         self.directory.mkdir(parents=True,exist_ok=True)
-        db = sqlite3.connect(self.directory/'library.sqlite3')
-        db.row_factory = sqlite3.Row
-        db.execute("""CREATE TABLE IF NOT EXISTS records (
-                   id TEXT PRIMARY KEY, kind TEXT, title TEXT, revision TEXT, created TEXT,
-                   training INTEGER, details TEXT, payload TEXT)""")
-        return db
+        path = self.directory/'library.sqlite3'
+        for attempt in range(20):
+            db = None
+            try:
+                # Serialize connection setup and the initial schema write:
+                # on Windows two connections racing to create/open a brand-new
+                # sqlite file can make one fail with "readonly database".
+                with _SCHEMA_LOCK:
+                    if not path.exists():
+                        path.touch()
+                    db = sqlite3.connect(path)
+                    db.row_factory = sqlite3.Row
+                    db.execute("""CREATE TABLE IF NOT EXISTS records (
+                               id TEXT PRIMARY KEY, kind TEXT, title TEXT, revision TEXT, created TEXT,
+                               training INTEGER, details TEXT, payload TEXT)""")
+                return db
+            except (sqlite3.OperationalError, PermissionError) as exc:
+                if db is not None:
+                    db.close()
+                message = str(exc).lower()
+                if attempt == 19 or ('readonly' not in message and 'locked' not in message
+                                     and not isinstance(exc, PermissionError)):
+                    raise
+                time.sleep(0.02 * (attempt + 1))
 
     @staticmethod
     def _seed_vehicle_references(db):
@@ -94,7 +115,8 @@ class Library:
 
     def list(self):
         with closing(self._connect()) as db:
-            self._seed_vehicle_references(db)
+            with _SCHEMA_LOCK:
+                self._seed_vehicle_references(db)
             rows = db.execute("""SELECT id,kind,title,revision,created,training,details,payload
                                  FROM records ORDER BY rowid DESC""")
             records = []

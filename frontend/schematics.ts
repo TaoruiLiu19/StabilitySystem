@@ -422,7 +422,7 @@ function renderBeamSchematic(m: SchModel, problems?: Set<string>): string {
         const pos = Number(token.trim().split(/[:：]/)[0]);
         if (!Number.isFinite(pos) || pos < 0 || pos > L) continue;
         const bxPos = x0 + pos * sx;
-        brackets += `<path d="M${schR(bxPos)} ${yB + 4}l-5 10h10z" fill="#fff" stroke="#2b7482" stroke-width="1.1"/>`;
+        brackets += `<path d="M${schR(bxPos - 6)} ${yB - 3}L${schR(bxPos)} ${yB - 13}L${schR(bxPos + 6)} ${yB - 3}Z" fill="#fff" stroke="#2b7482" stroke-width="1.1" stroke-linejoin="round"/>`;
       }
       if (brackets) s += schPart('beam_extra_supports', brackets, problems);
     }
@@ -431,10 +431,10 @@ function renderBeamSchematic(m: SchModel, problems?: Set<string>): string {
     const rearAnchor = xR < 86 ? 'start' : xR > 274 ? 'end' : 'middle';
     const rearX = rearAnchor === 'start' ? 20 : rearAnchor === 'end' ? 340 : xR;
     s += schPart('beam_front_m',
-      `<path d="M${schR(xF)} ${yB + 3}l-9 14h18z" fill="#b9e0dc" stroke="#2b7482" stroke-width="1.2" stroke-linejoin="round"/><path class="s-dim" d="M${schR(xF - 12)} ${yB + 17}h24"/>`
+      `<path d="M${schR(xF - 9)} ${yB - 3}L${schR(xF)} ${yB - 17}L${schR(xF + 9)} ${yB - 3}Z" fill="#b9e0dc" stroke="#2b7482" stroke-width="1.2" stroke-linejoin="round"/>`
       + schPill(frontX, 179, `前货物支点 ${schVal(m, 'beam_front_m', 2, ' m')}`, {fs: 10, anchor: frontAnchor}), problems);
     s += schPart('beam_rear_m',
-      `<path d="M${schR(xR)} ${yB + 3}l-9 14h18z" fill="#b9e0dc" stroke="#2b7482" stroke-width="1.2" stroke-linejoin="round"/><path class="s-dim" d="M${schR(xR - 12)} ${yB + 17}h24"/>`
+      `<path d="M${schR(xR - 9)} ${yB - 3}L${schR(xR)} ${yB - 17}L${schR(xR + 9)} ${yB - 3}Z" fill="#b9e0dc" stroke="#2b7482" stroke-width="1.2" stroke-linejoin="round"/>`
       + schPill(rearX, 179, `后货物支点 ${schVal(m, 'beam_rear_m', 2, ' m')}`, {fs: 10, anchor: rearAnchor}), problems);
   } else {
     s += schPart('beam_front_m',

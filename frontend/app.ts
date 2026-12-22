@@ -525,6 +525,18 @@ function pageHint(group: Group, count: number): string {
   if(explicitLayout()&&group===fields[7])return '<div class="page-hint"><strong>坡度方向</strong><p>下坡朝前或朝右时填正数，朝后或朝左时填负数。水平填 0。</p></div>';
   return '';
 }
+function adhesionReferenceHTML(): string {
+ return `<details class="adhesion-ref"><summary>道路附着系数参考取值</summary>`
+  +`<table><caption>按实际路面与轮胎状态参考取值，仅作录入辅助</caption><thead><tr><th>路面与状态</th><th>参考 μ</th></tr></thead><tbody>`
+  +`<tr><td>干燥、清洁的沥青或混凝土路面</td><td>0.70～0.90</td></tr>`
+  +`<tr><td>潮湿的沥青或混凝土路面</td><td>0.40～0.65</td></tr>`
+  +`<tr><td>湿滑、泥泞或有浮浆路面</td><td>0.25～0.40</td></tr>`
+  +`<tr><td>压实积雪路面</td><td>0.15～0.30</td></tr>`
+  +`<tr><td>结冰路面</td><td>0.08～0.20</td></tr>`
+  +`<tr><td>油污、浮冰或极低附着</td><td>按实测或专项评估</td></tr>`
+  +`</tbody></table>`
+  +`<p>参考值不是规范限值：正式校核应取项目实测或经核定的路面资料，并核对轮胎规格、磨损和干湿状态。未实测时留空（当前工况）或填「-」（路段表），软件只显示附着需求并列为待核。</p></details>`;
+}
 function fieldHTML([key,label,type,extra,help]: Field): string {
   const readOnly=!explicitLayout()&&(key==='n2'||key==='yg_mm');
   let value=model[key]??(key==='column_count'?'2纵列':key==='beam_enabled'?false:'');
@@ -541,12 +553,15 @@ function fieldHTML([key,label,type,extra,help]: Field): string {
   if(type==='route-section-list')return routeSectionsHTML(label);
   if(type==='beam-zones')return beamZonesHTML(label);
   if(!explicitLayout()&&['tan_alpha_pct','tan_gamma_pct'].includes(key))extra='标准三点按双向最不利幅值核对，正负同值。';
-  if(key==='k1'||key==='k2')extra='输入不小于 1 的安全系数。';
+  if(key==='k1')extra='输入不小于 1 的安全系数；倾覆安全系数按原大件系统 [n] 取 3。';
+  if(key==='k2')extra='输入不小于 1 的安全系数。';
   if(key==='beta1_mode')help='严格口径按控制横坡下的反力差与变形差迭代。历史参考口径沿用临界反力取值，仅供对照；可在「轮胎与储能器」中录入实测曲线。';
   if(key==='yg_mm' && explicitLayout())extra='以两侧最外纵列中心的中线为零，向右为正。';
+  if(key==='mu_road'||key==='route_adhesion')extra='按实际路面和干湿/冰雪状态填写；正式校核取实测或经核定的资料。未实测可留空（或填「-」），软件只显示附着需求并列为待核。';
   let input=type==='select'?`<select id="field-${key}" data-key="${key}">${!(extra as string[]).includes(String(value))?'<option value="">请选择</option>':''}${(extra as string[]).map(v=>`<option value="${esc(v)}" ${String(v)===String(value)?'selected':''}>${esc(professionalText(v))}</option>`).join('')}</select>`:type==='bool'?`<select id="field-${key}" data-key="${key}">${typeof value!=='boolean'?'<option value="">请选择</option>':''}<option value="true" ${value===true?'selected':''}>启用</option><option value="false" ${value!==true?'selected':''}>关闭</option></select>`:`<input id="field-${key}" data-key="${key}" type="${type==='text'||type==='date'?type:'number'}" ${type!=='text'&&type!=='date'?'step="any"':''} value="${esc(value)}" ${readOnly?'readonly':''}>`;
   const reset=readOnly&&key==='yg_mm'&&Number(value)!==0?'<button type="button" class="text-button" data-reset-standard-offset>确认设为 0</button>':'';
-  return `<div class="field${invalidKeys.has(key)?' invalid':''}" data-field="${key}"><label for="field-${key}">${esc(label)} ${!['select','bool','text','date'].includes(type)&&type?' · '+esc(type):''}</label>${input}${(typeof extra==='string'||help)?`<small>${esc(help || String(extra))}</small>`:''}${reset}</div>`;
+  const adhesionRef=key==='mu_road'||key==='route_adhesion'?adhesionReferenceHTML():'';
+  return `<div class="field${invalidKeys.has(key)?' invalid':''}" data-field="${key}"><label for="field-${key}">${esc(label)} ${!['select','bool','text','date'].includes(type)&&type?' · '+esc(type):''}</label>${input}${(typeof extra==='string'||help)?`<small>${esc(help || String(extra))}</small>`:''}${adhesionRef}${reset}</div>`;
 }
 function suspensionState(value: unknown): string {
  return typeof value==='string'&&value.length===1&&(usableCircuits()+'-').includes(value)?value:'?';

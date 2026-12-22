@@ -39,7 +39,7 @@ class ServiceTests(unittest.TestCase):
         self.assertTrue(evidence.items()<=params['case'].items())
         doc = Document(io.BytesIO(render(changed,'report')))
         summary = [[cell.text for cell in row.cells] for row in doc.tables[0].rows]
-        self.assertEqual(summary[1],['给定横坡','给定 +5.00%（+2.86°），允许 2.57°','不合格'])
+        self.assertEqual(summary[1],['给定横坡','给定 +5.00%（+2.86°），允许 1.04°','不合格'])
         self.assertIn('方案 QA-03 Rev.2',[paragraph.text for paragraph in doc.paragraphs])
         sources = {row.cells[0].text:row.cells[1].text for row in doc.tables[1].rows}
         self.assertEqual(sources['车辆与限值资料'],evidence['case_vehicle_source'])
@@ -104,7 +104,7 @@ class ServiceTests(unittest.TestCase):
                 self.assertEqual(model['training_case'],name)
                 self.assertTrue(lesson['steps'] and lesson['checks'] and lesson['basis'])
                 self.assertTrue(lesson['preview']['topic'].strip() and lesson['preview']['reason'].strip())
-                self.assertIn(lesson['preview']['state'], ('满足', '不满足'))
+                self.assertIn(lesson['preview']['state'], ('满足', '不满足', '待核'))
                 verify_lesson(lesson,calculate(model)['results'])
 
     def test_structural_calculation_is_part_of_shared_service(self):

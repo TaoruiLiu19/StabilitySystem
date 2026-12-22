@@ -1,5 +1,8 @@
 """Golden-sample regression against the textbook worked examples.
 
+倾覆安全系数 k1 按原大件系统判据 [n]=3 取值（教材例 3-3 原用 k1=2），
+因此 αk1、αk、ψk 与教材印刷值不同，其余中间量仍与教材一致。
+
 这些数值来自《公路大件运输技术》第三、四章例题，是参考项目"大件系统"
 要求的"黄金样本回归"做法：把典型工况（含边界、超限、临界）固化为带
 数值断言的基线，任何算法改动都必须在此通过，防止"新算法更先进但不被认可"。
@@ -28,7 +31,7 @@ BASE = {
     "Mj_kNm": 11.917, "mu_road": 0.85, "r_m": 0.368,
     "tan_gamma_pct": 5.0, "tan_alpha_pct": 5.0,
     "wind_level": 6, "terrain": "A", "shape": "圆形截面（化工反应器、油罐等）",
-    "eps_pct": 20.0, "k1": 2.0, "k2": 1.0, "kc": 1.15,
+    "eps_pct": 20.0, "k1": 3.0, "k2": 1.0, "kc": 1.15,
     "xg_mm": 300.0, "yg_mm": 0.0,
     "dmin_m": 1.0, "s_tyre_m": 0.03,
     "mode": "三点·一点在前两点在后",
@@ -84,7 +87,7 @@ class GoldenSampleTests(unittest.TestCase):
         self.assertClose(r["beta2_deg"], 1.85, 0.02, "β2 储能器")
         self.assertClose(r["beta0_deg"], 0.93, 0.02, "β0 装载误差")
         self.assertClose(r["psi1_deg"], 5.41, 0.02, "等效横倾角 ψ")
-        self.assertClose(r["ak1_deg"], -0.7, 0.05, "允许横坡 αk1")
+        self.assertClose(r["ak1_deg"], -1.4408, 0.02, "允许横坡 αk1（k1=3）")
         self.assertLess(r["ak1_deg"], 0, "初算应判不稳定")
 
     def test_example_3_3_after_measures(self):
@@ -94,13 +97,13 @@ class GoldenSampleTests(unittest.TestCase):
         self.assertClose(r["beta1_deg"], 2.02, 0.02, "β1 轮胎变形")
         self.assertClose(r["beta2_deg"], 0.0, 0.01, "β2 储能器")
         self.assertClose(r["psi1_deg"], 10.09, 0.05, "等效横倾角 ψ")
-        self.assertClose(r["ak1_deg"], 2.56, 0.02, "允许横坡 αk1")
+        self.assertClose(r["ak1_deg"], 1.039, 0.02, "允许横坡 αk1（k1=3）")
         self.assertClose(r["Rc2_kN"], 1656.0, 0.5, "超载 C 点合力 Rc")
         self.assertClose(r["Rb2_kN"], 609.34, 1.0, "超载 B 点合力 Rb")
         self.assertClose(r["psi2_deg"], 6.55, 0.05, "超载 ψ")
         self.assertClose(r["ak2_deg"], 3.6, 0.05, "允许横坡 αk2")
-        self.assertClose(r["ak_deg"], 2.56, 0.02, "允许横坡 αk")
-        self.assertClose(r["psik_deg"], 4.58, 0.02, "车体允许横倾角 ψk")
+        self.assertClose(r["ak_deg"], 1.039, 0.02, "允许横坡 αk（k1=3）")
+        self.assertClose(r["psik_deg"], 3.0548, 0.02, "车体允许横倾角 ψk（k1=3）")
         self.assertEqual(r["level"], "Ⅰ2")
 
     def test_beam_symmetric_analytical(self):
