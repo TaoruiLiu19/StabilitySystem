@@ -1,6 +1,6 @@
 """Parse partial project dictionaries into solver inputs without changing the source."""
 import math
-from typing import TypedDict
+from typing import TypedDict, cast
 from .hydraulic_layout import HydraulicLayout, circuit_groups
 from .collapse_contact import parse_mechanical_stops
 from .route_loads import parse_route_loads
@@ -36,17 +36,156 @@ CURVE_REPLACES = {
 }
 
 
+RawNumber = int | float | str | None
+
+
 class ModelInput(TypedDict, total=False):
     """Partial form. Unknown keys remain on the original mapping during round trips."""
-    k1: object
-    acc_on: object
-    explicit_layout: object
-    beam_enabled: object
+    format: str
     training_case: str
     schema_version: int
+    saved_at: str
+    case_name: str
+    case_date: str
+    case_author: str
+    case_section: str
+    case_revision: str
+    case_cargo_source: str
+    case_vehicle_source: str
+    case_road_source: str
+    vehicle_name: str
+    vehicle_reference_kind: str
+    vehicle_reference_training: bool
+
+    manual: bool
+    explicit_layout: bool
+    twin_trailer_enabled: bool
+    acc_on: bool
+    beam_enabled: bool
+    collapse_enabled: bool
+    route_loads_enabled: bool
+    trailer_outline_enabled: bool
+    mode: str
+    shape: str
+    terrain: str
+    beta1_mode: str
+    eval_boundary: str
+    route_wind_mode: str
+    column_count: str | int
+    circuit_count: str | int
+    wind_level: str | int
+
+    m1_t: RawNumber
+    cargo_L: RawNumber
+    cargo_W: RawNumber
+    cargo_H: RawNumber
+    hg_m: RawNumber
+    m2_t: RawNumber
+    d_m: RawNumber
+    H2_m: RawNumber
+    H0_m: RawNumber
+    a_m: RawNumber
+    b_m: RawNumber
+    Nmax_kN: RawNumber
+    dmin_m: RawNumber
+    s_tyre_m: RawNumber
+    Mj_kNm: RawNumber
+    mu_road: RawNumber
+    r_m: RawNumber
+    tan_gamma_pct: RawNumber
+    tan_alpha_pct: RawNumber
+    xg_mm: RawNumber
+    yg_mm: RawNumber
+    n: RawNumber
+    n1: RawNumber
+    n2: RawNumber
+    mp_xA: RawNumber
+    mp_yA: RawNumber
+    mp_xB: RawNumber
+    mp_yB: RawNumber
+    mp_xC: RawNumber
+    mp_yC: RawNumber
+    trailer_front_overhang_m: RawNumber
+    trailer_rear_overhang_m: RawNumber
+    trailer_outline_width_m: RawNumber
+
+    eps_pct: RawNumber
+    k1: RawNumber
+    k2: RawNumber
+    kc: RawNumber
+    q_tyre: RawNumber
+    Kp_mm_per_kN: RawNumber
+    tyre_rated_kN: RawNumber
+    p0_MPa: RawNumber
+    V0_L: RawNumber
+    D_mm: RawNumber
+    hyd_c: RawNumber
+    hyd_lambda: RawNumber
+    i_acc: RawNumber
+    tyre_curve: str | list | tuple
+    hydraulic_pressure_curve: str | list | tuple
+    accumulator_pv_curve: str | list | tuple
+
+    suspension_limit_kN: RawNumber
+    collapse_gap_mm: RawNumber
+    collapse_stop_limit_kN: RawNumber
+    collapse_stop_stiffness_kN_mm: RawNumber
+    twin_clear_gap_m: RawNumber
+    twin_coupling_roll_kNm_per_deg: RawNumber
+    twin_coupling_vertical_kN_mm: RawNumber
+    twin_deck_height_mm: RawNumber
+    twin_left_track_m: RawNumber
+    twin_load_share_left: RawNumber
+    twin_right_track_m: RawNumber
+    twin_traction_force_kN: RawNumber
+    column_gaps_m: str | list
+    suspension_grid: list[str]
+    circuit_springs: dict
+    circuit_suspension_limits_kN: dict
+    hydraulic_interconnects: str | list
+    collapse_stop_grid: list
+    collapse_stop_properties: list
+
+    route_adhesion: RawNumber
+    route_brake_mps2: RawNumber
+    route_wind_height_m: RawNumber
+    route_wind_kN: RawNumber
+    route_wind_area_m2: RawNumber
+    route_wind_shape: str
+    route_wind_terrain: str
+    route_wind_level: str | int
+    route_sections: list[dict]
+    beam_camber_mm: RawNumber
+    beam_cargo_xg_mm: RawNumber
+    beam_deflection_limit: RawNumber
+    beam_e_mpa: RawNumber
+    beam_front_m: RawNumber
+    beam_i_mm4: RawNumber
+    beam_negative_limit: RawNumber
+    beam_positive_limit: RawNumber
+    beam_rear_m: RawNumber
+    beam_reinforcement_ei: RawNumber
+    beam_reinforcement_front_m: RawNumber
+    beam_reinforcement_rear_m: RawNumber
+    beam_shear_limit: RawNumber
+    beam_extra_supports: str | list
+    beam_reinforcements: list[dict]
 
 
-class GradingParameters(TypedDict):
+class _OptionalGrading(TypedDict, total=False):
+    original_k1: float
+    p0_MPa: float
+    V0_L: float
+    D_mm: float
+    hyd_c: float
+    hyd_lambda: float
+    i_acc: int
+
+
+class GradingParameters(_OptionalGrading):
+    q_tyre: int
+    Kp_mm_per_kN: float
+    tyre_rated_kN: float
     k1: float
     k2: float
     kc: float
@@ -57,7 +196,7 @@ class GradingParameters(TypedDict):
     defaulted_keys: list[str]
 
 
-class SolverParameters(GradingParameters, total=False):
+class _CommonParameters(GradingParameters):
     n: int
     a_m: float
     xg_mm: float
@@ -67,9 +206,39 @@ class SolverParameters(GradingParameters, total=False):
     H0_m: float
     tan_alpha_pct: float
     tan_gamma_pct: float
-    hydraulic_layout: HydraulicLayout
+    hg_m: float
+    d_m: float
+    H2_m: float
+    trailer_outline_mm: tuple[float, float, float, float] | None
     case: dict
-    original_k1: float
+
+
+class SolverParameters(_CommonParameters, total=False):
+    """Layout-specific fields and optional environment inputs."""
+    hydraulic_layout: HydraulicLayout
+    n1: int
+    n2: int
+    mode: str
+    shape: str
+    terrain: str
+    wind_level: int
+    manual_points: dict[str, float] | None
+    cargo_L: float
+    cargo_W: float
+    cargo_H: float
+    b_m: float
+    Nmax_kN: float
+    dmin_m: float
+    s_tyre_m: float
+    Mj_kNm: float
+    mu_road: float
+    r_m: float
+    suspension_limit_kN: float
+    circuit_limits_kN: dict[str, float]
+    mechanical_stops: dict | None
+    route_loads: dict | None
+    route_sections: list[dict]
+    _grading_enabled: bool
 
 
 def _number(raw):
@@ -170,7 +339,7 @@ def _grading_parameters(model: ModelInput, *, explicit: bool) -> GradingParamete
     switches = {key: model.get(key, default) for key, default in SWITCH_DEFAULTS.items()}
     if any(value not in ('原书口径', '严格口径') for value in switches.values()):
         raise ValueError('计算口径无效')
-    p = dict(acc_on=enabled, switches=switches, calibration=CAL.parse_calibration(model))
+    p: dict = dict(acc_on=enabled, switches=switches, calibration=CAL.parse_calibration(model))
     defaults = [key for key in (*SWITCH_DEFAULTS, 'acc_on') if key not in model]
     for key in (*GRADING_DEFAULTS, *(ACCUMULATOR_FIELDS if enabled else ())):
         raw = model.get(key)
@@ -199,7 +368,7 @@ def _grading_parameters(model: ModelInput, *, explicit: bool) -> GradingParamete
             value = int(value)
         p[key] = value
     p['defaulted_keys'] = defaults
-    return p
+    return cast(GradingParameters, p)
 
 
 def calculation_basis(p):
@@ -219,14 +388,14 @@ def parse_model(model: ModelInput) -> SolverParameters:
     columns = _explicit_columns(model)
     if columns is not None:
         return parse_hydraulic_model(model, columns)
-    p = _grading_parameters(model, explicit=False)
+    p: dict = dict(_grading_parameters(model, explicit=False))
     _read_standard_dimensions(model, p)
     _validate_standard_geometry(model, p)
     p['wind_level'] = _wind_level(model.get('wind_level'))
     p['manual_points'] = _manual_support_points(model, p['b_m']) if model.get('manual') else None
     p['trailer_outline_mm'] = _trailer_outline(model, p['n'], p['a_m'], p['b_m'])
     p['case'] = _case_metadata(model)
-    return p
+    return cast(SolverParameters, p)
 
 
 def _read_standard_dimensions(model, p):
@@ -312,7 +481,7 @@ def _manual_support_points(model, spacing):
 
 
 def parse_hydraulic_model(model: ModelInput, columns: int) -> SolverParameters:
-    p = {key: _hydraulic_number(model, key, label) for key, label in HYDRAULIC_LABELS.items()}
+    p: dict = {key: _hydraulic_number(model, key, label) for key, label in HYDRAULIC_LABELS.items()}
     if p['H0_m'] < 0:
         raise ValueError('稳定面离地高度不能为负数')
     p['n'], p['a_m'] = _layout_dimensions(model)
@@ -331,7 +500,7 @@ def parse_hydraulic_model(model: ModelInput, columns: int) -> SolverParameters:
     _read_optional_environment(model, p)
     p['_grading_enabled'] = True
     p['case'] = _case_metadata(model)
-    return p
+    return cast(SolverParameters, p)
 
 
 def _read_optional_environment(model, p):

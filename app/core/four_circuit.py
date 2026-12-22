@@ -59,7 +59,7 @@ class FourCircuitEquilibrium:
         null_vector[remainder] = 1.
         return cls(points,counts,springs,basis,null_vector)
 
-    def shares(self, x, y, normal, *, compression_only=True):
+    def shares(self, x: float, y: float, normal: float, *, compression_only: bool = True) -> dict[str, float]:
         """Return reaction fractions using the given normal load in kN.
 
         The equilibrium equations leave one unknown reaction. Compatibility

@@ -60,6 +60,8 @@ class _Support:
 
 
 class MultiCircuitEquilibrium:
+    last_state: dict | None
+
     def __init__(self, points, counts, springs, pressure_groups=None,
                  trailer_of=None, coupling=None, coupling_points=None):
         self.points = dict(points)
@@ -204,7 +206,7 @@ class MultiCircuitEquilibrium:
                     fractions[key] = force * (self.counts[key] / s.count) / normal if normal else 0.0
         return fractions
 
-    def shares(self, x, y, normal, *, compression_only=True):
+    def shares(self, x: float, y: float, normal: float, *, compression_only: bool = True) -> dict[str, float]:
         return self._shares_excluding(x, y, normal, compression_only=compression_only)
 
     def shares_without(self, failed, x, y, normal):

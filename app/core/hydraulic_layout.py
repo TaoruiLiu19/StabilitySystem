@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import math
 import re
-from typing import Mapping, Protocol
+from typing import Mapping, Protocol, cast
 
 from config import g
 from .calcstep import CalcLog
@@ -112,7 +112,7 @@ class HydraulicLayout:
             for j, group in enumerate(row):
                 yield self.station_x[i], self.column_y[j], group
 
-    def equilibrium(self) -> Equilibrium:
+    def equilibrium(self) -> 'LayoutEquilibrium':
         if self.springs:
             keys = 'ABCDEF' if len(self.springs) == 6 else 'ABCD'
         else:
@@ -160,7 +160,8 @@ class ThreeCircuitEquilibrium:
             pts = '，'.join(f"{key}({self.points[key][0]:.3f}, {self.points[key][1]:.3f}) m，{self.counts[key]} 架" for key in 'ABC')
             raise ValueError(f'悬架布置：三个回路的合力点共线或重合（{pts}）。请检查三纵列中间列分配：可把中间列全部固定给 B 或 C、停用部分悬架，或使 A 与 B/C 纵向错开后再计算')
 
-    def shares(self, x, y, normal=None, *, compression_only=True):
+    def shares(self, x: float, y: float, normal: float | None = None, *,
+               compression_only: bool = True) -> dict[str, float]:
         """Signed normal-force fractions; negative marks a lost support."""
         a, b, c = (self.points[group] for group in 'ABC')
         return dict(zip('ABC', triangle_shares(a,b,c,(x,y))))
@@ -174,6 +175,9 @@ class ThreeCircuitEquilibrium:
             t = min(1., max(0., (ap[0] * d[0] + ap[1] * d[1]) / (d[0]**2 + d[1]**2)))
             result[group] = math.hypot(ap[0] - t*d[0], ap[1] - t*d[1])
         return result
+
+
+LayoutEquilibrium = ThreeCircuitEquilibrium | FourCircuitEquilibrium | MultiCircuitEquilibrium
 
 
 def _axle_loads(layout, circuits, states, weight, normal, limit):
@@ -314,14 +318,15 @@ class LoadCase:
     def solve(cls, eq: Equilibrium, x, y, force):
         shares = eq.shares(x, y, force)
         # The next solve overwrites the twin trailer's relative displacement.
-        twin = dict(eq.last_state) if getattr(eq, 'last_state', None) else None
+        state = getattr(eq, 'last_state', None)
+        twin = dict(state) if state else None
         return cls(x, y, force, shares, twin)
 
 
 @dataclass(frozen=True, slots=True)
 class StaticContext:
     layout: HydraulicLayout
-    eq: Equilibrium
+    eq: LayoutEquilibrium
     mass: float
     height: float
     slope: tuple[float, float]
@@ -401,6 +406,7 @@ def _support_results(ctx: StaticContext) -> SupportResults:
     minimum_margin = polygon_margin(footprint,(x,y))
     minimum_angle = math.degrees(math.atan2(minimum_margin,height)) if minimum_margin>=0 else None
     circuits = []
+    springs = cast(FourCircuitEquilibrium | MultiCircuitEquilibrium, eq).springs if layout.springs else None
     for key in eq.points:
         cx, cy = eq.points[key]
         count = eq.counts[key]
@@ -408,8 +414,8 @@ def _support_results(ctx: StaticContext) -> SupportResults:
                          'level_kN': level[key] * weight, 'route_kN': route[key] * normal,
                          'level_per_suspension_kN': level[key] * weight / count,
                          'route_per_suspension_kN': route[key] * normal / count,
-                         'stiffness_kN_mm': eq.springs[key].stiffness_kN_mm if layout.springs else None,
-                         'rest_offset_mm': eq.springs[key].rest_offset_mm if layout.springs else None})
+                         'stiffness_kN_mm': springs[key].stiffness_kN_mm if springs else None,
+                         'rest_offset_mm': springs[key].rest_offset_mm if springs else None})
     geometry = _geometric_boundaries(eq.points,footprint,(x,y),height)
     states = {}
     for label, shares, force, point in (('level',level,weight,(x,y)),('route',route,normal,(projected_x,projected_y))):
@@ -438,7 +444,7 @@ def _loss_cases(p, ctx: StaticContext) -> LossResults:
     projected_x, projected_y, normal = ctx.route.x, ctx.route.y, ctx.route.normal
     plan_x, plan_y = ctx.slope
     multi_circuit = len(eq.points) > 4 or hasattr(eq, 'shares_without')
-    failure = {} if layout.springs else eq.loss_distances(projected_x, projected_y)
+    failure = {} if layout.springs else cast(ThreeCircuitEquilibrium, eq).loss_distances(projected_x, projected_y)
     if layout.springs and multi_circuit:
         failure_cases = _failure_static_multi(eq, (projected_x, projected_y), normal, limit)
     else:

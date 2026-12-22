@@ -1,9 +1,10 @@
 """Longitudinal cargo-load analysis with negligible transverse torsion."""
 import math
 import re
+from typing import cast
 from config import g
 from .support import MODE_3P_FRONT
-from .hydraulic_layout import OFF
+from .hydraulic_layout import OFF, ThreeCircuitEquilibrium
 from .experimental_beam import RigiditySegment, solve_piecewise_beam, solve_rigid_cargo_contact
 
 
@@ -198,7 +199,7 @@ def _cargo_axles(p, w, xg, cargo_xg):
             reactions = {key:combined*loaded[key]-tare*empty[key] for key in loaded}
             load_formula = '车货反力减空车反力，得到居中货物产生的反力增量，再合成轴线荷载'
         else:
-            shares = eq.shares(cargo_xg/1000,0.)
+            shares = cast(ThreeCircuitEquilibrium, eq).shares(cargo_xg/1000,0.)
             if min(shares.values()) < -1e-9:
                 raise ValueError('货物重心超出液压回路支承范围，无法计算车架受力')
             reactions = {group:max(0.,share)*w for group,share in shares.items()}
