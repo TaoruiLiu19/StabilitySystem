@@ -332,6 +332,36 @@ class BrowserInputs(unittest.TestCase):
                 self.assertEqual(float(sent['yg_mm']),0)
                 self.assertEqual(calculate(saved),calculate(dict(m,yg_mm='0')))
 
+    def test_layout_switch_matrix(self):
+        for name,key in [('例3-1','route_loads_enabled'),('例3-1','collapse_enabled'),
+                         ('三纵列_三回路','manual')]:
+            for raw in (0,1,'0','1','false','true',None,''):
+                with self.subTest(name=name,key=key,value=raw):
+                    model=dict(load(name),**{key:raw})
+                    sent=self.page.evaluate('m=>calculationInput(prepareProject(m))',model)
+                    self.assertIs(type(sent[key]),bool)
+                    self.assertEqual(calculate(model),calculate(sent))
+        for name,key in [('例3-1','manual'),('三纵列_三回路','route_loads_enabled'),
+                         ('三纵列_三回路','collapse_enabled')]:
+            for raw in (0,1,'false',None):
+                self.assertTrue(self.page.evaluate("""m=>{
+                    try{prepareProject(m);return false}catch(e){return true}
+                }""",dict(load(name),**{key:raw})))
+        model=load('例3-1')
+        del model['acc_on']
+        with self.assertRaises(ValueError):
+            calculate(model)
+        flags=self.page.evaluate("""async m=>{
+            displayProject(m,null);await run();openInputPage(5);
+            return [!!editor.result,document.querySelector('#field-acc_on').value,
+                    'acc_on' in ProjectSnapshots.forSave(editor.model,false)]
+        }""",model)
+        self.assertEqual(flags,[False,'',False])
+        self.page.select_option('#field-acc_on','false')
+        self.page.evaluate('run()')
+        self.assertEqual(self.page.evaluate('editor.result.results.ak_deg'),
+                         calculate(dict(model,acc_on=False))['results']['ak_deg'])
+
     def test_invalid_values(self):
         for key, value in [('k1', []), ('k1', '  '), ('k1', '0x2'), ('k1', False),
                            ('acc_on', 1), ('beam_enabled', 1), ('manual', 'false'),

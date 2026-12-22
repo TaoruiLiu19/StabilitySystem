@@ -56,6 +56,7 @@ const gradingDisplayDefaults:Readonly<Record<string,string|boolean>>={
 };
 function fieldValue(key:string){
  if(key==='yg_mm'&&standardInput(editor.model))return standardOffset(editor.model.yg_mm);
+ if(key==='acc_on'&&standardInput(editor.model))return editor.model.acc_on;
  return key in editor.model?editor.model[key]:gradingDisplayDefaults[key];
 }
 function blankModel(): Model {
@@ -99,14 +100,16 @@ function normalizeModel(input: Model): Model {
     if(decimal===undefined)throw Error(key+' 请填写有效数字');
     m[key]=decimal;
   }
-  const inactive=standard?['route_loads_enabled','collapse_enabled','twin_trailer_enabled']:['manual'];
+  // Only the solver branch that ignores a switch may read its legacy placeholders.
+  const inactive=standard?['route_loads_enabled','collapse_enabled']:['manual'];
   for(const key of inactive){
-    if([null,'','false'].includes(m[key]))m[key]=false;
+    if([null,'',0,1,'0','1','false','true'].includes(m[key]))m[key]=m[key]==='true';
   }
+  if(standard&&[null,'',0,'0','false'].includes(m.twin_trailer_enabled))m.twin_trailer_enabled=false;
   for(const key of ['manual','beam_enabled','acc_on','collapse_enabled','route_loads_enabled',
                     'trailer_outline_enabled','explicit_layout','twin_trailer_enabled']){
     if(!(key in m)){
-      if(key!=='acc_on'||standard)m[key]=false;
+      if(key!=='acc_on')m[key]=false;
     }
     else if(typeof m[key]!=='boolean')throw new Error((fieldNames[key]||key)+'必须为布尔值');
   }
@@ -139,7 +142,6 @@ function standardOffset(raw:unknown){
 function calculationInput(input:Model=editor.model):Model{
  const snapshot={...input};
  syncDerivedStandard(snapshot);
- if(standardInput(snapshot)&&!('acc_on' in snapshot))snapshot.acc_on=false;
  if(standardInput(snapshot))snapshot.yg_mm=standardOffset(snapshot.yg_mm);
  return snapshot;
 }

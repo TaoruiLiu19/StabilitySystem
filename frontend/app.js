@@ -1151,6 +1151,8 @@ const gradingDisplayDefaults = {
 function fieldValue(key) {
     if (key === 'yg_mm' && standardInput(editor.model))
         return standardOffset(editor.model.yg_mm);
+    if (key === 'acc_on' && standardInput(editor.model))
+        return editor.model.acc_on;
     return key in editor.model ? editor.model[key] : gradingDisplayDefaults[key];
 }
 function blankModel() {
@@ -1200,15 +1202,18 @@ function normalizeModel(input) {
             throw Error(key + ' 请填写有效数字');
         m[key] = decimal;
     }
-    const inactive = standard ? ['route_loads_enabled', 'collapse_enabled', 'twin_trailer_enabled'] : ['manual'];
+    // Only the solver branch that ignores a switch may read its legacy placeholders.
+    const inactive = standard ? ['route_loads_enabled', 'collapse_enabled'] : ['manual'];
     for (const key of inactive) {
-        if ([null, '', 'false'].includes(m[key]))
-            m[key] = false;
+        if ([null, '', 0, 1, '0', '1', 'false', 'true'].includes(m[key]))
+            m[key] = m[key] === 'true';
     }
+    if (standard && [null, '', 0, '0', 'false'].includes(m.twin_trailer_enabled))
+        m.twin_trailer_enabled = false;
     for (const key of ['manual', 'beam_enabled', 'acc_on', 'collapse_enabled', 'route_loads_enabled',
         'trailer_outline_enabled', 'explicit_layout', 'twin_trailer_enabled']) {
         if (!(key in m)) {
-            if (key !== 'acc_on' || standard)
+            if (key !== 'acc_on')
                 m[key] = false;
         }
         else if (typeof m[key] !== 'boolean')
@@ -1255,8 +1260,6 @@ function standardOffset(raw) {
 function calculationInput(input = editor.model) {
     const snapshot = { ...input };
     syncDerivedStandard(snapshot);
-    if (standardInput(snapshot) && !('acc_on' in snapshot))
-        snapshot.acc_on = false;
     if (standardInput(snapshot))
         snapshot.yg_mm = standardOffset(snapshot.yg_mm);
     return snapshot;
@@ -1730,7 +1733,7 @@ function fieldHTML([key, label, type, extra, help]) {
         extra = '以两侧最外纵列中心的中线为零，向右为正。';
     if (key === 'mu_road' || key === 'route_adhesion')
         extra = '按实际路面和干湿/冰雪状态填写；正式校核取实测或经核定的资料。未实测可留空（或填「-」），软件只显示附着需求并列为待核。';
-    let input = type === 'select' ? `<select id="field-${key}" data-key="${key}">${!extra.includes(String(value)) ? '<option value="">请选择</option>' : ''}${extra.map(v => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(professionalText(v))}</option>`).join('')}</select>` : type === 'bool' ? `<select id="field-${key}" data-key="${key}">${typeof value !== 'boolean' ? '<option value="">请选择</option>' : ''}<option value="true" ${value === true ? 'selected' : ''}>启用</option><option value="false" ${value !== true ? 'selected' : ''}>关闭</option></select>` : `<input id="field-${key}" data-key="${key}" type="${type === 'text' || type === 'date' ? type : 'number'}" ${type !== 'text' && type !== 'date' ? 'step="any"' : ''} value="${esc(value)}" ${readOnly ? 'readonly' : ''}>`;
+    let input = type === 'select' ? `<select id="field-${key}" data-key="${key}">${!extra.includes(String(value)) ? '<option value="">请选择</option>' : ''}${extra.map(v => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(professionalText(v))}</option>`).join('')}</select>` : type === 'bool' ? `<select id="field-${key}" data-key="${key}">${typeof value !== 'boolean' ? '<option value="">请选择</option>' : ''}<option value="true" ${value === true ? 'selected' : ''}>启用</option><option value="false" ${value === false ? 'selected' : ''}>关闭</option></select>` : `<input id="field-${key}" data-key="${key}" type="${type === 'text' || type === 'date' ? type : 'number'}" ${type !== 'text' && type !== 'date' ? 'step="any"' : ''} value="${esc(value)}" ${readOnly ? 'readonly' : ''}>`;
     const reset = readOnly && key === 'yg_mm' && Number(importedDecimal(value)) !== 0 ? '<button type="button" class="text-button" data-reset-standard-offset>确认设为 0</button>' : '';
     const adhesionRef = key === 'mu_road' || key === 'route_adhesion' ? adhesionReferenceHTML() : '';
     return `<div class="field${invalidKeys.has(key) ? ' invalid' : ''}" data-field="${key}"><label for="field-${key}">${esc(label)} ${!['select', 'bool', 'text', 'date'].includes(type) && type ? ' · ' + esc(type) : ''}</label>${input}${(typeof extra === 'string' || help) ? `<small>${esc(help || String(extra))}</small>` : ''}${adhesionRef}${reset}</div>`;
