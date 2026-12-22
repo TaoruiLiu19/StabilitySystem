@@ -368,6 +368,32 @@ class BrowserInputs(unittest.TestCase):
             sent = self.page.evaluate('m=>calculationInput(prepareProject(m))',raw)
             self.assertEqual(calculate(sent),calculate(raw))
 
+    def test_all_examples_across_workbench_and_saved_copy(self):
+        from app.assessment_presentation import calculate_with_presentation
+        from tools.compare_baseline import expected_hashes
+
+        for name in expected_hashes():
+            with self.subTest(name=name):
+                path = Path(__file__).resolve().parents[1]/'examples'/(name+'.stab_model')
+                raw = json.loads(path.read_text(encoding='utf-8-sig'))
+                expected = calculate(raw)
+                issues,sent,shown,reopened = self.page.evaluate("""async m=>{
+                    displayProject(m,null);
+                    const issues=collectInputIssues();
+                    await run();
+                    const copy=ProjectSnapshots.forSave(editor.model,false);
+                    return [issues,editor.resultModel,editor.result?.results,prepareProject(copy)];
+                }""",raw)
+                self.assertEqual(issues,[])
+                self.assertIsNotNone(sent)
+                self.assertEqual(calculate(sent),expected)
+                # The presentation adapter supplies display text for assessment and advice.
+                presentation = calculate_with_presentation(raw)['results']
+                self.assertEqual(shown,json.loads(json.dumps(presentation)))
+                self.assertEqual(shown['assessment']['state'],expected['results']['assessment']['state'])
+                self.assertEqual(reopened['k1'],3)
+                self.assertEqual(calculate(reopened),calculate(dict(raw,k1=3)))
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive
