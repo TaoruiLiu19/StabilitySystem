@@ -169,7 +169,7 @@ function previewVehicle(title:string,source:Model,training:boolean,category:Vehi
  if(!candidate.vehicle_name)candidate.vehicle_name=title.slice(0,160);
  candidate.vehicle_reference_kind=category;
  candidate.vehicle_reference_training=training;
- const next=normalizeModel(candidate);
+ const next=prepareProject(candidate);
  const format=(value:any)=>{
   if(value===undefined||value===null||String(value).trim()==='')return '未填';
   if(typeof value==='boolean')return value?'开启':'关闭';

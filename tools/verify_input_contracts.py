@@ -287,6 +287,23 @@ class BrowserInputs(unittest.TestCase):
                 try{prepareProject(m);return false}catch(e){return true}
             }""",dict(model,twin_trailer_enabled=value)))
 
+    def test_vehicle_preview_checks_original_axles(self):
+        from app.library import VEHICLE_KEYS
+        current = load('例3-1')
+        conflict = dict(current,n2=7)
+        self.assert_import_rejected(conflict)
+        error,unchanged = self.page.evaluate("""([m,source,keys])=>{
+            displayProject(m,null);libraryKeys=keys;
+            const before=editor.model;
+            let error='';
+            try{previewVehicle('A',source,false)}catch(e){error=e.message}
+            return [error,editor.model===before && document.querySelector('#library-confirm').hidden];
+        }""",[current,conflict,sorted(VEHICLE_KEYS)])
+        self.assertIn('n1 + n2',error)
+        self.assertTrue(unchanged)
+        self.page.evaluate("m=>previewVehicle('A',m,false)",current)
+        self.assertFalse(self.page.evaluate("document.querySelector('#library-confirm').hidden"))
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive

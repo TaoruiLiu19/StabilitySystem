@@ -4575,7 +4575,7 @@ function previewVehicle(title, source, training, category = 'project_file') {
         candidate.vehicle_name = title.slice(0, 160);
     candidate.vehicle_reference_kind = category;
     candidate.vehicle_reference_training = training;
-    const next = normalizeModel(candidate);
+    const next = prepareProject(candidate);
     const format = (value) => {
         if (value === undefined || value === null || String(value).trim() === '')
             return '未填';
