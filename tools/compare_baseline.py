@@ -1,7 +1,10 @@
 """Exact differential tests. Only the child process imports the target app."""
 import argparse
 from contextlib import nullcontext
+from dataclasses import fields, is_dataclass
 from hashlib import sha256
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
 import json
 import math
 import os
@@ -10,6 +13,7 @@ import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from threading import Thread
 from unittest.mock import patch
 from zipfile import ZipFile
 
@@ -75,27 +79,91 @@ def differences(old, new, path='$'):
         yield path, old, new
 
 
+def native(value):
+    """Preserve Python container types, field values and non-string keys across JSON."""
+    if type(value) is dict:
+        return {f'{type(k).__name__}:{k!r}': native(v) for k, v in value.items()}
+    if type(value) is list:
+        return [native(v) for v in value]
+    if type(value) is tuple:
+        return {'tuple': [native(v) for v in value]}
+    if is_dataclass(value):
+        return {type(value).__qualname__: {f.name: native(getattr(value, f.name)) for f in fields(value)}}
+    if hasattr(value, '__dict__'):
+        return {type(value).__qualname__: native(vars(value))}
+    if type(value) is float and not math.isfinite(value):
+        return {'float': repr(value)}
+    if value is None or type(value) in (str, bool, float, int):
+        return value
+    return {type(value).__qualname__: repr(value)}
+
+
+def invocation(fn, model, *, raw=False):
+    try:
+        value = fn(model)
+    except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
+        return {'error': type(exc).__name__, 'message': str(exc)}
+    if raw:
+        return native(value)
+    return {'native': native(value), 'output': value}
+
+
+def adapters(data, port):
+    with TemporaryDirectory() as folder:
+        source = Path(folder)/'input.json'
+        source.write_bytes(data)
+        proc = subprocess.run([sys.executable, '-B', '-X', 'utf8', 'cli.py', 'calculate', source],
+                              encoding='utf-8', capture_output=True, timeout=60)
+    cli = {'exit': proc.returncode, 'stderr': proc.stderr,
+           'body': json.loads(proc.stdout) if proc.returncode == 0 else proc.stdout}
+    conn = HTTPConnection('127.0.0.1', port, timeout=60)
+    try:
+        conn.request('POST', '/api/calculate', data, {'Content-Type':'application/json'})
+        response = conn.getresponse()
+        http = {'status': response.status, 'body': json.loads(response.read())}
+    finally:
+        conn.close()
+    return cli, http
+
+
 def worker():
     sys.path.insert(0, str(Path.cwd()))
-    from app.service import calculate
-    result = {}
-    for name, model in json.load(sys.stdin).items():
-        failure = patch('app.core.lateral.solve_actual_state', side_effect=ValueError('未收敛'))
-        with failure if name.startswith('A05/fail/') else nullcontext():
+    from app.service import calculate, calculate_raw
+    from backend.server import Handler
+    with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        for name, model in json.load(sys.stdin).items():
             try:
-                result[name] = {'code': 0, 'output': calculate(model)}
-            except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
-                result[name] = {'code': 1, 'error': type(exc).__name__, 'message': str(exc)}
-    json.dump(result, sys.stdout, ensure_ascii=False, allow_nan=False)
+                data = json.dumps(model, ensure_ascii=False).encode()
+                failure = patch('app.core.lateral.solve_actual_state', side_effect=ValueError('未收敛'))
+                # Fault injection is process-local. Exercise both transport paths with the original input.
+                with failure if name.startswith('A05/fail/') else nullcontext():
+                    row = invocation(calculate, json.loads(data))
+                    row['raw'] = invocation(calculate_raw, json.loads(data), raw=True)
+                row['cli'], row['http'] = adapters(data, server.server_port)
+                line = json.dumps([name, row], allow_nan=False)
+            except Exception as exc:
+                line = json.dumps([name, {'worker_error': {'message': repr(exc), 'exit': None}}])
+            print(line, flush=True)
 
 
 def run(root, cases):
     env = os.environ.copy()
     env.pop('PYTHONPATH', None)
-    proc = subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8', str(Path(__file__).resolve()), '--worker'],
-                          cwd=root, env=env, input=json.dumps(cases), encoding='utf-8', stdout=subprocess.PIPE)
-    proc.check_returncode()
-    return json.loads(proc.stdout)
+    rows = {}
+    try:
+        proc = subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8', str(Path(__file__).resolve()), '--worker'],
+                              cwd=root, env=env, input=json.dumps(cases), encoding='utf-8',
+                              capture_output=True, timeout=90*len(cases)+30)
+        for line in proc.stdout.splitlines():
+            name, row = json.loads(line)
+            rows[name] = row
+        error = {'exit': proc.returncode, 'message': proc.stderr[-2000:] or 'missing worker result'}
+        if proc.returncode and len(rows) == len(cases):
+            rows[next(reversed(rows))]['worker_error'] = error
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        error = {'exit': None, 'message': repr(exc)}
+    return {k: rows.get(k, {'worker_error': error}) for k in cases}
 
 
 def compare(base, candidate, pattern, commit):
@@ -103,13 +171,16 @@ def compare(base, candidate, pattern, commit):
                 for p in sorted((base/'examples').glob('*.stab_model'))}
     standard = next(m for n, m in examples.items() if '例3-1' in n)
     ref = run(base, {'ref': dict(standard, beta1_mode='严格口径')})
+    if 'output' not in ref['ref']:
+        return dict(count=0, hashes={}, differences=[dict(model='例3-1', path='$.reference',
+                                                         old=ref['ref'], new=None)])
     limit = 100*math.tan(math.radians(ref['ref']['output']['results']['ak_deg']))
     cases = {k: v for k, v in fixtures(examples, limit).items() if pattern in k}
     if not cases:
         raise ValueError('没有匹配的算例')
     old = run(base, cases)
     new = run(candidate, cases)
-    hashes = {k: digest(old[k]['output']) for k in cases if k in examples}
+    hashes = {k: digest(old[k]['output']) for k in cases if k in examples and 'output' in old[k]}
     diffs = []
     if commit == BASE:
         plan = (ROOT/'docs/全项目重构计划书.md').read_text(encoding='utf-8-sig')
@@ -120,9 +191,14 @@ def compare(base, candidate, pattern, commit):
             if pattern in name and hashes.get(name) != h:
                 diffs.append(dict(model=name, path='$.sha256', old=h, new=hashes.get(name)))
     for name in cases:
+        if 'worker_error' in old[name] or 'worker_error' in new[name]:
+            diffs.append(dict(model=name, path='$.worker_error',
+                              old=old[name].get('worker_error'), new=new[name].get('worker_error')))
+            continue
         for path, a, b in differences(old[name], new[name]):
             diffs.append(dict(model=name, path=path, old=a, new=b,
-                              codes=[old[name]['code'], new[name]['code']]))
+                              codes=[old[name]['cli']['exit'], new[name]['cli']['exit']],
+                              http=[old[name]['http']['status'], new[name]['http']['status']]))
     return dict(count=len(cases), hashes=hashes, differences=diffs)
 
 
