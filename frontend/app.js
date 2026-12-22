@@ -2741,7 +2741,7 @@ async function saveModel(saveAs = false) {
         paintProjectState('请在下载位置核对文件');
         return false;
     }
-    const file = await api.save_project(snapshot, saveAs);
+    const file = await api.save_project(snapshot, saveAs, editor.projectLocation?.binding ?? null);
     if (!file)
         return false;
     editor.saved(file, observed, FIXED_K1);

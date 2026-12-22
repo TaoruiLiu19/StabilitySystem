@@ -36,6 +36,41 @@ class BrowserInputs(unittest.TestCase):
         self.page.goto(self.origin)
         self.page.locator('#field-case_name').wait_for()
 
+    def connect_files(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        self.a, self.b = [root/(s+'.stab_model') for s in 'AB']
+        for path in (self.a, self.b):
+            path.write_text(json.dumps(dict(load('例3-1'), case_name=path.stem)), encoding='utf8')
+        self.api = DesktopProjects(self.origin, 1, 2, root/'drafts')
+        self.addCleanup(self.api._release_recovery)
+        paths = iter((self.a, self.b))
+        self.api._window = SimpleNamespace(get_current_url=lambda:self.origin+'/',
+            create_file_dialog=lambda *args, **kw:str(next(paths)))
+        methods = ['open_project','preview_project','confirm_project','save_project','clear_project',
+                   'preview_recovery','restore_recovery','clear_recovery','write_recovery','list_recovery']
+        for method in methods:
+            self.page.expose_function(method, getattr(self.api, method))
+        self.page.evaluate('window.pywebview={api:{'+','.join(methods)+'}};true')
+        self.page.evaluate('openModel()')
+
+    def test_lost_confirmation_cannot_overwrite(self):
+        self.connect_files()
+        before = self.b.read_bytes()
+        self.page.evaluate("""async ()=>{
+            const api=window.pywebview.api, confirm=api.confirm_project;
+            api.confirm_project=async token=>{await confirm(token);throw Error('lost reply')};
+            await openModel();
+        }""")
+        self.assertEqual(self.api._project.path, self.b)
+        self.assertEqual(self.page.evaluate('editor.model.case_name'), 'A')
+        self.page.fill('#field-case_name','edited A')
+        self.page.keyboard.press('Control+s')
+        self.page.wait_for_function('!editor.projectBusy')
+        self.assertEqual(self.b.read_bytes(), before)
+        self.assertTrue(self.page.evaluate('editor.changed'))
+
     def test_invalid_values(self):
         for key, value in [('k1', []), ('k1', '  '), ('k1', '0x2'), ('k1', False),
                            ('acc_on', 1), ('beam_enabled', 1), ('manual', 'false'),

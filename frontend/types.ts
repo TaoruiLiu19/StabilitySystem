@@ -21,7 +21,7 @@ type SupportConversion = {
  supports:{source_row:number; source_offset:number; x_m:number; offset_mm:number}[];
  fields:{beam_front_m:number;beam_rear_m:number;beam_extra_supports:string};
 };
-type ProjectLocation = {name:string;path:string};
+type ProjectLocation = {name:string;path:string;binding?:string};
 type ReviewVerification = {
  archive_name:string;project_name:string;exported_at_utc:string;file_count:number;model:Model|null;
  same_engine:boolean;replay:'match'|'different'|'unavailable';differences:string[];reason:string;
@@ -35,7 +35,7 @@ type ProjectBridge = {
  open_project():Promise<(ProjectLocation & {model:Model;as_copy?:boolean})|null>;
  choose_reference_model():Promise<ComparisonReference|{error:string}|null>;
  verify_review():Promise<ReviewVerification|{error:string}|null>;
- save_project(model:Model,saveAs:boolean):Promise<ProjectLocation|null>;
+ save_project(model:Model,saveAs:boolean,binding:string|null):Promise<ProjectLocation|null>;
  save_export(filename:string,encoded:string):Promise<{name?:string;error?:string}|null>;
  clear_project():Promise<void>;
  project_ui_ready():Promise<void>;

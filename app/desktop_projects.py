@@ -43,6 +43,7 @@ class DesktopProjects:
         self._save_dialog = save_dialog
         self._window: _Window | None = None
         self._project = ProjectFile()
+        self._binding = None
         self._pending_open = None
         self._folder = ''
         self._files = Lock()
@@ -75,7 +76,7 @@ class DesktopProjects:
 
     def _details(self):
         path = self._project.bound_path()
-        return {'name':path.name,'path':str(path)}
+        return {'name':path.name,'path':str(path),'binding':self._binding}
 
     def library_list(self):
         self._check_origin()
@@ -121,7 +122,8 @@ class DesktopProjects:
                 raise ValueError('无法读取模型文件，请检查文件是否存在及读取权限。') from exc
             path = candidate.bound_path()
             token = uuid4().hex
-            preview: dict[str, str | dict | bool] = dict(name=path.name, path=str(path), model=model, token=token)
+            preview: dict[str, str | dict | bool] = dict(name=path.name, path=str(path), model=model,
+                                                        token=token, binding=token)
             if path.parent == _BUNDLED_MODELS and model.get('training_case') == path.stem:
                 candidate.clear()
                 preview['as_copy'] = True
@@ -134,6 +136,7 @@ class DesktopProjects:
             if not self._pending_open or self._pending_open[0] != token:
                 raise ValueError('打开请求已失效，请重新打开工程。')
             self._project = self._pending_open[1]
+            self._binding = token if self._project.path else None
             self._pending_open = None
             if self._project.path:
                 self._folder = str(self._project.path.parent)
@@ -170,9 +173,12 @@ class DesktopProjects:
                 return {'error':str(error)}
             return {'name':reference.bound_path().name,'model':model}
 
-    def save_project(self, model, save_as):
+    def save_project(self, model, save_as, binding=...):
         self._check_origin()
         with self._files:
+            # Only legacy, non-UI callers may omit the binding argument.
+            if not save_as and (self._ready or binding is not ...) and binding != self._binding:
+                raise ValueError('工程保存目标已改变，请另存为新文件或重新打开工程。')
             location = None
             if self._project.path is None or save_as:
                 title = str(model.get('case_name') or '运输模型') if isinstance(model,dict) else '运输模型'
@@ -191,6 +197,8 @@ class DesktopProjects:
             self._check_origin()
             try:
                 self._folder = str(self._project.save(model,location).parent)
+                if location is not None:
+                    self._binding = uuid4().hex
                 self._pending_open = None
             except OSError as exc:
                 raise ValueError('无法保存模型，请检查文件占用和文件夹写入权限。') from exc
@@ -232,8 +240,11 @@ class DesktopProjects:
     def clear_project(self):
         self._check_origin()
         with self._files:
-            self._pending_open = None
-            self._project.clear()
+            self._unbind()
+
+    def _unbind(self):
+        self._binding = self._pending_open = None
+        self._project.clear()
 
     def _recovery_operation(self, operation, *args):
         self._check_origin()
@@ -262,8 +273,7 @@ class DesktopProjects:
         with self._files:
             record = self._recovery_operation(self._recovery.restore, key, digest)
             if 'model' in record:
-                self._pending_open = None
-                self._project.clear()
+                self._unbind()
             return record
 
     def discard_recovery(self, key):
@@ -278,6 +288,11 @@ class DesktopProjects:
 
     def project_ui_ready(self):
         self._check_origin()
+        with self._files, self._recovery_files:
+            self._unbind()
+            if self._ready:
+                self._recovery.close()
+                self._recovery = ProjectRecovery(self._recovery.directory)
         with self._close_state:
             self._ready = True
 

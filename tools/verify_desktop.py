@@ -146,6 +146,31 @@ class DesktopAcceptance:
                      "document.querySelector('#result [data-result-key=ak_deg] strong')?.textContent"
                      f"==={json.dumps(expected)}", f"{lesson_name} 允许横坡与练习基准 {expected} 不一致")
 
+    def check_reload_save(self):
+        """Keep the native bridge alive while replacing the real WebView2 document."""
+        from tools.verify_delivery import require
+        original = self.folder/'before-reload.stab_model'
+        source = next((ROOT/'examples').glob('*3-1*.stab_model')).read_bytes()
+        original.write_bytes(source)
+        self.model_path = original
+        self.click('#open-model')
+        self.wait_js("!editor.projectBusy && editor.projectLocation?.name==='before-reload.stab_model'",
+                     '未绑定重载前的临时工程')
+        self.window.evaluate_js("window.beforeReload=true; setTimeout(()=>location.reload(),30);true")
+        self.wait_js("!window.beforeReload && !!window.pywebview?.api?.preview_project && bridgeConnected && !!document.querySelector('#field-case_name')",
+                     'WebView2 页面重载失败')
+        self.fill('#field-case_name','after-reload')
+        self.window.evaluate_js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'s',ctrlKey:true}));true")
+        self.wait_js("!editor.projectBusy && !editor.changed", '重载后保存未完成')
+        require(original.read_bytes()==source, '重载后 Ctrl+S 覆盖了原工程')
+        require(self.model_path != original and json.loads(self.model_path.read_bytes())['case_name']=='after-reload',
+                '重载后未选择新的保存目标')
+        self.click('#new-model')
+        self.wait_js("!editor.projectBusy && !editor.projectLocation && !editor.model.case_name", '工程未清空')
+        self.files.clear()
+        self.model_path = None
+        print('通过 · WebView2 重载后 Ctrl+S 保留原工程', flush=True)
+
     def check(self):
         import ezdxf
         from backend.review_archive import verify_review_archive
@@ -156,6 +181,9 @@ class DesktopAcceptance:
                      "typeof window.pywebview?.api?.project_ui_ready==='function'",
                      '桌面桥接未加载')
         require(js("!document.querySelector('#input-page').hidden"), '桌面启动后未进入参数页')
+        self.check_reload_save()
+        if '--reload-only' in sys.argv:
+            return
         self.click('#next')
         self.wait_js("!!document.querySelector('#field-m1_t')", '未填项目名称阻塞自由切页')
         self.check_issue('case_name')
