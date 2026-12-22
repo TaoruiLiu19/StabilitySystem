@@ -9,6 +9,7 @@ import sys
 from zipfile import ZipFile
 
 from PIL import Image
+from lxml import etree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from backend.review_archive import verify_review_archive
@@ -22,7 +23,21 @@ def word_parts(data):
     with ZipFile(BytesIO(data)) as doc:
         parts = {name: doc.read(name) for name in doc.namelist()}
     body = 'word/document.xml'
-    parts[body] = re.sub('生成时间 '.encode()+rb'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d', b'TIMESTAMP', parts[body], count=1)
+    # The cover starts with title, project and author. Only the next standalone
+    # timestamp (after optional revision/training paragraphs) may vary.
+    root = etree.fromstring(parts[body], parser=etree.XMLParser(resolve_entities=False))
+    w = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
+    for paragraph in root.find(w+'body')[3:6]:
+        if paragraph.tag != w+'p':
+            break
+        nodes = list(paragraph.iter(w+'t'))
+        text = ''.join(node.text or '' for node in nodes)
+        if text.startswith(('方案 ', '练习资料 · ')):
+            continue
+        if len(nodes)==1 and re.fullmatch(r'生成时间 \d{4}-\d\d-\d\d \d\d:\d\d:\d\d', text):
+            nodes[0].text = 'TIMESTAMP'
+            parts[body] = etree.tostring(root)
+        break
     return parts
 
 
