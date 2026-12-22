@@ -94,6 +94,11 @@ class ProjectFile:
     def clear(self):
         self.path = self._digest = None
 
+    def bound_path(self) -> Path:
+        if self.path is None:
+            raise ValueError('请先选择保存位置')
+        return self.path
+
     def open(self, location):
         path = Path(location).resolve()
         if path.suffix.lower() not in MODEL_EXTENSIONS:

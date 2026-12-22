@@ -5,6 +5,7 @@ from os import replace
 from pathlib import Path
 import re
 from threading import Lock, Thread
+from typing import Callable, Protocol
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -27,12 +28,20 @@ _EXPORT_FILTERS = {
 }
 
 
+class _Window(Protocol):
+    def get_current_url(self) -> str | None: ...
+    def create_file_dialog(self, kind, **options) -> str | tuple[str, ...] | None: ...
+    def create_confirmation_dialog(self, title: str, message: str) -> bool: ...
+    def evaluate_js(self, script: str, callback: Callable) -> object: ...
+    def destroy(self) -> None: ...
+
+
 class DesktopProjects:
     def __init__(self, origin, open_dialog, save_dialog, recovery_directory=None):
         self._origin = origin
         self._open_dialog = open_dialog
         self._save_dialog = save_dialog
-        self._window = None
+        self._window: _Window | None = None
         self._project = ProjectFile()
         self._pending_open = None
         self._folder = ''
@@ -47,20 +56,25 @@ class DesktopProjects:
         self._window = window
         window.events.closing += self._on_closing
 
+    def _active_window(self) -> _Window:
+        if self._window is None:
+            raise PermissionError('项目文件操作仅可在稳行工作台内使用')
+        return self._window
+
     def _check_origin(self):
-        url = urlsplit(self._window.get_current_url() or '')
+        url = urlsplit(self._active_window().get_current_url() or '')
         if f'{url.scheme}://{url.netloc}'!=self._origin or url.path!='/':
             raise PermissionError('项目文件操作仅可在稳行工作台内使用')
 
     def _choose(self, kind, name='', file_types=_FILTERS):
-        selected = self._window.create_file_dialog(kind,directory=self._folder,
+        selected = self._active_window().create_file_dialog(kind,directory=self._folder,
                                                    save_filename=name,file_types=file_types)
         if isinstance(selected,str):
             return selected
         return selected[0] if selected else None
 
     def _details(self):
-        path = self._project.path
+        path = self._project.bound_path()
         return {'name':path.name,'path':str(path)}
 
     def library_list(self):
@@ -105,9 +119,9 @@ class DesktopProjects:
                 model = candidate.open(location)
             except OSError as exc:
                 raise ValueError('无法读取模型文件，请检查文件是否存在及读取权限。') from exc
-            path = candidate.path
+            path = candidate.bound_path()
             token = uuid4().hex
-            preview = dict(name=path.name, path=str(path), model=model, token=token)
+            preview: dict[str, str | dict | bool] = dict(name=path.name, path=str(path), model=model, token=token)
             if path.parent == _BUNDLED_MODELS and model.get('training_case') == path.stem:
                 candidate.clear()
                 preview['as_copy'] = True
@@ -154,7 +168,7 @@ class DesktopProjects:
                 return {'error':'无法读取基准模型，请检查文件是否存在及读取权限。'}
             except ValueError as error:
                 return {'error':str(error)}
-            return {'name':reference.path.name,'model':model}
+            return {'name':reference.bound_path().name,'model':model}
 
     def save_project(self, model, save_as):
         self._check_origin()
@@ -172,7 +186,7 @@ class DesktopProjects:
                 chosen = Path(location)
                 if not chosen.suffix:
                     candidate = chosen.with_suffix('.stab_model')
-                    if candidate.exists() and not self._window.create_confirmation_dialog('替换已有模型',f'是否覆盖 {candidate.name}？'):
+                    if candidate.exists() and not self._active_window().create_confirmation_dialog('替换已有模型',f'是否覆盖 {candidate.name}？'):
                         return None
             self._check_origin()
             try:
@@ -202,7 +216,7 @@ class DesktopProjects:
             target = Path(location).resolve()
             if not target.suffix:
                 target = target.with_suffix(suffix)
-                if target.exists() and not self._window.create_confirmation_dialog('替换已有文件', f'是否覆盖 {target.name}？'):
+                if target.exists() and not self._active_window().create_confirmation_dialog('替换已有文件', f'是否覆盖 {target.name}？'):
                     return None
             if target.suffix.lower() != suffix:
                 return {'error': f'请选择 {suffix} 文件名。'}
@@ -254,7 +268,7 @@ class DesktopProjects:
 
     def discard_recovery(self, key):
         self._check_origin()
-        if not self._window.create_confirmation_dialog('删除工程草稿','是否删除所选草稿？'):
+        if not self._active_window().create_confirmation_dialog('删除工程草稿','是否删除所选草稿？'):
             return {'cancelled':True}
         return self._recovery_operation(self._recovery.discard,key)
 
@@ -274,7 +288,7 @@ class DesktopProjects:
             self._closing_pending = False
             self._close_allowed = allow
         if allow:
-            Thread(target=self._window.destroy,daemon=True,name='close-project').start()
+            Thread(target=self._active_window().destroy,daemon=True,name='close-project').start()
 
     def _on_closing(self):
         with self._close_state:
@@ -288,7 +302,7 @@ class DesktopProjects:
     def _request_close(self):
         try:
             self._check_origin()
-            if self._window.evaluate_js(
+            if self._active_window().evaluate_js(
                 'Promise.resolve().then(() => window.requestProjectClose())',
                 callback=self._receive_close_decision,
             ):
@@ -306,6 +320,6 @@ class DesktopProjects:
     def _confirm_close_without_page(self):
         allow = False
         try:
-            allow = self._window.create_confirmation_dialog('关闭稳行', '工作台无法确认保存状态。仍然关闭窗口吗？')
+            allow = self._active_window().create_confirmation_dialog('关闭稳行', '工作台无法确认保存状态。仍然关闭窗口吗？')
         finally:
             self._answer_close(allow)

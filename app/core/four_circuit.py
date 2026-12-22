@@ -21,8 +21,8 @@ def parse_circuit_springs(model, groups):
         raise ValueError('回路刚度：四回路或六回路须填写每组等效竖向刚度')
     springs = {}
     for key in groups:
-        row = source.get(key)
         try:
+            row = source[key]
             raw_k = row['stiffness_kN_mm']
             raw_h = row.get('rest_offset_mm')
             if isinstance(raw_k,bool) or isinstance(raw_h,bool):

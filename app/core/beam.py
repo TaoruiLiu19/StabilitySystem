@@ -1,7 +1,7 @@
 """Longitudinal cargo-load analysis with negligible transverse torsion."""
 import math
 import re
-from typing import cast
+from typing import Literal, cast, overload
 from config import g
 from .support import MODE_3P_FRONT
 from .hydraulic_layout import OFF, ThreeCircuitEquilibrium
@@ -279,6 +279,10 @@ def _deflection_profile(beam, length, camber_mm):
 
 
 def calculate_beam(p, model, log):
+    @overload
+    def number(key: str, name: str, optional: Literal[False] = False) -> float: ...
+    @overload
+    def number(key: str, name: str, optional: Literal[True]) -> float | None: ...
     def number(key, name, optional=False):
         value = model.get(key)
         if optional and (value is None or str(value).strip() == ''):
@@ -307,6 +311,10 @@ def calculate_beam(p, model, log):
     length = n*a
     # Treat decimal dimensions on the axle grid as the same station, even
     # when multiplication and decimal input differ by floating-point noise.
+    @overload
+    def snap_to_grid(position: float) -> float: ...
+    @overload
+    def snap_to_grid(position: None) -> None: ...
     def snap_to_grid(position):
         if position is None or not math.isfinite(position) or not 0 <= position <= length + 1e-10:
             return position
@@ -333,7 +341,7 @@ def calculate_beam(p, model, log):
         if any(value is not None for value in legacy):
             start, end, added = legacy
             start, end = snap_to_grid(start), snap_to_grid(end)
-            if any(value is None for value in legacy) or not 0 <= start < end <= length:
+            if start is None or end is None or added is None or not 0 <= start < end <= length:
                 raise ValueError('加强区须填写起点、终点和抗弯刚度，且全段位于车架范围内')
             zones = [(start,end,added)]
     ei = e*inertia*1e-9

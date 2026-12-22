@@ -71,7 +71,7 @@ class MultiCircuitEquilibrium:
         self.pressure_groups = tuple(groups)
         self.trailer_of = dict(trailer_of) if trailer_of else None
         self.coupling = dict(coupling or {})
-        self.coupling_points = tuple(coupling_points or ())
+        self.coupling_points: tuple[float, ...] = tuple(coupling_points or ())
         self.last_state = None
         self.twinned = bool(self.trailer_of) and all(
             len({self.trailer_of[k] for k in group}) == 1 for group in self.pressure_groups)
@@ -92,7 +92,7 @@ class MultiCircuitEquilibrium:
             e = (math.fsum(self.springs[key].stiffness_kN_mm * self.springs[key].rest_offset_mm
                            for key in members) / total_stiffness)
             body = None
-            if self.twinned:
+            if self.twinned and self.trailer_of is not None:
                 bodies = {self.trailer_of[key] for key in group}
                 body = next(iter(bodies)) if len(bodies) == 1 else None
             supports.append(_Support(tuple(members), (x, y), total_count,
@@ -190,7 +190,8 @@ class MultiCircuitEquilibrium:
                         if result.get(s.keys, 0.0) < -1e-7 * max(1.0, abs(normal))]
             if not negative:
                 break
-            worst = min(negative, key=lambda s: result[s.keys])
+            reactions = result
+            worst = min(negative, key=lambda s: reactions[s.keys])
             active = [s for s in active if s is not worst]
             if not active:
                 result = solver(supports, x, y, normal)
@@ -210,7 +211,7 @@ class MultiCircuitEquilibrium:
         return self._shares_excluding(x, y, normal, compression_only=compression_only)
 
     def shares_without(self, failed, x, y, normal):
-        return self._shares_excluding(x, y, normal, compression_only=True, exclude={failed})
+        return self._shares_excluding(x, y, normal, compression_only=True, exclude=frozenset((failed,)))
 
     def loss_distances(self, x, y):
         # For 6 circuits with mechanical limits not modelled, report distance to hull.
@@ -285,6 +286,7 @@ def parse_coupling(model, layout, groups):
         raise ValueError('牵引连接力须为有效数字')
     if len(groups) != 6:
         return None
+    trailer_of = None
     if twinned and layout.column_y and len(layout.column_y) == 4:
         # Left trailer: columns 0,1 and circuits A/B/C; right trailer: columns 2,3, D/E/F.
         trailer_of = {}
@@ -307,5 +309,5 @@ def parse_coupling(model, layout, groups):
         raise ValueError('横向拼车须使用 4 纵列与 6 回路（每台车 3 个独立回路）')
     # Coupling x positions at the extreme axle stations (front and rear).
     points = (min(layout.station_x), max(layout.station_x)) if layout.station_x else ()
-    return {'coupling': coupling, 'trailer_of': trailer_of if twinned else None,
+    return {'coupling': coupling, 'trailer_of': trailer_of,
             'coupling_points': points, 'twinned': twinned}

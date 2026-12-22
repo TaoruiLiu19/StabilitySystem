@@ -504,7 +504,7 @@ def _log_loss(log, loss: LossResults):
         log.add('—', '单回路失压静态筛查', '移除失压回路后，计算重心投影到剩余两个合力点连线段的最短距离',
                 '\n'.join(f'{key} 回路失压：{distance*1000:.1f} mm' for key, distance in failure.items()),
                 note='两点支承没有面积。提供机械限位数据后，可继续计算首次接触。', block='失压筛查')
-    if collapse:
+    if collapse and stop_config is not None:
         if properties := stop_config.get('property_overrides'):
             lines = []
             for point in properties:

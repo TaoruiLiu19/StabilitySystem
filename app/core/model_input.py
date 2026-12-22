@@ -260,7 +260,8 @@ def _has_curve(model, key):
 
 
 def _case_metadata(model):
-    case = {key: str(model.get(key, '—')) for key in ('case_name', 'case_section', 'case_date', 'case_author')}
+    case: dict[str, str | bool] = {key: str(model.get(key, '—'))
+                                   for key in ('case_name', 'case_section', 'case_date', 'case_author')}
     for key, label in CASE_DOCUMENT_FIELDS:
         value = model.get(key)
         if value is None:

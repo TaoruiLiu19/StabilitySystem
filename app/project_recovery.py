@@ -94,8 +94,8 @@ class ProjectRecovery:
         check_project(record.get('model'))
         page, source = record.get('page'), record.get('source_name')
         try:
-            saved_at = datetime.fromisoformat(record.get('saved_at'))
-        except (TypeError,ValueError):
+            saved_at = datetime.fromisoformat(record['saved_at'])
+        except (KeyError,TypeError,ValueError):
             raise ValueError('工程草稿记录不完整') from None
         if type(page) is not int or page<0 or not isinstance(source,str) or not saved_at.tzinfo:
             raise ValueError('工程草稿记录不完整')

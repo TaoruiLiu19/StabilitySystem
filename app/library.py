@@ -65,10 +65,11 @@ class Library:
         with _LOCKS_GUARD:
             self._schema_lock = _LOCKS.setdefault(self.directory, threading.Lock())
 
-    def _connect(self):
+    def _connect(self) -> sqlite3.Connection:
         self.directory.mkdir(parents=True,exist_ok=True)
         path = self.directory/'library.sqlite3'
-        for attempt in range(20):
+        attempt = 0
+        while True:
             db = None
             try:
                 # Serialize connection setup and the initial schema write:
@@ -92,6 +93,7 @@ class Library:
                                      and not isinstance(exc, PermissionError)):
                     raise
                 time.sleep(0.02 * (attempt + 1))
+                attempt += 1
 
     @staticmethod
     def _seed_vehicle_references(db):
@@ -166,6 +168,8 @@ class Library:
                 if raw in (None, '') and (not twin or key not in dimensions):
                     continue
                 try:
+                    if raw is None:
+                        raise ValueError
                     value = float(raw)
                     if (isinstance(raw, bool) or not math.isfinite(value) or
                         (key in dimensions and value <= 0) or (key in coupling[:2] and value < 0)):
