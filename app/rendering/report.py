@@ -13,6 +13,20 @@ from .report_hydraulic import _hydraulic_report
 from .report_process import _calculation_steps
 from .report_style import _catalog_figures, _font, _h, _p, _setup_document, _table
 
+# Keep the pre-R6 import surface without duplicating the chapter implementations.
+import math
+import re
+from io import BytesIO
+from unicodedata import east_asian_width
+from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Inches, Mm, Pt, RGBColor
+from app.drawing_catalog import BEAM_DRAWINGS, DRAWINGS_BY_KIND, ROAD_DRAWING, route_section_caption
+from .report_process import MATH_MARKS
+from .report_style import BODY_FONT, CHINESE_FONT, CONTENT_WIDTH
+from .settled_trace import settled_cases, settled_supports
+
 
 def _overview(doc, params, results):
     assessment = results['assessment']

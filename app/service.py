@@ -12,7 +12,14 @@ from app.core.model_input import (
 from app.core.preflight import check_beam_input, check_manual_layout, preview_hydraulic_layout
 from app.core.stability import StabilitySolver
 from app.project_file import check_project
-from config import K1
+# Public aliases retained for clients that imported these names before R3.
+from app.core import calibration as CAL
+from app.core.collapse_contact import parse_mechanical_stops
+from app.core.plane import convex_hull
+from app.core.route_loads import parse_route_loads
+from app.core.route_sections import parse_route_sections
+from app.core.suspension_rating import parse_suspension_ratings
+from config import APP_VERSION, SOLVER_VERSION, K1, TABLE_3_2_MU_S, TABLE_3_4_WIND, TERRAIN_DESC
 
 
 def calculate_raw(model):
