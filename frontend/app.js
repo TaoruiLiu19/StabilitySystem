@@ -1177,10 +1177,32 @@ function importedDecimal(value) {
         return String((code - first) % 10);
     }).replace(/(?<=\d)_(?=\d)/g, '');
     if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(decimal) && Number.isFinite(Number(decimal)))
-        return decimal;
+        return decimal.replace(/^\+/, '').replace(/\.(?=e|$)/i, '');
+}
+// Only scalar number inputs need HTML number syntax. Keep identifiers, dates,
+// curve text and compound table values in their original representation.
+const nonNumericControls = new Set(['text', 'date', 'bool', 'select', 'grid', 'stop-grid', 'stop-properties',
+    'springs', 'circuit-ratings', 'route-section-list', 'beam-zones']);
+const scalarFields = fields.flatMap(group => group.fields.filter(([, , type]) => !nonNumericControls.has(type)));
+function prepareScalarFields(m) {
+    for (const [key] of scalarFields) {
+        if (typeof m[key] === 'string')
+            m[key] = importedDecimal(m[key]) ?? m[key];
+    }
+    for (const key of ['wind_level', 'route_wind_level']) {
+        const value = m[key];
+        if (typeof value !== 'string' && typeof value !== 'number')
+            continue;
+        // Route loads only accept one or two ASCII digits, unlike the main wind table.
+        const level = key === 'wind_level' ? importedDecimal(String(value).trim().replace(/级$/, '')) :
+            /^(?:\d{1,2})级?$/.test(String(value)) ? String(value).replace(/级$/, '') : undefined;
+        if (level !== undefined && Number.isInteger(Number(level)))
+            m[key] = Number(level) + '级';
+    }
 }
 function normalizeModel(input) {
     const m = { ...input };
+    prepareScalarFields(m);
     // Leave missing values on the wire so the solver records their source.
     if (m.k1 != null && m.k1 !== '') {
         const decimal = importedDecimal(m.k1);

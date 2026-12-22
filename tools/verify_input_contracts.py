@@ -304,6 +304,32 @@ class BrowserInputs(unittest.TestCase):
         self.page.evaluate("m=>previewVehicle('A',m,false)",current)
         self.assertFalse(self.page.evaluate("document.querySelector('#library-confirm').hidden"))
 
+    def test_imported_values_visible_on_wire_and_reopen(self):
+        for name,changes,expected in [
+            ('例3-1',dict(n='+12',n1='4.',yg_mm='+0'), dict(n='12',n1='4',yg_mm='0')),
+            ('例3-1',dict(m1_t='１００',wind_level=6),dict(m1_t='100',wind_level='6级')),
+            ('例3-1',dict(wind_level='６.０级',a_m='1.5_0'),dict(wind_level='6级',a_m='1.50')),
+            ('三纵列_坡面',dict(route_wind_mode='按教材风级估算',route_wind_level=6,
+                         route_wind_area_m2=50,route_wind_shape=load('例3-1')['shape'],route_wind_terrain='A'),
+             dict(route_wind_level='6级'))]:
+            with self.subTest(changes=changes):
+                raw = dict(load(name),**changes)
+                result = calculate(raw)
+                shown,sent,saved = self.page.evaluate("""async ([m,keys])=>{
+                    displayProject(m,null);
+                    const display={};
+                    for(const k of keys){
+                        openInputPage(fields.findIndex(g=>visibleFields(g).some(f=>f[0]===k)));
+                        display[k]=document.querySelector('#field-'+k)?.value;
+                    }
+                    await run();
+                    return [display,editor.resultModel,prepareProject(ProjectSnapshots.forSave(editor.model,false))];
+                }""",[raw,list(expected)])
+                self.assertEqual(shown,expected)
+                self.assertIsNotNone(sent)
+                self.assertEqual(calculate(sent),result)
+                self.assertEqual(calculate(saved),calculate(dict(raw,k1=3)))
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive
