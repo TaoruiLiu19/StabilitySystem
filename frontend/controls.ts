@@ -41,7 +41,6 @@ function fieldHTML([key,label,type,extra,help]: Field): string {
   let value=fieldValue(key)??(key==='column_count'?'2纵列':key==='beam_enabled'?false:'');
   if(readOnly&&key==='n2')extra='由总轴数减一点组轴数。';
   if(readOnly&&key==='yg_mm'){
-   if(String(value).trim()==='')value=0;
    extra='标准三点仅适用横向偏移 0；非零请选逐悬架编点。';
   }
   if(type==='grid')return suspensionGridHTML(label);
@@ -62,7 +61,7 @@ function fieldHTML([key,label,type,extra,help]: Field): string {
   if(key==='yg_mm' && explicitLayout())extra='以两侧最外纵列中心的中线为零，向右为正。';
   if(key==='mu_road'||key==='route_adhesion')extra='按实际路面和干湿/冰雪状态填写；正式校核取实测或经核定的资料。未实测可留空（或填「-」），软件只显示附着需求并列为待核。';
   let input=type==='select'?`<select id="field-${key}" data-key="${key}">${!(extra as string[]).includes(String(value))?'<option value="">请选择</option>':''}${(extra as string[]).map(v=>`<option value="${esc(v)}" ${String(v)===String(value)?'selected':''}>${esc(professionalText(v))}</option>`).join('')}</select>`:type==='bool'?`<select id="field-${key}" data-key="${key}">${typeof value!=='boolean'?'<option value="">请选择</option>':''}<option value="true" ${value===true?'selected':''}>启用</option><option value="false" ${value!==true?'selected':''}>关闭</option></select>`:`<input id="field-${key}" data-key="${key}" type="${type==='text'||type==='date'?type:'number'}" ${type!=='text'&&type!=='date'?'step="any"':''} value="${esc(value)}" ${readOnly?'readonly':''}>`;
-  const reset=readOnly&&key==='yg_mm'&&Number(value)!==0?'<button type="button" class="text-button" data-reset-standard-offset>确认设为 0</button>':'';
+  const reset=readOnly&&key==='yg_mm'&&Number(importedDecimal(value))!==0?'<button type="button" class="text-button" data-reset-standard-offset>确认设为 0</button>':'';
   const adhesionRef=key==='mu_road'||key==='route_adhesion'?adhesionReferenceHTML():'';
   return `<div class="field${invalidKeys.has(key)?' invalid':''}" data-field="${key}"><label for="field-${key}">${esc(label)} ${!['select','bool','text','date'].includes(type)&&type?' · '+esc(type):''}</label>${input}${(typeof extra==='string'||help)?`<small>${esc(help || String(extra))}</small>`:''}${adhesionRef}${reset}</div>`;
 }

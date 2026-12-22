@@ -1149,6 +1149,8 @@ const gradingDisplayDefaults = {
     acc_on: false, beta1_mode: '严格口径', eval_boundary: '原书口径'
 };
 function fieldValue(key) {
+    if (key === 'yg_mm' && standardInput(editor.model))
+        return standardOffset(editor.model.yg_mm);
     return key in editor.model ? editor.model[key] : gradingDisplayDefaults[key];
 }
 function blankModel() {
@@ -1245,13 +1247,18 @@ function syncDerivedStandard(input) {
     else
         delete input.n2;
 }
+function standardOffset(raw) {
+    if (raw == null || (typeof raw === 'string' && raw.trim() === ''))
+        return '0';
+    return importedDecimal(raw) ?? raw;
+}
 function calculationInput(input = editor.model) {
     const snapshot = { ...input };
     syncDerivedStandard(snapshot);
     if (standardInput(snapshot) && !('acc_on' in snapshot))
         snapshot.acc_on = false;
-    if (standardInput(snapshot) && (snapshot.yg_mm == null || snapshot.yg_mm === ''))
-        snapshot.yg_mm = '0';
+    if (standardInput(snapshot))
+        snapshot.yg_mm = standardOffset(snapshot.yg_mm);
     return snapshot;
 }
 const OPTIONAL_KEYS = new Set(['case_section', 'case_author', ...caseDocumentKeys, 'beam_extra_supports', 'beam_camber_mm', 'beam_reinforcements', 'beam_positive_limit', 'beam_negative_limit', 'beam_shear_limit', 'beam_deflection_limit', 'collapse_gap_mm', 'collapse_stop_limit_kN', 'collapse_stop_stiffness_kN_mm', 'collapse_stop_properties', 'route_adhesion', 'route_sections', 'circuit_suspension_limits_kN', 'tyre_curve', 'hydraulic_pressure_curve', 'accumulator_pv_curve', 'hydraulic_interconnects', 'twin_load_share_left', 'twin_traction_force_kN']);
@@ -1454,7 +1461,7 @@ function fieldProblem(field) {
         return '车板高度减去最低高度再加轮胎下沉量，须大于零';
     if (key === 'n' && explicitLayout() && (number < 2 || number > 80))
         return '须在 2 至 80 条轴线之间';
-    if (key === 'yg_mm' && !explicitLayout() && number !== 0)
+    if (key === 'yg_mm' && !explicitLayout() && Number(importedDecimal(value)) !== 0)
         return '当前仅支持 0';
     if (key === 'n1' && !explicitLayout() && enteredNumber('n') > 0 && number >= enteredNumber('n'))
         return '须小于总轴数，至少为两点组保留 1 轴';
@@ -1691,8 +1698,6 @@ function fieldHTML([key, label, type, extra, help]) {
     if (readOnly && key === 'n2')
         extra = '由总轴数减一点组轴数。';
     if (readOnly && key === 'yg_mm') {
-        if (String(value).trim() === '')
-            value = 0;
         extra = '标准三点仅适用横向偏移 0；非零请选逐悬架编点。';
     }
     if (type === 'grid')
@@ -1726,7 +1731,7 @@ function fieldHTML([key, label, type, extra, help]) {
     if (key === 'mu_road' || key === 'route_adhesion')
         extra = '按实际路面和干湿/冰雪状态填写；正式校核取实测或经核定的资料。未实测可留空（或填「-」），软件只显示附着需求并列为待核。';
     let input = type === 'select' ? `<select id="field-${key}" data-key="${key}">${!extra.includes(String(value)) ? '<option value="">请选择</option>' : ''}${extra.map(v => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(professionalText(v))}</option>`).join('')}</select>` : type === 'bool' ? `<select id="field-${key}" data-key="${key}">${typeof value !== 'boolean' ? '<option value="">请选择</option>' : ''}<option value="true" ${value === true ? 'selected' : ''}>启用</option><option value="false" ${value !== true ? 'selected' : ''}>关闭</option></select>` : `<input id="field-${key}" data-key="${key}" type="${type === 'text' || type === 'date' ? type : 'number'}" ${type !== 'text' && type !== 'date' ? 'step="any"' : ''} value="${esc(value)}" ${readOnly ? 'readonly' : ''}>`;
-    const reset = readOnly && key === 'yg_mm' && Number(value) !== 0 ? '<button type="button" class="text-button" data-reset-standard-offset>确认设为 0</button>' : '';
+    const reset = readOnly && key === 'yg_mm' && Number(importedDecimal(value)) !== 0 ? '<button type="button" class="text-button" data-reset-standard-offset>确认设为 0</button>' : '';
     const adhesionRef = key === 'mu_road' || key === 'route_adhesion' ? adhesionReferenceHTML() : '';
     return `<div class="field${invalidKeys.has(key) ? ' invalid' : ''}" data-field="${key}"><label for="field-${key}">${esc(label)} ${!['select', 'bool', 'text', 'date'].includes(type) && type ? ' · ' + esc(type) : ''}</label>${input}${(typeof extra === 'string' || help) ? `<small>${esc(help || String(extra))}</small>` : ''}${adhesionRef}${reset}</div>`;
 }

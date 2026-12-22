@@ -55,6 +55,7 @@ const gradingDisplayDefaults:Readonly<Record<string,string|boolean>>={
  acc_on:false,beta1_mode:'严格口径',eval_boundary:'原书口径'
 };
 function fieldValue(key:string){
+ if(key==='yg_mm'&&standardInput(editor.model))return standardOffset(editor.model.yg_mm);
  return key in editor.model?editor.model[key]:gradingDisplayDefaults[key];
 }
 function blankModel(): Model {
@@ -131,10 +132,14 @@ function syncDerivedStandard(input:Model){
  if(Number.isInteger(n)&&Number.isInteger(n1)&&n1>0&&n>n1)input.n2=n-n1;
  else delete input.n2;
 }
+function standardOffset(raw:unknown){
+ if(raw==null||(typeof raw==='string'&&raw.trim()===''))return '0';
+ return importedDecimal(raw)??raw;
+}
 function calculationInput(input:Model=editor.model):Model{
  const snapshot={...input};
  syncDerivedStandard(snapshot);
  if(standardInput(snapshot)&&!('acc_on' in snapshot))snapshot.acc_on=false;
- if(standardInput(snapshot)&&(snapshot.yg_mm==null||snapshot.yg_mm===''))snapshot.yg_mm='0';
+ if(standardInput(snapshot))snapshot.yg_mm=standardOffset(snapshot.yg_mm);
  return snapshot;
 }

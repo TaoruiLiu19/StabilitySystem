@@ -314,6 +314,24 @@ class BrowserInputs(unittest.TestCase):
                     self.assertIsNotNone(snapshot)
                     self.assertEqual(calculate(snapshot),expected)
 
+    def test_standard_offset_display_and_wire(self):
+        for raw in ('   ', '\t', '０', '0x0', '25'):
+            with self.subTest(raw=raw):
+                m=dict(load('例3-1'),yg_mm=raw)
+                self.page.evaluate('m=>{displayProject(m,null);openInputPage(3)}',m)
+                if raw in ('0x0','25'):
+                    reset=self.page.locator('[data-reset-standard-offset]')
+                    self.assertTrue(reset.is_visible())
+                    reset.click()
+                self.assertEqual(self.page.input_value('#field-yg_mm'),'0')
+                sent,saved=self.page.evaluate("""async()=>{
+                    await run();
+                    return [editor.resultModel, ProjectSnapshots.forSave(editor.model,false)];
+                }""")
+                self.assertIsNotNone(sent)
+                self.assertEqual(float(sent['yg_mm']),0)
+                self.assertEqual(calculate(saved),calculate(dict(m,yg_mm='0')))
+
     def test_invalid_values(self):
         for key, value in [('k1', []), ('k1', '  '), ('k1', '0x2'), ('k1', False),
                            ('acc_on', 1), ('beam_enabled', 1), ('manual', 'false'),

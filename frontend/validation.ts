@@ -142,7 +142,7 @@ function fieldProblem(field: Field): string {
  if(key==='dmin_m'&&enteredNumber('d_m')-number+enteredNumber('s_tyre_m')<=0)
   return '车板高度减去最低高度再加轮胎下沉量，须大于零';
  if(key==='n' && explicitLayout() && (number<2||number>80))return '须在 2 至 80 条轴线之间';
- if(key==='yg_mm' && !explicitLayout() && number!==0) return '当前仅支持 0';
+ if(key==='yg_mm' && !explicitLayout() && Number(importedDecimal(value))!==0) return '当前仅支持 0';
  if(key==='n1'&&!explicitLayout()&&enteredNumber('n')>0&&number>=enteredNumber('n'))return '须小于总轴数，至少为两点组保留 1 轴';
  if(key==='beam_rear_m' && String(editor.model.beam_front_m??'').trim()!=='' && number<=Number(editor.model.beam_front_m))return '必须大于前货物支点位置';
  const frameLength=Number(editor.model.n)*Number(editor.model.a_m);
