@@ -7,6 +7,25 @@ from tools.compare_baseline import ROOT, differences, run
 
 
 class BaselineTests(unittest.TestCase):
+    def test_shutdown_error_does_not_hide_last_difference(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from tools.compare_baseline import compare
+
+        def process(angle, code=0):
+            def execute(*args, **kwargs):
+                row = {'output':{'results':{'ak_deg':angle}}, 'cli':{'exit':0}, 'http':{'status':200}}
+                lines = [json.dumps([key,row]) for key in json.loads(kwargs['input'])]
+                return SimpleNamespace(stdout='\n'.join(lines), stderr='shutdown', returncode=code)
+            return execute
+        calls = iter((process(2), process(2), process(3,1)))
+        with patch('tools.compare_baseline.subprocess.run', side_effect=lambda *a,**kw:next(calls)(*a,**kw)):
+            report = compare(ROOT, ROOT, '例3-1', 'simulated')
+        paths = {row['path'] for row in report['differences']}
+        self.assertIn('$.output.results.ak_deg', paths)
+        self.assertIn('$.worker_error', paths)
+        self.assertTrue(any(row['model']=='candidate' for row in report['differences']))
+
     def test_detect_corruption(self):
         model = json.loads(next((ROOT/'examples').glob('例3-1*')).read_text(encoding='utf-8-sig'))
         original = run(ROOT, {'test': model})['test']['output']

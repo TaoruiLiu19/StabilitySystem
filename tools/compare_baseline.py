@@ -159,10 +159,15 @@ def worker():
             print(line, flush=True)
 
 
+class WorkerRows(dict):
+    """A process can fail after emitting valid rows, even during shutdown."""
+    process_error = None
+
+
 def run(root, cases):
     env = os.environ.copy()
     env.pop('PYTHONPATH', None)
-    rows = {}
+    rows = WorkerRows()
     try:
         proc = subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8', str(Path(__file__).resolve()), '--worker'],
                               cwd=root, env=env, input=json.dumps(cases), encoding='utf-8',
@@ -171,11 +176,14 @@ def run(root, cases):
             name, row = json.loads(line)
             rows[name] = row
         error = {'exit': proc.returncode, 'message': proc.stderr[-2000:] or 'missing worker result'}
-        if proc.returncode and len(rows) == len(cases):
-            rows[next(reversed(rows))]['worker_error'] = error
+        if proc.returncode:
+            rows.process_error = error
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         error = {'exit': None, 'message': repr(exc)}
-    return {k: rows.get(k, {'worker_error': error}) for k in cases}
+        rows.process_error = error
+    for name in cases:
+        rows.setdefault(name, {'worker_error': error})
+    return rows
 
 
 def expected_hashes():
@@ -202,6 +210,11 @@ def compare(base, candidate, pattern, commit):
     new = run(candidate, cases)
     hashes = {k: digest(old[k]['output']) for k in cases if k in examples and 'output' in old[k]}
     diffs = []
+    for label, rows in [('reference',ref), ('base',old), ('candidate',new)]:
+        if rows.process_error:
+            diffs.append(dict(model=label, path='$.worker_error',
+                              old=None if label=='candidate' else rows.process_error,
+                              new=rows.process_error if label=='candidate' else None))
     if commit == BASE:
         expected = expected_hashes()
         if set(expected) != set(examples):
