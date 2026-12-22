@@ -49,14 +49,15 @@ $('#review-verify-choose').onclick=()=>projectAction(async()=>{
 reviewVerifyDialog.addEventListener('cancel',event=>{if(editor.projectBusy)event.preventDefault()});
 $('#review-verify-open').onclick=()=>projectAction(async()=>{
  if(!reviewVerifyDialog.open||!verifiedReview?.model)return;
- const input=checkOpenedProject(verifiedReview.model);
+ let input:Model;
+ try{input=prepareProject(verifiedReview.model)}
+ catch(error){showReviewVerifyStatus(friendlyError(error.message),true);return}
  reviewVerifyDialog.close();
  if(!await confirmProjectChange('载入模型副本')){
   reviewVerifyDialog.showModal();
   return;
  }
- await desktopProjects()?.clear_project();
- displayProject(input,null);
+ await installCopy(input);
  verifiedReview=null;
  paintProjectState('已载入模型副本');
  $('#field-case_name')?.focus();
@@ -70,8 +71,8 @@ $('#file').onchange=e=>{
  input.value='';
  if(!file)return;
  projectAction(async()=>{
-   const data=checkOpenedProject(JSON.parse(await file.text()));
-   if(await confirmProjectChange('打开其他模型'))displayProject(data,null);
+   const data=prepareProject(JSON.parse(await file.text()));
+   if(await confirmProjectChange('打开其他模型'))await installCopy(data);
  });
 };
 (window as any).requestProjectClose=async():Promise<boolean>=>{

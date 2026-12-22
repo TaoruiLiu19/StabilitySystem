@@ -101,14 +101,14 @@ $('#practice-list').onclick=event=>{
 $('#practice-load').onclick=()=>projectAction(async()=>{
  const item=examples[practiceIndex];
  if(!item||!practiceDialog.open)return;
+ const input=prepareProject({...structuredClone(item.model),training_case:item.name});
  practiceDialog.close();
  if(!await confirmProjectChange('载入练习')){
   practiceDialog.showModal();
   $('#practice-load').focus();
   return;
  }
- await desktopProjects()?.clear_project();
- displayProject({...structuredClone(item.model),training_case:item.name},null);
+ await installCopy(input);
  $('#field-case_name')?.focus();
 });
 

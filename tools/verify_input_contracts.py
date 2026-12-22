@@ -156,6 +156,22 @@ class BrowserInputs(unittest.TestCase):
             with self.assertRaisesRegex(Exception,'布尔值'):
                 self.page.evaluate('m=>normalizeModel(m)', dict(load('三纵列_三回路'), **{key:None}))
 
+    def test_failed_review_copy_keeps_original_binding(self):
+        self.connect_files()
+        self.page.evaluate("""m=>{
+            openReviewVerify();
+            verifiedReview={model:m};
+            document.querySelector('#review-verify-open').click();
+        }""", dict(load('例3-1'), acc_on=1))
+        self.page.wait_for_function('!editor.projectBusy')
+        self.assertEqual(self.page.evaluate('editor.model.case_name'), 'A')
+        self.assertEqual(self.api._project.path, self.a)
+        self.page.keyboard.press('Escape')
+        self.page.fill('#field-case_name','still A')
+        self.page.keyboard.press('Control+s')
+        self.page.wait_for_function('!editor.projectBusy')
+        self.assertEqual(json.loads(self.a.read_bytes())['case_name'], 'still A')
+
     def test_invalid_values(self):
         for key, value in [('k1', []), ('k1', '  '), ('k1', '0x2'), ('k1', False),
                            ('acc_on', 1), ('beam_enabled', 1), ('manual', 'false'),

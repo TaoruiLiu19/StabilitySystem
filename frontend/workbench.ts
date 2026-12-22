@@ -214,12 +214,11 @@ $('#library-list').onclick=event=>libraryWork(async()=>{
    await libraryApi().library_remove(item.id);await refreshLibrary();libraryStatus('已移除本机记录。');
   });
  }else if(item.kind==='project'){
-  const input=checkOpenedProject(item.model);
+  const input=prepareProject(item.model);
   libraryDialog.close();
   await projectAction(async()=>{
    if(!await confirmProjectChange('打开工程版本'))return;
-   await libraryApi().clear_project();
-   displayProject(input,null);invalidate();paintProjectState('版本副本 · 未保存');
+   await installCopy(input);invalidate();paintProjectState('版本副本 · 未保存');
   });
  }else previewVehicle(item.title,item.model,item.training,item.vehicle_source??'personal');
 });

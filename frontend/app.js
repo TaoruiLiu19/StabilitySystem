@@ -2788,8 +2788,14 @@ async function projectAction(work) {
         paintProjectState(friendlyError(error.message), true);
     }
 }
+function prepareProject(input) {
+    return normalizeModel(checkOpenedProject(input));
+}
 function displayProject(input, location, recovered) {
-    installProject(normalizeModel(input), location, recovered);
+    installProject(prepareProject(input), location, recovered);
+}
+function installCopy(prepared) {
+    return commitProjectSwitch(async () => desktopProjects()?.clear_project(), () => installProject(prepared, null));
 }
 function installProject(input, location, recovered) {
     inputIssuesRequested = false;
@@ -2814,8 +2820,7 @@ function newModel() {
     return projectAction(async () => {
         if (!await confirmProjectChange('新建模型'))
             return;
-        await desktopProjects()?.clear_project();
-        displayProject(blankModel(), null);
+        await installCopy(prepareProject(blankModel()));
         $('#field-case_name')?.focus();
     });
 }
@@ -2849,7 +2854,7 @@ function openModel() {
             return;
         if (version !== editor.editVersion)
             throw Error('打开期间当前工程已修改，已取消切换。');
-        const input = normalizeModel(checkOpenedProject(file.model));
+        const input = prepareProject(file.model);
         await commitProjectSwitch(async () => {
             if ('token' in file)
                 await api.confirm_project(file.token);
@@ -2953,7 +2958,7 @@ $('#recovery-restore').onclick = () => projectAction(async () => {
         const preview = await api.preview_recovery(key);
         if ('error' in preview)
             throw Error(preview.error);
-        const input = normalizeModel(checkOpenedProject(preview.model));
+        const input = prepareProject(preview.model);
         const record = await api.restore_recovery(key, preview.digest, !!api.confirm_recovery);
         if ('error' in record)
             throw Error(record.error);
@@ -3047,14 +3052,20 @@ reviewVerifyDialog.addEventListener('cancel', event => { if (editor.projectBusy)
 $('#review-verify-open').onclick = () => projectAction(async () => {
     if (!reviewVerifyDialog.open || !verifiedReview?.model)
         return;
-    const input = checkOpenedProject(verifiedReview.model);
+    let input;
+    try {
+        input = prepareProject(verifiedReview.model);
+    }
+    catch (error) {
+        showReviewVerifyStatus(friendlyError(error.message), true);
+        return;
+    }
     reviewVerifyDialog.close();
     if (!await confirmProjectChange('载入模型副本')) {
         reviewVerifyDialog.showModal();
         return;
     }
-    await desktopProjects()?.clear_project();
-    displayProject(input, null);
+    await installCopy(input);
     verifiedReview = null;
     paintProjectState('已载入模型副本');
     $('#field-case_name')?.focus();
@@ -3069,9 +3080,9 @@ $('#file').onchange = e => {
     if (!file)
         return;
     projectAction(async () => {
-        const data = checkOpenedProject(JSON.parse(await file.text()));
+        const data = prepareProject(JSON.parse(await file.text()));
         if (await confirmProjectChange('打开其他模型'))
-            displayProject(data, null);
+            await installCopy(data);
     });
 };
 window.requestProjectClose = async () => {
@@ -4083,14 +4094,14 @@ $('#practice-load').onclick = () => projectAction(async () => {
     const item = examples[practiceIndex];
     if (!item || !practiceDialog.open)
         return;
+    const input = prepareProject({ ...structuredClone(item.model), training_case: item.name });
     practiceDialog.close();
     if (!await confirmProjectChange('载入练习')) {
         practiceDialog.showModal();
         $('#practice-load').focus();
         return;
     }
-    await desktopProjects()?.clear_project();
-    displayProject({ ...structuredClone(item.model), training_case: item.name }, null);
+    await installCopy(input);
     $('#field-case_name')?.focus();
 });
 function loadExamples() {
@@ -4496,13 +4507,12 @@ $('#library-list').onclick = event => libraryWork(async () => {
         });
     }
     else if (item.kind === 'project') {
-        const input = checkOpenedProject(item.model);
+        const input = prepareProject(item.model);
         libraryDialog.close();
         await projectAction(async () => {
             if (!await confirmProjectChange('打开工程版本'))
                 return;
-            await libraryApi().clear_project();
-            displayProject(input, null);
+            await installCopy(input);
             invalidate();
             paintProjectState('版本副本 · 未保存');
         });

@@ -108,8 +108,14 @@ async function confirmProjectChange(action:string):Promise<boolean>{
 async function projectAction(work:()=>Promise<void>){
  try{await editor.projectAction(work)}catch(error){paintProjectState(friendlyError(error.message),true)}
 }
+function prepareProject(input:Model){
+ return normalizeModel(checkOpenedProject(input));
+}
 function displayProject(input:Model,location:ProjectLocation|null,recovered?:RecoveryRecord){
- installProject(normalizeModel(input),location,recovered);
+ installProject(prepareProject(input),location,recovered);
+}
+function installCopy(prepared:Model){
+ return commitProjectSwitch(async()=>desktopProjects()?.clear_project(),()=>installProject(prepared,null));
 }
 function installProject(input:Model,location:ProjectLocation|null,recovered?:RecoveryRecord){
  inputIssuesRequested=false;
@@ -127,8 +133,7 @@ function installProject(input:Model,location:ProjectLocation|null,recovered?:Rec
 }
 function newModel(){return projectAction(async()=>{
  if(!await confirmProjectChange('新建模型'))return;
- await desktopProjects()?.clear_project();
- displayProject(blankModel(),null);
+ await installCopy(prepareProject(blankModel()));
  $('#field-case_name')?.focus();
 })}
 async function commitProjectSwitch(commit:()=>Promise<unknown>, install:()=>void){
@@ -150,7 +155,7 @@ function openModel(){
   const file=await (api.preview_project && api.confirm_project ? api.preview_project() : api.open_project());
   if(!file)return;
   if(version!==editor.editVersion)throw Error('打开期间当前工程已修改，已取消切换。');
-  const input=normalizeModel(checkOpenedProject(file.model));
+  const input=prepareProject(file.model);
   await commitProjectSwitch(async()=>{
    if('token' in file)await api.confirm_project!(file.token as string);
   },()=>installProject(input,file.as_copy?null:file));
