@@ -38,14 +38,14 @@ function scheduleCheck(){
    if(current!==checkRequest)return;
    box.hidden=false;box.className=state;box.textContent=text;
   };
-  if(!changed)return;
+  if(!editor.changed)return;
   const issues=fields.flatMap(group=>missingOf(group));
-  const error=issues.find(f=>String(model[f[0]]??'').trim()!=='');
+  const error=issues.find(f=>String(editor.model[f[0]]??'').trim()!=='');
   if(error){message(error[1]+' · '+fieldProblem(error),'warn');return}
-  if(!explicitLayout()&&!model.manual){
+  if(!explicitLayout()&&!editor.model.manual){
    const [n,n1,n2,pitch,x]=['n','n1','n2','a_m','xg_mm'].map(enteredNumber);
-   if(model.mode&&n1+n2===n&&n1>0&&n2>0&&pitch>0&&Number.isFinite(x)){
-    const sign=model.mode==='三点·一点在前两点在后'?1:-1;
+   if(editor.model.mode&&n1+n2===n&&n1>0&&n2>0&&pitch>0&&Number.isFinite(x)){
+    const sign=editor.model.mode==='三点·一点在前两点在后'?1:-1;
     const limits=[sign*n2*pitch*500,-sign*n1*pitch*500].sort((a,b)=>a-b);
     if(x<=limits[0]||x>=limits[1]){
      message(`重心投影不在支承内部 · 纵向偏移应在 ${limits[0]} 与 ${limits[1]} mm 之间`,'fail');return;
@@ -112,14 +112,14 @@ async function refreshLibrary(){
  renderLibrary();
 }
 function openLibrary(kind:string){
- if(projectBusy||libraryBusy||libraryDialog.open)return;
+ if(editor.projectBusy||libraryBusy||libraryDialog.open)return;
  const vehicle=kind==='vehicle';
  libraryKind=kind;
  vehicleFilter='all';
  $('#library-vehicle-filter').hidden=!vehicle;
  $('#library-title').textContent=vehicle?'车辆参数库':'工程版本';
  $('#library-note').textContent=vehicle?'旧库车型只供参考。请用已核过的轴数、整车质量和标定数据另存实车配置。套用不改变本工程的货物、重心或路线。':'各版本独立保存在本机。打开版本会创建副本，原文件保持不变。';
- $('#library-name').value=vehicle?String(model.vehicle_name||''):String(model.case_name||'');
+ $('#library-name').value=vehicle?String(editor.model.vehicle_name||''):String(editor.model.case_name||'');
  $('#library-label').textContent=vehicle?'车型与配置名称':'工程版本名称';
  $('#library-query').value='';$('#library-confirm').hidden=true;
  $('#library-save').textContent=vehicle?'另存我的实车配置':'保存新版本';
@@ -160,8 +160,8 @@ function confirmLibrary(question:string,detail:string,apply:()=>Promise<void>){
 $('#library-cancel').onclick=()=>{$('#library-confirm').hidden=true};
 function previewVehicle(title:string,source:Model,training:boolean,category:VehicleSource='project_file'){
  // The library whitelist is authoritative. Applying a profile never copies project data.
- const before=revision, previousPage=overviewMode?0:page;
- const candidate:Model={...model};
+ const before=editor.revision, previousPage=overviewMode?0:page;
+ const candidate:Model={...editor.model};
  for(const key of libraryKeys){
   delete candidate[key];
   if(Object.prototype.hasOwnProperty.call(source,key))candidate[key]=structuredClone(source[key]);
@@ -176,8 +176,8 @@ function previewVehicle(title:string,source:Model,training:boolean,category:Vehi
   const text=typeof value==='object'?JSON.stringify(value):String(value);
   return text.length>145?text.slice(0,144)+'…':text;
  };
- const changes=libraryKeys.filter(k=>JSON.stringify(model[k])!==JSON.stringify(next[k]))
-  .map(key=>`${fieldNames[key]||key}　${format(model[key])} → ${format(next[key])}`);
+ const changes=libraryKeys.filter(k=>JSON.stringify(editor.model[k])!==JSON.stringify(next[k]))
+  .map(key=>`${fieldNames[key]||key}　${format(editor.model[key])} → ${format(next[key])}`);
  const missing=['n','m2_t','a_m','d_m','H2_m','H0_m'].filter(key=>format(next[key])==='未填');
  const notes=[
   category==='legacy_reference'?'旧库只供参考。没有记录的轴数、整车质量等不会从当前车辆继承。':'只替换车辆参数，不改货物、重心、路线，也不改库里任何已保存的记录。',
@@ -188,11 +188,11 @@ function previewVehicle(title:string,source:Model,training:boolean,category:Vehi
   changes.join('\n')||'车辆参数相同。'
  ];
  confirmLibrary('套用车型「'+title+'」并替换当前车辆配置？',notes.filter(Boolean).join('\n'),async()=>{
-   if(before!==revision){libraryStatus('当前参数已改变，请重新预览后再套用。');return}
-   replaceModel(next);
+   if(before!==editor.revision){libraryStatus('当前参数已改变，请重新预览后再套用。');return}
+   editor.replaceModel(next);
    page=availablePages().includes(previousPage)?previousPage:2;
    overviewMode=false;$('#toggle-view').textContent='分组总览';
-   invalidKeys.clear();navigationId++;
+   invalidKeys.clear();editor.nextNavigation();
    libraryDialog.close();$('#back-input').click();invalidate();render();
    paintProjectState('已套用 '+title+' · 未保存');
  });
@@ -233,10 +233,10 @@ async function measurementAction(action:string,file?:File){
  const panel=$('#result .measure') as HTMLElement;
  const status=$('#measure-status');
  const save=$('[data-measure=save]');
- if(!panel||!resultModel||panel.hasAttribute('aria-busy'))return;
+ if(!panel||!editor.resultModel||panel.hasAttribute('aria-busy'))return;
  if(action==='open'){$('#measured-file').click();return}
  panel.setAttribute('aria-busy','true');
- const current=resultModel;
+ const current=editor.resultModel;
  try{
   const stem=projectFileStem(current);
   if(action==='save'){
@@ -252,7 +252,7 @@ async function measurementAction(action:string,file?:File){
   }
   const reply=await WorkbenchApi.post('/api/measure', request);
   const data=await reply.json();
-  if(!panel.isConnected||resultModel!==current)return;
+  if(!panel.isConnected||editor.resultModel!==current)return;
   if(!reply.ok)throw Error(data.error||'实测对照失败');
   if(!file){
    status.textContent=await saveExport(new Blob(['\ufeff',data.template],{type:'text/csv;charset=utf-8'}),stem+'-实测模板.csv');

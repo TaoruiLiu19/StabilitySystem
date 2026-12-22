@@ -24,15 +24,15 @@ function openRouteImport(){
  routeImportDialog.showModal();
 }
 function routeImportDraft(): {rows:Model[];first:number}|undefined {
- if(!routeImport||routeImport.modelRevision!==revision||!routeImportDialog.open)return;
+ if(!routeImport||routeImport.modelRevision!==editor.revision||!routeImportDialog.open)return;
  const replacing=routeImportMode.value==='replace';
- if(!replacing&&model.route_sections!=null&&!Array.isArray(model.route_sections)){
+ if(!replacing&&editor.model.route_sections!=null&&!Array.isArray(editor.model.route_sections)){
   showRouteImportStatus('现有路段格式有误，请改用替换方式。',true);
   return;
  }
  const existing=replacing?[]:routeRows();
  const rows=[...existing,...routeImport.rows.map(row=>row.values)];
- const modelSize=new TextEncoder().encode(JSON.stringify({...model,route_sections:rows})).byteLength;
+ const modelSize=new TextEncoder().encode(JSON.stringify({...editor.model,route_sections:rows})).byteLength;
  if(modelSize>routeImport.max_model_bytes){
   showRouteImportStatus('写入后将超出单个模型的容量。可拆分勘测表，分别保存和计算。',true);
   return;
@@ -57,8 +57,8 @@ routeImportFile.onchange=async ()=>{
  resetRouteImport();
  const file=routeImportFile.files?.[0];
  if(!file)return;
- const request=routeImportRequest, current=revision;
- const active=()=>request===routeImportRequest&&current===revision&&routeImportDialog.open;
+ const request=routeImportRequest, current=editor.revision;
+ const active=()=>request===routeImportRequest&&current===editor.revision&&routeImportDialog.open;
  showRouteImportStatus('正在读取勘测表…');
  try{
   const response=await fetch('/api/route-table',{method:'POST',headers:{'Content-Type':'text/csv'},body:file});
@@ -78,7 +78,7 @@ routeImportFile.onchange=async ()=>{
 routeImportApply.onclick=()=>{
  const draft=routeImportDraft();
  if(!draft)return;
- model.route_sections=draft.rows;
+ editor.model.route_sections=draft.rows;
  invalidKeys.delete('route_sections');
  routeImportDialog.close();
  invalidate();

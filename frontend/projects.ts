@@ -4,7 +4,6 @@ function projectFileStem(input:Model|null):string {
 }
 function download(name,data){let a=document.createElement('a');let url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),600000)}
 
-let projectLocation: ProjectLocation|null=null, projectBusy=false;
 let recoveryWork=Promise.resolve(),recoveryTimer:number|undefined,recoverySource='',bridgeConnected=false;
 const projectDialog=document.querySelector<HTMLDialogElement>('#project-unsaved')!;
 const reviewVerifyDialog=document.querySelector<HTMLDialogElement>('#review-verify')!;
@@ -17,8 +16,8 @@ function desktopProjects():ProjectBridge|undefined {
 }
 function paintProjectState(message='',error=false){
  const status: HTMLElement=$('#project-file-status');
- status.textContent=message||(projectLocation?`${projectLocation.name} · ${changed?'未保存':'已保存'}`:changed?'模型尚未保存':'');
- status.title=message||(projectLocation?.path??'');
+ status.textContent=message||(editor.projectLocation?`${editor.projectLocation.name} · ${editor.changed?'未保存':'已保存'}`:editor.changed?'模型尚未保存':'');
+ status.title=message||(editor.projectLocation?.path??'');
  status.classList.toggle('project-error',error);
 }
 function queueRecovery(work:()=>Promise<void>,failure:string){
@@ -26,15 +25,15 @@ function queueRecovery(work:()=>Promise<void>,failure:string){
  return recoveryWork;
 }
 function scheduleRecovery(){
- if(!changed||recoveryTimer!==undefined||typeof desktopProjects()?.write_recovery!=='function')return;
+ if(!editor.changed||recoveryTimer!==undefined||typeof desktopProjects()?.write_recovery!=='function')return;
  recoveryTimer=window.setTimeout(()=>{
   recoveryTimer=undefined;
   void queueRecovery(async()=>{
    const api=desktopProjects();
-   if(!changed||!api)return;
-   const snapshot={...structuredClone(model),format:MODEL_FORMAT,schema_version:MODEL_VERSION};
-   if(axleCountPending)alignLayoutRows(snapshot);
-   const response=await api.write_recovery(snapshot,page,projectLocation?.name||recoverySource);
+   if(!editor.changed||!api)return;
+   const snapshot={...structuredClone(editor.model),format:MODEL_FORMAT,schema_version:MODEL_VERSION};
+   if(editor.axleCountPending)alignLayoutRows(snapshot);
+   const response=await api.write_recovery(snapshot,page,editor.projectLocation?.name||recoverySource);
    if(response?.error)throw Error(response.error);
   },'无法保存自动草稿，请手动保存模型。');
  },500);
@@ -71,8 +70,8 @@ namespace ProjectSnapshots {
 }
 
 async function saveModel(saveAs=false):Promise<boolean>{
- const snapshot=ProjectSnapshots.forSave(model, axleCountPending);
- const api=desktopProjects(), observed=editVersion;
+ const snapshot=ProjectSnapshots.forSave(editor.model, editor.axleCountPending);
+ const api=desktopProjects(), observed=editor.editVersion;
  if(!api){
   download(projectFileStem(snapshot)+'.stab_model',snapshot);
   paintProjectState('请在下载位置核对文件');
@@ -80,14 +79,13 @@ async function saveModel(saveAs=false):Promise<boolean>{
  }
  const file=await api.save_project(snapshot,saveAs);
  if(!file)return false;
- projectLocation=file;
- if(observed===editVersion){model.k1=FIXED_K1;changed=false;}
+ editor.saved(file, observed, FIXED_K1);
  paintProjectState();
- if(!changed)await clearActiveRecovery();
- return !changed;
+ if(!editor.changed)await clearActiveRecovery();
+ return !editor.changed;
 }
 async function confirmProjectChange(action:string):Promise<boolean>{
- if(!changed)return true;
+ if(!editor.changed)return true;
  $('#project-unsaved-message').textContent=`${action}前是否保存修改？`;
  const choice=await new Promise<string>(resolve=>{
   const listeners=new AbortController();
@@ -108,9 +106,7 @@ async function confirmProjectChange(action:string):Promise<boolean>{
  return choice==='discard';
 }
 async function projectAction(work:()=>Promise<void>){
- if(projectBusy)return;
- projectBusy=true;
- try{await work()}catch(error){paintProjectState(friendlyError(error.message),true)}finally{projectBusy=false}
+ try{await editor.projectAction(work)}catch(error){paintProjectState(friendlyError(error.message),true)}
 }
 function displayProject(input:Model,location:ProjectLocation|null,recovered?:RecoveryRecord){
  installProject(normalizeModel(input),location,recovered);
@@ -118,8 +114,7 @@ function displayProject(input:Model,location:ProjectLocation|null,recovered?:Rec
 function installProject(input:Model,location:ProjectLocation|null,recovered?:RecoveryRecord){
  inputIssuesRequested=false;
  paintInputIssues([]);
- replaceModel(input);
- projectLocation=location;
+ editor.replaceModel(input,location);
  recoverySource=recovered?.source_name??'';
  page=recovered&&availablePages().includes(recovered.page)?recovered.page:0;
  overviewMode=false;invalidKeys=new Set();
@@ -138,7 +133,7 @@ function newModel(){return projectAction(async()=>{
 })}
 function openModel(){
  const api=desktopProjects();
- if(!api){if(!projectBusy)$('#file').click();return}
+ if(!api){if(!editor.projectBusy)$('#file').click();return}
  return projectAction(async()=>{
   if(!await confirmProjectChange('打开其他模型'))return;
   const file=await (api.preview_project && api.confirm_project ? api.preview_project() : api.open_project());

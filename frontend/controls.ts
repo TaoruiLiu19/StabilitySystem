@@ -3,11 +3,11 @@ function updateGuide(){
  const pending=visible.filter(f=>!!fieldProblem(f));
  $('#guide-toggle').textContent='填写指引'+(pending.length?' · '+pending.length:'');
  $('#guide-req-title').textContent=pending.length?'待检查 '+pending.length+' 项':'必填项已填写';
- $('#guide-list').innerHTML=visible.map(f=>{const problem=fieldProblem(f), status=problem||(!isRequired(f)&&!String(model[f[0]]??'').trim()?'选填':'已填写');return `<li><button type="button" class="guide-field" data-guide-field="${esc(f[0])}" title="定位到${esc(f[1])}"><span class="nm">${esc(f[1])}</span><em>${esc(unitOf(f))}</em><i class="${problem?'':status==='已填写'?'filled':'opt'}">${esc(status)}</i></button></li>`}).join('');
+ $('#guide-list').innerHTML=visible.map(f=>{const problem=fieldProblem(f), status=problem||(!isRequired(f)&&!String(editor.model[f[0]]??'').trim()?'选填':'已填写');return `<li><button type="button" class="guide-field" data-guide-field="${esc(f[0])}" title="定位到${esc(f[1])}"><span class="nm">${esc(f[1])}</span><em>${esc(unitOf(f))}</em><i class="${problem?'':status==='已填写'?'filled':'opt'}">${esc(status)}</i></button></li>`}).join('');
 }
 function updateBeamReference(){
  const panel=$('#beam-reference');if(!panel)return;
- const n=Number(model.n), a=Number(model.a_m), raw=model.beam_cargo_xg_mm;
+ const n=Number(editor.model.n), a=Number(editor.model.a_m), raw=editor.model.beam_cargo_xg_mm;
  if(!Number.isFinite(n)||!Number.isFinite(a)||n<=0||a<=0){panel.textContent='请先填写挂车轴数与相邻轴距，再核对支点坐标。';return}
  const length=n*a;
  const origin=`车架计算长度 ${length.toFixed(2)} m；支点位置从前端横梁起算，向后为正。`;
@@ -16,8 +16,8 @@ function updateBeamReference(){
  panel.textContent=origin+` 按当前货物重心偏移换算，重心距前端横梁 ${x.toFixed(2)} m；该值须位于两个支点之间。`;
 }
 function pageHint(group: Group, count: number): string {
-  if(group.title==='挂车受力与变形' && explicitLayout() && !model.beam_enabled)return '<div class="page-hint"><strong>纵梁计算</strong><p>适用于货物横向居中且各轴线货载不产生净扭矩的布置。</p></div>';
-  if(group.title==='挂车受力与变形' && model.beam_enabled===true) return '<div class="page-hint"><strong>支点和重心的坐标基准</strong><p id="beam-reference"></p><p>上一步的重心偏移用于稳定性模型；本页填写货物本身的重心偏移。</p></div>';
+  if(group.title==='挂车受力与变形' && explicitLayout() && !editor.model.beam_enabled)return '<div class="page-hint"><strong>纵梁计算</strong><p>适用于货物横向居中且各轴线货载不产生净扭矩的布置。</p></div>';
+  if(group.title==='挂车受力与变形' && editor.model.beam_enabled===true) return '<div class="page-hint"><strong>支点和重心的坐标基准</strong><p id="beam-reference"></p><p>上一步的重心偏移用于稳定性模型；本页填写货物本身的重心偏移。</p></div>';
   if(group.title==='挂车受力与变形' && count<=2) return '<div class="page-hint"><strong>车架受力计算</strong><p>关闭时仅计算稳定性和塌点。启用后，请填写支点位置、货物重心和车架刚度。</p><ul><li>未填允许值时，该项显示「未校核」。</li><li>惯性矩须采用整车口径。</li></ul></div>';
   if(group===fields[3]&&explicitLayout()&&columnCount()===2)return '<div class="page-hint"><strong>二纵列逐悬架编点</strong><p>与三纵列相同：每格可选 A/B/C 回路或停用悬架。需回到按一点/两点组轴数计算时，将上方「逐悬架自选编点」改为关闭。</p></div>';
   if(explicitLayout()&&group===fields[6])return '<div class="page-hint"><strong>适用工况</strong><p>按下一页填写的纵横坡组合计算。单悬架额定值采用挂车参数或编点页填写的回路额定值。附着系数用于整体抗滑筛查。</p></div>';
@@ -38,7 +38,7 @@ function adhesionReferenceHTML(): string {
 }
 function fieldHTML([key,label,type,extra,help]: Field): string {
   const readOnly=key==='k1'||(!explicitLayout()&&(key==='n2'||key==='yg_mm'));
-  let value=model[key]??(key==='column_count'?'2纵列':key==='beam_enabled'?false:'');
+  let value=editor.model[key]??(key==='column_count'?'2纵列':key==='beam_enabled'?false:'');
   if(readOnly&&key==='n2')extra='由总轴数减一点组轴数。';
   if(readOnly&&key==='yg_mm'){
    if(String(value).trim()==='')value=0;
@@ -74,7 +74,7 @@ function suspensionCountsHTML(): string {
  if(!size)return '';
  const counts:Record<string,number>={};
  for(let i=0;i<size.axles;i++)for(let j=0;j<size.columns;j++){
-  const state=suspensionState(model.suspension_grid?.[i]?.[j]);
+  const state=suspensionState(editor.model.suspension_grid?.[i]?.[j]);
   counts[state]=(counts[state]??0)+1;
  }
  const chips=[...[...usableCircuits()].map(group=>[group,`${group} 回路`]),['-','停用'],['?','待编点']];
@@ -124,13 +124,13 @@ function renderLayoutPreview(data: LayoutPreview){
  panel.scrollIntoView({block:'nearest'});
 }
 async function verifyLayout(request: number, showPreview: boolean): Promise<boolean> {
- const current=revision;
- const active=()=>request===navigationId&&current===revision&&page===3&&!overviewMode;
+ const current=editor.revision;
+ const active=()=>request===editor.navigationId&&current===editor.revision&&page===3&&!overviewMode;
  const status=$('#layout-check-status'), preview=$('#layout-preview');
  status.textContent='正在检查支承布置…';
  preview.hidden=true;
  try{
-  const response=await WorkbenchApi.post('/api/layout-preview', model);
+  const response=await WorkbenchApi.post('/api/layout-preview', editor.model);
   const data=await response.json();
   if(!active())return false;
   if(!response.ok)throw Error(friendlyError(data.error||'编点检查失败'));
@@ -164,7 +164,7 @@ function suspensionGridHTML(label: string): string {
   <table><thead><tr><th scope="col">回路</th><th scope="col">悬架</th><th scope="col">纵向 / m</th><th scope="col">横向 / m</th></tr></thead><tbody></tbody></table></div>
  </section>`;
  return vehicleGrid('suspension_grid',label,'从车头向后数轴线。面对行驶方向，从左向右数纵列。按实际油路逐格选择，也可一次设置整条轴线。',(i,j)=>{
-  const state=suspensionState(model.suspension_grid?.[i]?.[j]);
+  const state=suspensionState(editor.model.suspension_grid?.[i]?.[j]);
   return `<select ${i===0&&j===0?'id="field-suspension_grid"':''} aria-label="第 ${i+1} 轴线，第 ${j+1} 纵列"
    data-station="${i}" data-column="${j}" data-suspension-state="${state}">${options.map(([key,text])=>`<option value="${key}" ${state===key?'selected':''}>${text}</option>`).join('')}</select>`;
  },{summary,footer,actions:i=>`<select class="suspension-row-select" aria-label="第 ${i+1} 轴线整轴设置" data-suspension-row="${i}">
@@ -172,7 +172,7 @@ function suspensionGridHTML(label: string): string {
 }
 function circuitSpringsHTML(label: string): string {
  const rows=[...usableCircuits()].map(group=>{
-  const spring=model.circuit_springs?.[group]||{};
+  const spring=editor.model.circuit_springs?.[group]||{};
   return `<tr><th scope="row">${group}</th><td><input ${group==='A'?'id="field-circuit_springs"':''} type="number" step="any" aria-label="${group} 回路整组刚度" data-spring="${group}" data-property="stiffness_kN_mm" value="${esc(spring.stiffness_kN_mm??'')}"></td>
    <td><input type="number" step="any" aria-label="${group} 回路支承高度差" data-spring="${group}" data-property="rest_offset_mm" placeholder="0" value="${esc(spring.rest_offset_mm??'')}"></td></tr>`;
  });
@@ -182,9 +182,9 @@ function circuitSpringsHTML(label: string): string {
 }
 function circuitRatingsHTML(label:string):string {
  const key='circuit_suspension_limits_kN';
- const values=model[key];
+ const values=editor.model[key];
  const open=invalidKeys.has(key)||[...usableCircuits()].some(group=>String(values?.[group]??'').trim());
- const fallback=esc(model.suspension_limit_kN??'');
+ const fallback=esc(editor.model.suspension_limit_kN??'');
  const fields=[...usableCircuits()].map(group=>`<label class="field">${group} 回路单悬架 / kN
   <input type="number" min="0" step="any" data-circuit-rating="${group}" value="${esc(values?.[group]??'')}" placeholder="${fallback}"></label>`);
  return `<details class="circuit-ratings field wide${invalidKeys.has(key)?' invalid':''}" data-field="${key}" ${open?'open':''}>
@@ -194,11 +194,11 @@ function circuitRatingsHTML(label:string):string {
   <button type="button" class="text-button" data-reset-circuit-ratings>恢复默认额定值</button></details>`;
 }
 function mechanicalStopGridHTML(label: string): string {
- const rows=Array.isArray(model.collapse_stop_grid)?model.collapse_stop_grid:[];
- const gap=String(model.collapse_gap_mm??'').trim();
+ const rows=Array.isArray(editor.model.collapse_stop_grid)?editor.model.collapse_stop_grid:[];
+ const gap=String(editor.model.collapse_gap_mm??'').trim();
  let anchor=true;
  return vehicleGrid('collapse_stop_grid',label,'单位 mm。留空采用统一值。确认没有有效限位时填「-」。',(i,j)=>{
-  const circuit=model.suspension_grid?.[i]?.[j];
+  const circuit=editor.model.suspension_grid?.[i]?.[j];
   if(!usableCircuits().includes(circuit||'—'))return circuit==='-'?'停用':'待编点';
   const id=anchor?'id="field-collapse_stop_grid"':'';
   anchor=false;
@@ -213,8 +213,8 @@ function stopPropertiesProblem(value:unknown):string {
   const {axle,column}=row??{};
   const label=`第 ${index+1} 行`;
   if(!Number.isInteger(axle)||!Number.isInteger(column)||axle<1||column<1)return `${label}请选择限位位置`;
-  const assigned=model.suspension_grid?.[axle-1]?.[column-1]??'—';
-  const gap=String(model.collapse_stop_grid?.[axle-1]?.[column-1]??'').trim()||String(model.collapse_gap_mm??'').trim();
+  const assigned=editor.model.suspension_grid?.[axle-1]?.[column-1]??'—';
+  const gap=String(editor.model.collapse_stop_grid?.[axle-1]?.[column-1]??'').trim()||String(editor.model.collapse_gap_mm??'').trim();
   if(!usableCircuits().includes(assigned)||!gap||!Number.isFinite(Number(gap))||Number(gap)<0)
    return `${label}请选择启用悬架且下沉量已知的位置`;
   const id=`${axle}:${column}`;
@@ -229,9 +229,9 @@ function stopPropertiesProblem(value:unknown):string {
 }
 function stopPropertiesHTML(label:string):string {
  const key='collapse_stop_properties';
- const value=model[key];
+ const value=editor.model[key];
  const rows=Array.isArray(value)?value:[];
- const grid=Array.isArray(model.suspension_grid)?model.suspension_grid:[];
+ const grid=Array.isArray(editor.model.suspension_grid)?editor.model.suspension_grid:[];
  const options=grid.flatMap((station:string,index:number)=>typeof station==='string'?[...station].flatMap((group,column)=>
   usableCircuits().includes(group)?[{id:`${index+1}:${column+1}`,name:`${index+1} 轴 / ${column+1} 列 · ${group} 回路`}]:[]):[]);
  const column=(row:any,index:number,property:'limit_kN'|'stiffness_kN_mm',name:string,fallback:unknown)=>
@@ -241,8 +241,8 @@ function stopPropertiesHTML(label:string):string {
   const stale=position&&!options.some(option=>option.id===position)?`<option selected value="${esc(position)}">${esc(position)} · 当前位置不可用</option>`:'';
   return `<tr><td><select aria-label="第 ${index+1} 行限位位置" data-stop-property-row="${index}" data-stop-property-key="position"><option value="">选择限位位置</option>${stale}${options.map(option=>
    `<option value="${option.id}" ${option.id===position?'selected':''}>${option.name}</option>`).join('')}</select></td>
-   ${column(row,index,'limit_kN','允许载荷',model.collapse_stop_limit_kN)}
-   ${fourCircuits()?column(row,index,'stiffness_kN_mm','等效刚度',model.collapse_stop_stiffness_kN_mm):''}
+   ${column(row,index,'limit_kN','允许载荷',editor.model.collapse_stop_limit_kN)}
+   ${fourCircuits()?column(row,index,'stiffness_kN_mm','等效刚度',editor.model.collapse_stop_stiffness_kN_mm):''}
    <td><button type="button" class="text-button" data-remove-stop-property="${index}" aria-label="移除第 ${index+1} 行限位参数">移除</button></td></tr>`;
  }).join('');
  const open=rows.length||invalidKeys.has(key);

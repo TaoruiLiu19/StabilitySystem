@@ -1,4 +1,4 @@
-function bindFormEvents() {
+function bindFormEvents(editor:WorkbenchSession) {
 $('#input-checklist-list').onclick=(e:MouseEvent)=>{
  const entry=(e.target as Element).closest<HTMLButtonElement>('[data-issue-page]');
  if(!entry)return;
@@ -15,7 +15,7 @@ document.addEventListener('click',event=>{
 document.addEventListener('keydown',event=>{
  if(event.key==='Escape'&&$('#guide-panel').classList.contains('is-open'))$('#close-guide').click();
 });
-$('#toggle-view').onclick=()=>{navigationId++;overviewMode=!overviewMode;invalidKeys=new Set();$('#page-error').hidden=true;$('#toggle-view').textContent=overviewMode?'分步视图':'分组总览';render()};
+$('#toggle-view').onclick=()=>{editor.nextNavigation();overviewMode=!overviewMode;invalidKeys=new Set();$('#page-error').hidden=true;$('#toggle-view').textContent=overviewMode?'分步视图':'分组总览';render()};
 $('#form').addEventListener('focusin',()=>syncSchematicFocus());
 $('#form').addEventListener('focusout',()=>syncSchematicFocus());
 $('#page-schematic').onclick=(e:MouseEvent)=>{
@@ -58,33 +58,33 @@ $('#form').oninput=e=>{
   key='route_sections';
   const rows=[...routeRows()], i=Number(e.target.dataset.routeRow);
   rows[i]={...rows[i],[e.target.dataset.routeKey]:e.target.value};
-  model[key]=rows;
+  editor.model[key]=rows;
  }else if(e.target.dataset.circuitRating!==undefined){
   key='circuit_suspension_limits_kN';
-  const value=model[key];
+  const value=editor.model[key];
   const ratings=value&&typeof value==='object'&&!Array.isArray(value)?value:{};
-  model[key]={...ratings,[e.target.dataset.circuitRating]:e.target.value};
+  editor.model[key]={...ratings,[e.target.dataset.circuitRating]:e.target.value};
  }else if(e.target.dataset.spring!==undefined){
   key='circuit_springs';
   const group=e.target.dataset.spring,property=e.target.dataset.property;
-  const current=model[key]||{};
-  model[key]={...current,[group]:{...current[group],[property]:e.target.value}};
+  const current=editor.model[key]||{};
+  editor.model[key]={...current,[group]:{...current[group],[property]:e.target.value}};
  }else if(e.target.dataset.stopPropertyRow!==undefined){
   key='collapse_stop_properties';
-  const rows=[...model[key]], index=Number(e.target.dataset.stopPropertyRow);
+  const rows=[...editor.model[key]], index=Number(e.target.dataset.stopPropertyRow);
   const property=e.target.dataset.stopPropertyKey;
   if(property==='position'){
    const [axle,column]=e.target.value.split(':').map(Number);
    rows[index]={...rows[index],axle:axle||0,column:column||0};
   }else rows[index]={...rows[index],[property]:e.target.value};
-  model[key]=rows;
+  editor.model[key]=rows;
  }else if(e.target.dataset.stopStation!==undefined){
   key='collapse_stop_grid';
-  const n=Number(model.n), columns=columnCount(), station=Number(e.target.dataset.stopStation), column=Number(e.target.dataset.column);
-  const current=Array.isArray(model[key])?model[key]:[];
+  const n=Number(editor.model.n), columns=columnCount(), station=Number(e.target.dataset.stopStation), column=Number(e.target.dataset.column);
+  const current=Array.isArray(editor.model[key])?editor.model[key]:[];
   const rows=Array.from({length:n},(_,i)=>Array.isArray(current[i])&&current[i].length===columns?[...current[i]]:Array(columns).fill(null));
   rows[station][column]=String(e.target.value).trim();
-  model[key]=rows;
+  editor.model[key]=rows;
  }else if(e.target.dataset.station!==undefined||e.target.dataset.suspensionRow!==undefined){
   const size=layoutSize();
   const assignment=e.target.value;
@@ -92,14 +92,14 @@ $('#form').oninput=e=>{
   key='suspension_grid';
   const {axles,columns}=size, batch=e.target.dataset.suspensionRow!==undefined;
   const station=Number(batch?e.target.dataset.suspensionRow:e.target.dataset.station);
-  const current=Array.isArray(model[key])?model[key]:[];
+  const current=Array.isArray(editor.model[key])?editor.model[key]:[];
   const rows=Array.from({length:axles},(_,i)=>typeof current[i]==='string'?current[i].slice(0,columns).padEnd(columns,'?'):'?'.repeat(columns));
   if(batch)rows[station]=assignment.repeat(columns);
   else{
    const column=Number(e.target.dataset.column), row=rows[station];
    rows[station]=row.slice(0,column)+assignment+row.slice(column+1);
   }
-  model[key]=rows;
+  editor.model[key]=rows;
   document.querySelectorAll<HTMLSelectElement>(`[data-station="${station}"]`).forEach(select=>{
    const state=suspensionState(rows[station][Number(select.dataset.column)]);
    select.value=state;
@@ -113,25 +113,25 @@ $('#form').oninput=e=>{
   if(stopProperties)stopProperties.outerHTML=stopPropertiesHTML('分位置填写限位参数');
  }else{
   if(!key)return;
-  const previous=model[key];
-  model[key]=['manual','acc_on','beam_enabled','explicit_layout','collapse_enabled','route_loads_enabled','trailer_outline_enabled','twin_trailer_enabled'].includes(key)?e.target.value==='true':e.target.value;
-  if(key==='twin_trailer_enabled'&&model[key]===true){
-    model.column_count='4纵列'; model.circuit_count='6回路'; model.explicit_layout=true;
-    if(!model.hydraulic_interconnects)model.hydraulic_interconnects='';
-    alignLayoutRows(model);
+  const previous=editor.model[key];
+  editor.model[key]=['manual','acc_on','beam_enabled','explicit_layout','collapse_enabled','route_loads_enabled','trailer_outline_enabled','twin_trailer_enabled'].includes(key)?e.target.value==='true':e.target.value;
+  if(key==='twin_trailer_enabled'&&editor.model[key]===true){
+    editor.model.column_count='4纵列'; editor.model.circuit_count='6回路'; editor.model.explicit_layout=true;
+    if(!editor.model.hydraulic_interconnects)editor.model.hydraulic_interconnects='';
+    alignLayoutRows(editor.model);
   }
-  if(key==='circuit_count'&&model[key]==='6回路'){model.column_count='4纵列';model.explicit_layout=true;alignLayoutRows(model);}
-  if(key==='n'&&Number(previous)!==Number(model.n))axleCountPending=true;
-  if(key==='column_count'&&previous!==model[key]){
-    alignLayoutRows(model);
+  if(key==='circuit_count'&&editor.model[key]==='6回路'){editor.model.column_count='4纵列';editor.model.explicit_layout=true;alignLayoutRows(editor.model);}
+  if(key==='n'&&Number(previous)!==Number(editor.model.n))editor.axleCountPending=true;
+  if(key==='column_count'&&previous!==editor.model[key]){
+    alignLayoutRows(editor.model);
     const prevColumns=Number(String(previous??'').replace(/[^0-9]/g,''));
-    if(model.column_count==='2纵列'&&prevColumns>2)model.explicit_layout=true;
+    if(editor.model.column_count==='2纵列'&&prevColumns>2)editor.model.explicit_layout=true;
   }
   if(key==='collapse_gap_mm')document.querySelectorAll<HTMLInputElement>('[data-stop-station]').forEach(input=>input.placeholder=e.target.value||'—');
  }
  syncDerivedStandard();
  const derived=$('#field-n2') as HTMLInputElement|null;
- if(derived&&!explicitLayout())derived.value=String(model.n2??'');
+ if(derived&&!explicitLayout())derived.value=String(editor.model.n2??'');
  invalidate();
  $('#step-check-status').textContent='';
  const layoutPreview=$('#layout-preview');
@@ -153,17 +153,17 @@ $('#form').oninput=e=>{
 $('#form').onclick=e=>{
  if(e.target.closest('[data-open-vehicles]')){openLibrary('vehicle');return}
  if(e.target.closest('[data-reset-standard-offset]')){
-  if(standardInput(model)){delete model.yg_mm;invalidKeys.delete('yg_mm');invalidate();render();$('#field-yg_mm')?.focus()}
+  if(standardInput(editor.model)){delete editor.model.yg_mm;invalidKeys.delete('yg_mm');invalidate();render();$('#field-yg_mm')?.focus()}
   return;
  }
  const addStop=e.target.closest('[data-add-stop-property]'), removeStop=e.target.closest('[data-remove-stop-property]');
  const clearStops=e.target.closest('[data-reset-stop-properties]');
  if(addStop||removeStop||clearStops){
   const key='collapse_stop_properties';
-  const rows=Array.isArray(model[key])?[...model[key]]:[];
+  const rows=Array.isArray(editor.model[key])?[...editor.model[key]]:[];
   if(addStop)rows.push({});
   else if(removeStop)rows.splice(Number(removeStop.dataset.removeStopProperty),1);
-  model[key]=clearStops?[]:rows;
+  editor.model[key]=clearStops?[]:rows;
   invalidKeys.delete(key);
   invalidate();render();
   $('[data-field="collapse_stop_properties"]').open=true;
@@ -172,7 +172,7 @@ $('#form').onclick=e=>{
   return;
  }
  if(e.target.closest('[data-reset-circuit-ratings]')){
-  delete model.circuit_suspension_limits_kN;
+  delete editor.model.circuit_suspension_limits_kN;
   invalidKeys.delete('circuit_suspension_limits_kN');
   invalidate();render();
   $('#field-circuit_suspension_limits_kN')?.focus();
@@ -187,7 +187,7 @@ $('#form').onclick=e=>{
   return;
  }
  if(e.target.closest('[data-check-layout]')){
-  const request=++navigationId;
+  const request=editor.nextNavigation();
   if(validatePage())void verifyLayout(request,true);
   return;
  }
@@ -208,7 +208,7 @@ $('#form').onclick=e=>{
  const rows=[...routeRows()];
  if(add)rows.push({name:'',longitudinal_pct:'',cross_pct:''});
  else rows.splice(Number(remove.dataset.routeRemove),1);
- model.route_sections=rows;
+ editor.model.route_sections=rows;
  invalidKeys.delete('route_sections');
  invalidate();render();
  showPageError(visibleFields(fields[page]).filter(f=>invalidKeys.has(f[0])));
@@ -216,7 +216,7 @@ $('#form').onclick=e=>{
  else $('#field-route_sections')?.focus();
 };
 $('#form').onchange=e=>{
- if(e.target.dataset.key!=='n'||!axleCountPending)return;
+ if(e.target.dataset.key!=='n'||!editor.axleCountPending)return;
  commitAxleCount();
  if(overviewMode&&explicitLayout())render();
 };
@@ -227,4 +227,4 @@ $('#next').onclick=()=>{
  else void run();
 };
 }
-bindFormEvents();
+bindFormEvents(editor);

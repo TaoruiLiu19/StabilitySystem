@@ -2,31 +2,31 @@ const OPTIONAL_KEYS = new Set(['case_section','case_author',...caseDocumentKeys,
 function visibleFields(group: Group): Field[] {
   const explicit=explicitLayout();
   return group.fields.filter(([key])=>{
-   if(accumulatorKeys.has(key)&&model.acc_on!==true)return false;
-   if(calibrationKeys.has(key)&&key==='accumulator_pv_curve'&&model.acc_on!==true)return false;
-   if(trailerOutlineKeys.has(key))return model.trailer_outline_enabled===true;
-   if(twinFieldKeys.has(key)&&key!=='hydraulic_interconnects')return model.twin_trailer_enabled===true;
+   if(accumulatorKeys.has(key)&&editor.model.acc_on!==true)return false;
+   if(calibrationKeys.has(key)&&key==='accumulator_pv_curve'&&editor.model.acc_on!==true)return false;
+   if(trailerOutlineKeys.has(key))return editor.model.trailer_outline_enabled===true;
+   if(twinFieldKeys.has(key)&&key!=='hydraulic_interconnects')return editor.model.twin_trailer_enabled===true;
    if(key==='hydraulic_interconnects')return explicit&&(fourCircuits()||sixCircuits());
-   if(key==='column_gaps_m'&&model.twin_trailer_enabled===true)return false;
+   if(key==='column_gaps_m'&&editor.model.twin_trailer_enabled===true)return false;
    if(key==='explicit_layout')return columnCount()===2&&!fourCircuits()&&!sixCircuits();
-   if(key==='route_sections')return explicit&&model.route_loads_enabled===true;
+   if(key==='route_sections')return explicit&&editor.model.route_loads_enabled===true;
    if(routeKeys.has(key))return routeFieldVisible(key);
    if(explicitOnly.has(key))return explicit;
    if(key==='circuit_springs')return explicit&&(fourCircuits()||sixCircuits());
    if(key==='collapse_enabled')return explicit&&!sixCircuits();
-   if(key==='collapse_stop_stiffness_kN_mm')return explicit&&fourCircuits()&&model.collapse_enabled===true;
-   if(mechanicalStopFields.has(key))return explicit&&model.collapse_enabled===true;
+   if(key==='collapse_stop_stiffness_kN_mm')return explicit&&fourCircuits()&&editor.model.collapse_enabled===true;
+   if(mechanicalStopFields.has(key))return explicit&&editor.model.collapse_enabled===true;
    if(explicit && (conventionalOnly.has(key)||key.startsWith('mp_')) && !explicitGradingKeys.has(key))return false;
-   return (!key.startsWith('mp_')||model.manual===true)&&(!key.startsWith('beam_')||key==='beam_enabled'||model.beam_enabled===true);
+   return (!key.startsWith('mp_')||editor.model.manual===true)&&(!key.startsWith('beam_')||key==='beam_enabled'||editor.model.beam_enabled===true);
   });
 }
 function isRequired(field: Field): boolean {
  const key=field[0];
  if(key==='k1')return false;
  if(OPTIONAL_KEYS.has(key)||(!explicitLayout()&&(key==='n2'||key==='yg_mm')))return false;
- if((key==='Kp_mm_per_kN'&&String(model.tyre_curve??'').trim())||
-    ((key==='hyd_c'||key==='hyd_lambda')&&String(model.hydraulic_pressure_curve??'').trim())||
-    (key==='p0_MPa'&&String(model.accumulator_pv_curve??'').trim()))return false;
+ if((key==='Kp_mm_per_kN'&&String(editor.model.tyre_curve??'').trim())||
+    ((key==='hyd_c'||key==='hyd_lambda')&&String(editor.model.hydraulic_pressure_curve??'').trim())||
+    (key==='p0_MPa'&&String(editor.model.accumulator_pv_curve??'').trim()))return false;
  if(explicitLayout()&&['eps_pct','k1','k2','kc','beta1_mode','eval_boundary','q_tyre','Kp_mm_per_kN','tyre_rated_kN','cargo_L','cargo_W','cargo_H','shape'].includes(key))return false;
  return true;
 }
@@ -35,14 +35,14 @@ const zeroKeys = new Set(['H0_m','hyd_c','s_tyre_m','eps_pct','beam_front_m','co
  'trailer_front_overhang_m','trailer_rear_overhang_m','twin_coupling_vertical_kN_mm','twin_coupling_roll_kNm_per_deg']);
 const integerKeys = new Set(['n','n1','n2','q_tyre','i_acc']);
 function enteredNumber(key:string):number{
- const value=model[key];
+ const value=editor.model[key];
  return String(value??'').trim()===''?NaN:Number(value);
 }
 function columnGaps(value: unknown): number[] {
  return String(value??'').trim().split(/[,，\s]+/).map(Number);
 }
 function fieldProblem(field: Field): string {
- const [key,,type]=field, value=model[key];
+ const [key,,type]=field, value=editor.model[key];
  if(type==='stop-properties')return stopPropertiesProblem(value);
  if(type==='circuit-ratings'){
    if(value!==undefined&&value!==null&&(typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(group=>!['A','B','C','D','E','F'].includes(group))))
@@ -62,11 +62,11 @@ function fieldProblem(field: Field): string {
  if(type==='route-section-list')return routeSectionProblem()?.message??'';
  if(type==='beam-zones')return beamZoneProblem()?.message??'';
  if(key==='column_gaps_m'){
-   if(model.twin_trailer_enabled===true)return '';
+   if(editor.model.twin_trailer_enabled===true)return '';
    const gaps=columnGaps(value);
    return gaps.length===columnCount()-1 && gaps.every(gap=>Number.isFinite(gap)&&gap>0) && gaps.reduce((sum,gap)=>sum+gap,0)<=200?'':'请填写每对相邻纵列的间距';
  }
- if(model.twin_trailer_enabled===true && ['twin_left_track_m','twin_right_track_m','twin_clear_gap_m'].includes(key)){
+ if(editor.model.twin_trailer_enabled===true && ['twin_left_track_m','twin_right_track_m','twin_clear_gap_m'].includes(key)){
    const number=Number(value);
    return String(value??'').trim()!==''&&Number.isFinite(number)&&number>0?'':'请填写大于零的纵列距或净距';
  }
@@ -93,12 +93,12 @@ function fieldProblem(field: Field): string {
  }
  if(type==='stop-grid'){
    const rows=Array.isArray(value)?value:[];
-   const n=Number(model.n), columns=columnCount();
+   const n=Number(editor.model.n), columns=columnCount();
    if(rows.length&&(rows.length!==n||rows.some(row=>!Array.isArray(row)||row.length!==columns)))return '限位表与悬架布置不一致';
-   const inherited=String(model.collapse_gap_mm??'').trim()!=='';
+   const inherited=String(editor.model.collapse_gap_mm??'').trim()!=='';
    let hasStop=false;
    for(let i=0;i<n;i++)for(let j=0;j<columns;j++){
-    if(!usableCircuits().includes(model.suspension_grid?.[i]?.[j]||'—'))continue;
+    if(!usableCircuits().includes(editor.model.suspension_grid?.[i]?.[j]||'—'))continue;
     const cell=String(rows[i]?.[j]??'').trim();
     if(cell==='-')continue;
     if(cell!==''&&(!Number.isFinite(Number(cell))||Number(cell)<0))return `第 ${i+1} 轴线第 ${j+1} 纵列填写非负数或「-」`;
@@ -111,7 +111,7 @@ function fieldProblem(field: Field): string {
    if(entries.length>6)return '最多填写 6 个中间托架';
    for(const entry of entries){
      const parts=entry.split(/[:：]/); const x=Number(parts[0]);
-     if(parts.length>2||parts.some(part=>!part.trim()||!Number.isFinite(Number(part)))||x<=Number(model.beam_front_m)||x>=Number(model.beam_rear_m)||seen.has(x))return '请检查托架格式、位置和重复项';
+     if(parts.length>2||parts.some(part=>!part.trim()||!Number.isFinite(Number(part)))||x<=Number(editor.model.beam_front_m)||x>=Number(editor.model.beam_rear_m)||seen.has(x))return '请检查托架格式、位置和重复项';
      seen.add(x);
    }
  }
@@ -122,15 +122,15 @@ function fieldProblem(field: Field): string {
  const number=Number(value);
  if(typeof value==='boolean'||!Number.isFinite(number)) return '请输入有效数字';
  if((key==='k1'||key==='k2')&&number<1)return '安全系数不得小于 1';
- if(key==='mp_xC'&&enteredNumber('mp_xA')!==number&&model.mode&&Number.isFinite(enteredNumber('mp_xA'))&&
-    (enteredNumber('mp_xA')>number)!==(model.mode==='三点·一点在前两点在后'))return '前后方向与编点方式不一致';
+ if(key==='mp_xC'&&enteredNumber('mp_xA')!==number&&editor.model.mode&&Number.isFinite(enteredNumber('mp_xA'))&&
+    (enteredNumber('mp_xA')>number)!==(editor.model.mode==='三点·一点在前两点在后'))return '前后方向与编点方式不一致';
  if(integerKeys.has(key)&&!Number.isInteger(number)) return '请输入整数';
  if(!signedKeys.has(key) && (zeroKeys.has(key)?number<0:number<=0)) return zeroKeys.has(key)?'不能小于零':'必须大于零';
  if(trailerOutlineKeys.has(key) && !Number.isFinite(number*1000))return '尺寸超出可绘图范围';
  if(key==='trailer_outline_width_m'){
-   const twinTrack=Number(model.twin_left_track_m)+Number(model.twin_clear_gap_m)+Number(model.twin_right_track_m);
-   const track=model.twin_trailer_enabled===true&&Number.isFinite(twinTrack)?twinTrack:
-     (explicitLayout()?columnGaps(model.column_gaps_m).reduce((sum,gap)=>sum+gap,0):enteredNumber('b_m'));
+   const twinTrack=Number(editor.model.twin_left_track_m)+Number(editor.model.twin_clear_gap_m)+Number(editor.model.twin_right_track_m);
+   const track=editor.model.twin_trailer_enabled===true&&Number.isFinite(twinTrack)?twinTrack:
+     (explicitLayout()?columnGaps(editor.model.column_gaps_m).reduce((sum,gap)=>sum+gap,0):enteredNumber('b_m'));
    if(number<track-1e-9)return '不得小于最外两纵列中心距';
  }
  if(key==='H0_m'){
@@ -143,11 +143,11 @@ function fieldProblem(field: Field): string {
  if(key==='n' && explicitLayout() && (number<2||number>80))return '须在 2 至 80 条轴线之间';
  if(key==='yg_mm' && !explicitLayout() && number!==0) return '当前仅支持 0';
  if(key==='n1'&&!explicitLayout()&&enteredNumber('n')>0&&number>=enteredNumber('n'))return '须小于总轴数，至少为两点组保留 1 轴';
- if(key==='beam_rear_m' && String(model.beam_front_m??'').trim()!=='' && number<=Number(model.beam_front_m))return '必须大于前货物支点位置';
- const frameLength=Number(model.n)*Number(model.a_m);
+ if(key==='beam_rear_m' && String(editor.model.beam_front_m??'').trim()!=='' && number<=Number(editor.model.beam_front_m))return '必须大于前货物支点位置';
+ const frameLength=Number(editor.model.n)*Number(editor.model.a_m);
  if((key==='beam_front_m'||key==='beam_rear_m') && Number.isFinite(frameLength) && frameLength>0 && number>frameLength)return '超出车架计算范围';
- if(key==='beam_cargo_xg_mm' && frameLength>0 && String(model.beam_front_m??'').trim()!=='' && String(model.beam_rear_m??'').trim()!==''){
-   const x=frameLength/2-number/1000, front=Number(model.beam_front_m), rear=Number(model.beam_rear_m);
+ if(key==='beam_cargo_xg_mm' && frameLength>0 && String(editor.model.beam_front_m??'').trim()!=='' && String(editor.model.beam_rear_m??'').trim()!==''){
+   const x=frameLength/2-number/1000, front=Number(editor.model.beam_front_m), rear=Number(editor.model.beam_rear_m);
    if(Number.isFinite(front)&&Number.isFinite(rear)&&front<rear&&(x<front||x>rear))return '货物重心应位于两个支点之间';
  }
  return '';
@@ -183,7 +183,7 @@ function validatePage(): boolean {
 }
 function openInputPage(target: number, key?:string){
   if(!availablePages().includes(target))return;
-  navigationId++;
+  editor.nextNavigation();
   commitAxleCount();
   overviewMode=false;
   $('#toggle-view').textContent='分组总览';

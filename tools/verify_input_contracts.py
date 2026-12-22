@@ -59,7 +59,7 @@ class BrowserInputs(unittest.TestCase):
                     actual = self.page.evaluate("""async m=>{
                         displayProject(m,null);
                         await run();
-                        return result?.results.calculation_basis;
+                        return editor.result?.results.calculation_basis;
                     }""", model)
                     self.assertIsNotNone(actual)
                     self.assertEqual(actual['parameters']['k1'], 3)
@@ -88,15 +88,15 @@ class BrowserInputs(unittest.TestCase):
                 page.evaluate('window.pywebview={api:{'+','.join(methods)+'}};true')
                 page.evaluate('openModel()')
                 page.evaluate('openModel()')
-                self.assertEqual(page.evaluate('model.case_name'), 'A')
+                self.assertEqual(page.evaluate('editor.model.case_name'), 'A')
                 page.fill('#field-case_name','edited')
                 page.keyboard.press('Control+s')
-                page.wait_for_function('!projectBusy')
+                page.wait_for_function('!editor.projectBusy')
                 self.assertEqual(json.loads(a.read_bytes())['case_name'], 'edited')
                 self.assertEqual(json.loads(b.read_bytes()), invalid)
                 page.evaluate('openProjectRecovery()')
                 page.click('#recovery-restore')
-                page.wait_for_function('!projectBusy')
+                page.wait_for_function('!editor.projectBusy')
                 self.assertTrue(page.evaluate('recoveryDialog.open'))
                 self.assertEqual(api._project.path, a)
                 page.keyboard.press('Escape')

@@ -32,7 +32,7 @@ async function refreshRecovery(offer=false){
   if(!Array.isArray(response))throw Error(response.error);
   recoveryItems=response;
   showRecoveryStatus(response.length?'':'没有待恢复的工程草稿。');
-  if(offer&&response.length&&!changed&&!projectLocation&&!projectBusy&&!document.querySelector('dialog[open]')&&$('#basis-modal').hidden){
+  if(offer&&response.length&&!editor.changed&&!editor.projectLocation&&!editor.projectBusy&&!document.querySelector('dialog[open]')&&$('#basis-modal').hidden){
    recoveryDialog.showModal();
   }
  }catch(error){
@@ -44,7 +44,7 @@ async function refreshRecovery(offer=false){
  }
 }
 function openProjectRecovery(){
- if(projectBusy||recoveryDialog.open)return;
+ if(editor.projectBusy||recoveryDialog.open)return;
  $('#settings').focus();
  recoveryDialog.showModal();
  void refreshRecovery();
@@ -97,4 +97,4 @@ $('#recovery-restore').onclick=()=>projectAction(async()=>{
   updateRecoverySelection();
  }
 });
-recoveryDialog.addEventListener('cancel',event=>{if(projectBusy)event.preventDefault()});
+recoveryDialog.addEventListener('cancel',event=>{if(editor.projectBusy)event.preventDefault()});

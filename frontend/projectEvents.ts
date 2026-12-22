@@ -4,7 +4,7 @@ function showReviewVerifyStatus(message='',error=false){
  status.classList.toggle('error',error);
 }
 function openReviewVerify(){
- if(projectBusy||reviewVerifyDialog.open)return;
+ if(editor.projectBusy||reviewVerifyDialog.open)return;
  verifiedReview=null;
  showReviewVerifyStatus();
  $('#review-verify-details').hidden=true;
@@ -46,7 +46,7 @@ $('#review-verify-choose').onclick=()=>projectAction(async()=>{
   choose.focus();
  }
 });
-reviewVerifyDialog.addEventListener('cancel',event=>{if(projectBusy)event.preventDefault()});
+reviewVerifyDialog.addEventListener('cancel',event=>{if(editor.projectBusy)event.preventDefault()});
 $('#review-verify-open').onclick=()=>projectAction(async()=>{
  if(!reviewVerifyDialog.open||!verifiedReview?.model)return;
  const input=checkOpenedProject(verifiedReview.model);
@@ -75,7 +75,7 @@ $('#file').onchange=e=>{
  });
 };
 (window as any).requestProjectClose=async():Promise<boolean>=>{
- if(projectBusy)return false;
+ if(editor.projectBusy)return false;
  let allowed=false;
  await projectAction(async()=>{
   allowed=await confirmProjectChange('关闭工作台');
@@ -98,7 +98,7 @@ function connectProjectBridge(){
 window.addEventListener('pywebviewready',connectProjectBridge);
 connectProjectBridge();
 window.addEventListener('beforeunload',event=>{
- if(changed&&!desktopProjects()){event.preventDefault();event.returnValue=''}
+ if(editor.changed&&!desktopProjects()){event.preventDefault();event.returnValue=''}
 });
 document.addEventListener('keydown',event=>{
  if(!(event.ctrlKey||event.metaKey)||event.altKey||projectDialog.open||recoveryDialog.open||reviewVerifyDialog.open||practiceDialog.open||supportConversionDialog.open||routeImportDialog.open||!desktopProjects())return;

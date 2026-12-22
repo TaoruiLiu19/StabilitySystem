@@ -21,12 +21,12 @@ $('#support-conversion-close').onclick=()=>supportConversionDialog.close();
 supportConversionForm.onsubmit=async event=>{
  event.preventDefault();
  resetSupportConversion();
- const request=conversionRequest, current=revision;
- const active=()=>request===conversionRequest&&current===revision&&supportConversionDialog.open;
+ const request=conversionRequest, current=editor.revision;
+ const active=()=>request===conversionRequest&&current===editor.revision&&supportConversionDialog.open;
  const status=$('#support-conversion-status');
  const form=new FormData(supportConversionForm);
  const payload={
-  n:model.n,a_m:model.a_m,beam_cargo_xg_mm:model.beam_cargo_xg_mm,
+  n:editor.model.n,a_m:editor.model.a_m,beam_cargo_xg_mm:editor.model.beam_cargo_xg_mm,
   reference:form.get('reference'),position_unit:form.get('position_unit'),
   positions:String(form.get('positions')??'').trim(),
   elevations:String(form.get('elevations')??'').trim(),height_unit:form.get('height_unit')
@@ -51,10 +51,10 @@ supportConversionForm.onsubmit=async event=>{
  }
 };
 $('#support-conversion-apply').onclick=()=>{
- if(!supportConversion||supportConversion.modelRevision!==revision||!supportConversionDialog.open)return;
+ if(!supportConversion||supportConversion.modelRevision!==editor.revision||!supportConversionDialog.open)return;
  const values=supportConversion.result.fields;
  for(const key of ['beam_front_m','beam_rear_m','beam_extra_supports'] as const){
-  model[key]=values[key];
+  editor.model[key]=values[key];
   invalidKeys.delete(key);
  }
  resetSupportConversion();

@@ -1,7 +1,7 @@
 const routeSectionFields=[['longitudinal_pct','纵坡 / %'],['cross_pct','横坡 / %'],['brake_mps2','制动减速度 / m/s²'],
  ['wind_kN','侧风合力 / kN'],['wind_height_m','风力作用高 / m'],['adhesion','附着系数']];
-function routeRows(): Model[]{return Array.isArray(model.route_sections)?model.route_sections:[]}
-function routeSectionProblem(rows=model.route_sections): {index:number;key:string;message:string}|undefined {
+function routeRows(): Model[]{return Array.isArray(editor.model.route_sections)?editor.model.route_sections:[]}
+function routeSectionProblem(rows=editor.model.route_sections): {index:number;key:string;message:string}|undefined {
  if(rows==null)return;
  if(!Array.isArray(rows))return {index:0,key:'name',message:'请按行录入路段工况'};
  const names=new Set<string>();
@@ -21,7 +21,7 @@ function routeSectionProblem(rows=model.route_sections): {index:number;key:strin
    if((key==='wind_kN'||key==='wind_height_m')&&number<0)return error(key,`${label.split(' / ')[0]}不能为负数`);
    if(key==='adhesion'&&number<=0)return error(key,'附着系数须大于零，未测填「-」');
   }
-  if(Number(row.wind_kN)>0&&model.route_wind_mode===windMethods[0]&&!String(row.wind_height_m??'').trim())
+  if(Number(row.wind_kN)>0&&editor.model.route_wind_mode===windMethods[0]&&!String(row.wind_height_m??'').trim())
    return error('wind_height_m','有侧风时须填写作用高');
  }
 }
@@ -39,15 +39,15 @@ function routeSectionsHTML(label: string): string {
 }
 const beamZoneFields=[['start_m','起点 / m'],['end_m','终点 / m'],['added_ei_kNm2','新增抗弯刚度 / kN·m²']];
 function beamZoneRows(): Model[]{
- if('beam_reinforcements' in model)return Array.isArray(model.beam_reinforcements)?model.beam_reinforcements:[];
- const values=[model.beam_reinforcement_front_m,model.beam_reinforcement_rear_m,model.beam_reinforcement_ei];
+ if('beam_reinforcements' in editor.model)return Array.isArray(editor.model.beam_reinforcements)?editor.model.beam_reinforcements:[];
+ const values=[editor.model.beam_reinforcement_front_m,editor.model.beam_reinforcement_rear_m,editor.model.beam_reinforcement_ei];
  return values.some(value=>String(value??'').trim())?[Object.fromEntries(beamZoneFields.map(([key],i)=>[key,values[i]]))]:[];
 }
 function beamZoneProblem(): {index:number;key:string;message:string}|undefined{
  const error=(index:number,key:string,message:string)=>({index,key,message:`第 ${index+1} 段${message}`});
- if('beam_reinforcements' in model&&!Array.isArray(model.beam_reinforcements))
+ if('beam_reinforcements' in editor.model&&!Array.isArray(editor.model.beam_reinforcements))
   return {index:0,key:'start_m',message:'须按行填写加强区'};
- const pitch=Number(model.a_m), length=Number(model.n)*pitch;
+ const pitch=Number(editor.model.a_m), length=Number(editor.model.n)*pitch;
  const snap=(value:number)=>{
   if(pitch<=0||!Number.isFinite(pitch))return value;
   const station=Math.round(value/pitch)*pitch;
@@ -73,8 +73,8 @@ function beamZoneProblem(): {index:number;key:string;message:string}|undefined{
  }
 }
 function setBeamZoneRows(rows:Model[]){
- model.beam_reinforcements=rows;
- for(const key of ['beam_reinforcement_front_m','beam_reinforcement_rear_m','beam_reinforcement_ei'])delete model[key];
+ editor.model.beam_reinforcements=rows;
+ for(const key of ['beam_reinforcement_front_m','beam_reinforcement_rear_m','beam_reinforcement_ei'])delete editor.model[key];
 }
 function beamZonesHTML(label:string):string{
  const rows=beamZoneRows().map((row,index)=>`<tr><th scope="row">${index+1}</th>${beamZoneFields.map(([key,name])=>

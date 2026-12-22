@@ -76,7 +76,7 @@ function renderEngineering(snapshot: Model, current: number, structural: BeamRes
    const response=await WorkbenchApi.post('/api/export/'+kind, snapshot);
    if(!response.ok){const data=await response.json();throw Error(data.error||'生成失败')}
    const blob=await response.blob();
-   if(current!==revision)return;
+   if(current!==editor.revision)return;
    const url=URL.createObjectURL(blob);
    engineeringUrls.push(url);
    const image=card.querySelector<HTMLImageElement>('img')!;
@@ -98,6 +98,6 @@ function renderEngineering(snapshot: Model, current: number, structural: BeamRes
     engineeringPreview.showModal();
    };
    preview.disabled=false;
-  }catch(e){if(current===revision)message.textContent='生成失败：'+friendlyError(e.message)}
+  }catch(e){if(current===editor.revision)message.textContent='生成失败：'+friendlyError(e.message)}
  });
 }

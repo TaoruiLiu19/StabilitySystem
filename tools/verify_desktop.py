@@ -62,7 +62,7 @@ class DesktopAcceptance:
         self.wait_js(f'Boolean({button})',f'未找到练习 {title}')
         self.window.evaluate_js(f'{button}.click(); true')
         self.click('#practice-load')
-        loaded = ("(!projectBusy && !document.querySelector('#practice-dialog').open && "
+        loaded = ("(!editor.projectBusy && !document.querySelector('#practice-dialog').open && "
                   f"document.querySelector('#practice-notice-title').textContent.includes({json.dumps(title)}))")
         self.wait_js(f"document.querySelector('#project-unsaved').open || {loaded}",
                      '等待切换练习或保存确认超时')
@@ -297,13 +297,13 @@ class DesktopAcceptance:
 
         self.load_lesson('三纵列 · 多路段工况对比')
         self.click('#calculate')
-        self.wait_js("!document.querySelector('#results-page').hidden && Boolean(result?.results.hydraulic.route_sections)",
+        self.wait_js("!document.querySelector('#results-page').hidden && Boolean(editor.result?.results.hydraulic.route_sections)",
                      '多路段算例未生成结果')
         self.click('#result-tab-drawings')
         self.click('[data-drawing="route_forces"]')
         self.wait_js("!document.querySelector('#drawing-route').parentElement.hidden && "
                      "document.querySelector('#drawing-route').options.length>=5",'桌面未列出所有已计算路段')
-        noncontrol = js("(()=>{const q=result.results.hydraulic.route_sections;"
+        noncontrol = js("(()=>{const q=editor.result.results.hydraulic.route_sections;"
                         "const names=new Set(['geometry','load','adhesion'].map(k=>q.summary[k]?.section));"
                         "return q.sections.findIndex(s=>!names.has(s.name))+1;})()")
         require(noncontrol>0, '多路段算例没有非控制路段可验收')

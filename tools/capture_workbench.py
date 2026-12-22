@@ -8,6 +8,18 @@ from playwright.sync_api import sync_playwright
 
 
 def capture(page, folder):
+    # Use a read-only probe so both revisions execute exactly the same assertions.
+    page.evaluate("""() => {
+        window.probe = typeof editor === 'undefined' ? {
+            get model(){return model}, get result(){return result}, get resultModel(){return resultModel},
+            get changed(){return changed}, get projectBusy(){return projectBusy},
+            get projectLocation(){return projectLocation}, get pending(){return displayedDrawings.size}
+        } : {
+            get model(){return editor.model}, get result(){return editor.result}, get resultModel(){return editor.resultModel},
+            get changed(){return editor.changed}, get projectBusy(){return editor.projectBusy},
+            get projectLocation(){return editor.projectLocation}, get pending(){return drawingCache.pendingCount}
+        };
+    }""")
     def snap(name):
         page.evaluate('document.fonts.ready.then(()=>true)')
         page.screenshot(path=str(folder/(name+'.png')), animations='disabled', caret='hide')
@@ -21,7 +33,7 @@ def capture(page, folder):
     page.locator('[data-practice]').filter(has_text='平板挂车').first.click()
     snap('practice')
     page.click('#practice-load')
-    page.wait_for_function("!projectBusy && model.training_case?.includes('例3-1')")
+    page.wait_for_function("!probe.projectBusy && probe.model.training_case?.includes('例3-1')")
     page.click('#calculate')
     page.locator('[data-result-key="ak_deg"]').first.wait_for()
     snap('result')
@@ -65,7 +77,7 @@ def delayed_actions(page, folder):
     page.click('[data-drawing="support"]')
     current = page.locator('#drawing-image').get_attribute('src')
     page.evaluate('releaseResponse()')
-    page.wait_for_function('displayedDrawings.size===0')
+    page.wait_for_function('probe.pending===0')
     assert current and current == page.locator('#drawing-image').get_attribute('src')
     page.click('#back-input')
     page.click('[data-page="0"]')
@@ -75,7 +87,7 @@ def delayed_actions(page, folder):
     page.fill('#field-case_name', '等待计算时编辑')
     page.evaluate('releaseResponse()')
     page.wait_for_function("!document.querySelector('#calculate').disabled")
-    assert page.evaluate('result===null && resultModel===null && changed')
+    assert page.evaluate('probe.result===null && probe.resultModel===null && probe.changed')
     page.evaluate("""() => {
         window.pywebview = {api:{
             save_project: () => new Promise(resolve => window.finishSave = resolve),
@@ -87,18 +99,18 @@ def delayed_actions(page, folder):
     page.wait_for_function('typeof window.finishSave==="function"')
     page.fill('#field-case_name', '等待保存时编辑')
     page.evaluate("finishSave({name:'test.stab_model',path:'test.stab_model'})")
-    page.wait_for_function('!projectBusy')
-    assert page.evaluate("changed && model.case_name==='等待保存时编辑'")
+    page.wait_for_function('!probe.projectBusy')
+    assert page.evaluate("probe.changed && probe.model.case_name==='等待保存时编辑'")
     page.evaluate("() => {window.closeResult=null; requestProjectClose().then(v=>window.closeResult=v)}")
     page.locator('#project-unsaved').wait_for()
     page.keyboard.press('Escape')
     page.wait_for_function('window.closeResult===false')
-    assert page.evaluate('changed && !projectBusy')
+    assert page.evaluate('probe.changed && !probe.projectBusy')
     from app.project_recovery import ProjectRecovery
     from tempfile import TemporaryDirectory
     with TemporaryDirectory() as tmp:
         previous = ProjectRecovery(tmp)
-        previous.checkpoint(page.evaluate('model'), 1, 'draft')
+        previous.checkpoint(page.evaluate('probe.model'), 1, 'draft')
         previous.close()
         recovery = ProjectRecovery(tmp)
         try:
@@ -115,12 +127,12 @@ def delayed_actions(page, folder):
             }""")
             page.click('#recovery-restore')
             page.click('#project-unsaved button[value=discard]')
-            page.wait_for_function("!projectBusy && page===1 && !projectLocation")
+            page.wait_for_function("!probe.projectBusy && page===1 && !probe.projectLocation")
             assert recovery.list() == []
         finally:
             recovery.close()
     page.locator('#field-m1_t').wait_for()
-    assert page.evaluate("changed && page===1 && !projectLocation && model.case_name==='等待保存时编辑'")
+    assert page.evaluate("probe.changed && page===1 && !probe.projectLocation && probe.model.case_name==='等待保存时编辑'")
     # A full repaint avoids cached fractional antialiasing on the sidebar after the modal closes.
     page.mouse.move(0, 0)
     page.set_viewport_size({'width':1440,'height':902})
@@ -155,16 +167,16 @@ def check_legacy(page, folder, archive):
     assert page.inner_text('#review-verify-replay') == '结果、步骤和提示均一致'
     page.click('#review-verify-open')
     page.click('#project-unsaved button[value=discard]')
-    page.wait_for_function("!projectBusy && !changed && !projectLocation")
-    assert page.evaluate("model.case_name") == review['model']['case_name']
+    page.wait_for_function("!probe.projectBusy && !probe.changed && !probe.projectLocation")
+    assert page.evaluate("probe.model.case_name") == review['model']['case_name']
     # A historical value must survive opening, then be normalized only on explicit save.
-    page.evaluate("""() => displayProject({...model,k1:2,external_note:'保留'},null)""")
-    assert page.evaluate('model.k1') == 2
+    page.evaluate("""() => displayProject({...probe.model,k1:2,external_note:'保留'},null)""")
+    assert page.evaluate('probe.model.k1') == 2
     page.click('[data-page="7"]')
     assert page.locator('#field-k1').input_value() == '3'
     assert page.locator('#field-k1').evaluate('(e)=>e.readOnly')
     page.keyboard.press('Control+s')
-    page.wait_for_function('!projectBusy && !!window.savedCopy')
+    page.wait_for_function('!probe.projectBusy && !!window.savedCopy')
     saved = page.evaluate('window.savedCopy')
     assert saved['k1'] == 3 and saved['external_note'] == '保留'
     assert saved['training_case'] == review['model']['training_case']

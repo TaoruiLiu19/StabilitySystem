@@ -10,8 +10,8 @@ function exportPath(kind: string, circuit='', section=0): string {
  return '/api/export/'+kind+(query.size?`?${query}`:'');
 }
 async function exportFile(button: HTMLButtonElement, circuit=''){
- if(!resultModel||!button.dataset.export)return;
- const kind=button.dataset.export, snapshot=structuredClone(resultModel), current=revision;
+ if(!editor.resultModel||!button.dataset.export)return;
+ const kind=button.dataset.export, snapshot=structuredClone(editor.resultModel), current=editor.revision;
  const message: HTMLElement = button.closest('[data-export-scope]')?.querySelector('[data-export-status]')??$('#export-message');
  const isCad=kind.endsWith('_dxf');
  const namedFiles:Record<string,string>={report:'计算报告.docx',route_csv:'路段工况明细.csv',beam_csv:'纵梁截面明细.csv',settled_csv:'失压静载明细.csv',axle_csv:'逐轴与逐悬架静载.csv',review_zip:'复核资料.zip'};
@@ -22,13 +22,13 @@ async function exportFile(button: HTMLButtonElement, circuit=''){
   const response=await WorkbenchApi.post(exportPath(kind,circuit), snapshot);
   if(!response.ok){const data=await response.json();throw Error(String(data.error||'导出失败').includes('导出需要安装')?'缺少出图组件，请参阅使用手册。':friendlyError(data.error||'导出失败'))}
   const blob=await response.blob();
-  if(current!==revision)return;
+  if(current!==editor.revision)return;
   const status=await saveExport(blob,projectFileStem(snapshot)+(circuit?`-${circuit}回路`:'')+'-'+filename);
-  if(current===revision)message.textContent=status;
+  if(current===editor.revision)message.textContent=status;
  }catch(error){
-  if(current===revision)message.textContent='导出失败：'+error.message;
+  if(current===editor.revision)message.textContent='导出失败：'+error.message;
  }finally{
-  if(kind!=='review_zip'||current===revision)button.disabled=false;
+  if(kind!=='review_zip'||current===editor.revision)button.disabled=false;
  }
 }
 
@@ -56,15 +56,15 @@ async function saveExport(blob:Blob,filename:string):Promise<string>{
 async function savePreview(control:HTMLElement,url:string,filename:string){
  if(control.getAttribute('aria-disabled')==='true')return;
  const message=control.closest('[data-export-scope]')?.querySelector('[data-export-status]')!;
- const current=revision;
+ const current=editor.revision;
  control.setAttribute('aria-disabled','true');
  try{
   const response=await fetch(url);
   if(!response.ok)throw Error('请重新打开图纸预览。');
   const status=await saveExport(await response.blob(),filename);
-  if(current===revision)message.textContent=status;
+  if(current===editor.revision)message.textContent=status;
  }catch(error){
-  if(current===revision)message.textContent='导出失败：'+error.message;
+  if(current===editor.revision)message.textContent='导出失败：'+error.message;
  }finally{
   control.removeAttribute('aria-disabled');
  }
@@ -79,18 +79,18 @@ function linkPreview(link:HTMLAnchorElement,url:string,filename:string){
  };
 }
 async function saveCalculationData(event:MouseEvent){
- if(!resultModel)return;
- const current=revision;
+ if(!editor.resultModel)return;
+ const current=editor.revision;
  const button=event.currentTarget as HTMLButtonElement;
  const message=$('#export-message');
- const {drawing_catalog: _drawingCatalog, ...data}=result;
+ const {drawing_catalog: _drawingCatalog, ...data}=editor.result;
  const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
  button.disabled=true;
  try{
-  const status=await saveExport(blob,projectFileStem(resultModel)+'-计算结果.json');
-  if(current===revision)message.textContent=status;
+  const status=await saveExport(blob,projectFileStem(editor.resultModel)+'-计算结果.json');
+  if(current===editor.revision)message.textContent=status;
  }catch(error){
-  if(current===revision)message.textContent='导出失败：'+error.message;
+  if(current===editor.revision)message.textContent='导出失败：'+error.message;
  }finally{
   button.disabled=false;
  }

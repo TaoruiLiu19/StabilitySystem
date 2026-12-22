@@ -31,13 +31,13 @@ function lessonValues(lesson:Lesson, calculated?:Model):string{
   calculated?'<th scope="col">本次计算</th>':''}</tr></thead><tbody>${rows}</tbody></table>`;
 }
 function renderPracticeNotice(){
- const active=trainingModel(model), example=currentPractice(model);
+ const active=trainingModel(editor.model), example=currentPractice(editor.model);
  $('#practice-notice').hidden=!active;
- $('#practice-notice-title').textContent=example?exampleTitle(example):String(model.case_name||'练习模型');
+ $('#practice-notice-title').textContent=example?exampleTitle(example):String(editor.model.case_name||'练习模型');
  $('#practice-input-help').hidden=!example;
 }
 function renderPracticeResult(calculated:Model){
- const active=trainingModel(resultModel), lesson=currentPractice(resultModel)?.lesson;
+ const active=trainingModel(editor.resultModel), lesson=currentPractice(editor.resultModel)?.lesson;
  $('#practice-result').open=false;
  $('#practice-result').hidden=!active;
  $('#practice-result-help').hidden=!lesson;
@@ -82,8 +82,8 @@ function renderPractice(){
  renderPracticeDetail();
 }
 function openPractice(){
- if(projectBusy||practiceDialog.open)return;
- const selected=examples.findIndex(example=>example.name===model.training_case);
+ if(editor.projectBusy||practiceDialog.open)return;
+ const selected=examples.findIndex(example=>example.name===editor.model.training_case);
  if(selected>=0)practiceIndex=selected;
  renderPractice();
  practiceDialog.showModal();
@@ -124,7 +124,7 @@ function loadExamples() {
    comparisonExample.hidden=false;
    renderPracticeNotice();
    if(practiceDialog.open)renderPractice();
-   if(resultModel&&result?.results&&!$('#results-page').hidden)renderPracticeResult(result.results);
+   if(editor.resultModel&&editor.result?.results&&!$('#results-page').hidden)renderPracticeResult(editor.result.results);
   }).catch(error=>{
    practiceError=error instanceof TypeError?'无法读取练习案例。':String(error.message);
    if(practiceDialog.open)renderPractice();

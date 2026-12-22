@@ -1,16 +1,14 @@
 function drawingSpec(kind: string): DrawingSpec|undefined {
-  return result?.drawing_catalog?.find(entry=>entry.kind===kind);
+  return editor.result?.drawing_catalog?.find(entry=>entry.kind===kind);
 }
 let drawingKind: DrawingKind = 'support', drawingCircuit='', drawingSection=0;
-let drawingUrls: Record<string,string> = {}, drawingToken=0;
 const drawingCircuitSelect=document.querySelector<HTMLSelectElement>('#drawing-circuit')!;
 const drawingRouteSelect=document.querySelector<HTMLSelectElement>('#drawing-route')!;
-const displayedDrawings=new Map<string,Promise<Blob>>();
 const drawingImage=document.querySelector<HTMLImageElement>('#drawing-image')!;
 const drawingPng=document.querySelector<HTMLButtonElement>('#drawing-png')!;
 const retryDrawing=document.querySelector<HTMLButtonElement>('#retry-drawing')!;
 function drawingGroups(kind: DrawingKind): string[] {
- const hydraulic=result?.results.hydraulic;
+ const hydraulic=editor.result?.results.hydraulic;
  if(!hydraulic)return [];
  if(kind==='failure')return hydraulic.failure_cases.map((c:{group:string})=>c.group);
  if(kind==='collapse'||kind==='settled')return hydraulic.collapse.map((c:{group:string})=>c.group);
@@ -23,8 +21,7 @@ function clearDrawings(){
   openedResultPanels.clear();
   clearComparison();
   clearEngineering();
-  drawingToken++; Object.values(drawingUrls).forEach(url=>URL.revokeObjectURL(url)); drawingUrls={};
-  displayedDrawings.clear();
+  drawingCache.clear();
   drawingCircuit='';
   drawingSection=0;
   drawingImage.removeAttribute('src');
@@ -58,7 +55,7 @@ async function showDrawing(kind: DrawingKind, snapshot: Model, token: number,
     return;
   }
   const groups=drawingGroups(kind);
-  const h=result?.results.hydraulic;
+  const h=editor.result?.results.hydraulic;
   const routeSections=kind==='route_forces'?h?.route_sections?.sections??[]:[];
   drawingKind=kind;
   drawingCircuit=groups.includes(selection.circuit??'')?selection.circuit!:'';
@@ -93,26 +90,22 @@ async function showDrawing(kind: DrawingKind, snapshot: Model, token: number,
   drawingImage.alt=(selectedCircuit?`${selectedCircuit} 回路 · `:'')+$('#drawing-title').textContent;
   drawingPng.disabled=true;
   retryDrawing.hidden=true;
-  if(drawingUrls[key]){displayDrawing(drawingUrls[key]);return}
+  const cached=drawingCache.get(key);
+  if(cached){displayDrawing(cached);return}
   $('#drawing-message').textContent='正在生成图纸…';
-  const pending=displayedDrawings.get(key)??requestDrawing(kind,selectedCircuit,selectedSection,snapshot);
-  displayedDrawings.set(key,pending);
   try{
-    const blob=await pending;
-    if(token!==drawingToken)return;
-    const url=drawingUrls[key]??=URL.createObjectURL(blob);
+    const url=await drawingCache.load(key,token,()=>requestDrawing(kind,selectedCircuit,selectedSection,snapshot));
+    if(!url||token!==drawingCache.token)return;
     if(drawingKey(drawingKind,drawingCircuit,drawingSection)===key)displayDrawing(url);
   }catch(error){
-    if(token===drawingToken&&drawingKey(drawingKind,drawingCircuit,drawingSection)===key){
+    if(token===drawingCache.token&&drawingKey(drawingKind,drawingCircuit,drawingSection)===key){
       $('#drawing-message').textContent='图纸生成失败：'+error.message;
       retryDrawing.hidden=false;
     }
-  }finally{
-    if(displayedDrawings.get(key)===pending)displayedDrawings.delete(key);
   }
 }
 function prepareDrawings(){
-  const loss=result.results.hydraulic;
+  const loss=editor.result.results.hydraulic;
   $('[data-drawing="route_forces"]').hidden=!loss?.road_loads && !loss?.route_sections?.sections?.length;
   $('[data-drawing="collapse"]').hidden=!loss?.collapse.length;
   $('[data-drawing="failure"]').hidden=!loss?.failure_cases.length;
@@ -122,17 +115,17 @@ function prepareDrawings(){
     if(spec)button.textContent=spec.label;
   });
 }
-document.querySelectorAll<HTMLButtonElement>('[data-drawing]').forEach(b=>b.onclick=()=>{if(resultModel)showDrawing(b.dataset.drawing as DrawingKind,resultModel,drawingToken)});
+document.querySelectorAll<HTMLButtonElement>('[data-drawing]').forEach(b=>b.onclick=()=>{if(editor.resultModel)showDrawing(b.dataset.drawing as DrawingKind,editor.resultModel,drawingCache.token)});
 $('#zoom-in').onclick=()=>setZoom(1.25);$('#zoom-out').onclick=()=>setZoom(.8);$('#zoom-reset').onclick=resetView;
-drawingCircuitSelect.onchange=()=>{if(resultModel)showDrawing(drawingKind,resultModel,drawingToken,{circuit:drawingCircuitSelect.value})};
-drawingRouteSelect.onchange=()=>{if(resultModel)showDrawing('route_forces',resultModel,drawingToken,{section:Number(drawingRouteSelect.value)})};
-retryDrawing.onclick=()=>{if(resultModel)void showDrawing(drawingKind,resultModel,drawingToken)};
+drawingCircuitSelect.onchange=()=>{if(editor.resultModel)showDrawing(drawingKind,editor.resultModel,drawingCache.token,{circuit:drawingCircuitSelect.value})};
+drawingRouteSelect.onchange=()=>{if(editor.resultModel)showDrawing('route_forces',editor.resultModel,drawingCache.token,{section:Number(drawingRouteSelect.value)})};
+retryDrawing.onclick=()=>{if(editor.resultModel)void showDrawing(drawingKind,editor.resultModel,drawingCache.token)};
 drawingPng.onclick=()=>{
- const url=drawingUrls[drawingKey(drawingKind,drawingCircuit,drawingSection)];
- if(!resultModel||!url)return;
+ const url=drawingCache.get(drawingKey(drawingKind,drawingCircuit,drawingSection));
+ if(!editor.resultModel||!url)return;
  const circuit=drawingCircuit?`-${drawingCircuit}回路`:'';
  const title=drawingSection?routeFigureName(drawingSection):drawingFileName(drawingKind);
- void savePreview(drawingPng,url,`${projectFileStem(resultModel)}${circuit}-${title}.png`);
+ void savePreview(drawingPng,url,`${projectFileStem(editor.resultModel)}${circuit}-${title}.png`);
 };
 $('#drawing-export').onclick=()=>{
   const button=$('#drawing-export');

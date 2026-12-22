@@ -70,11 +70,11 @@ function renderComparison(data:ComparisonResult,labels:{baseline:string;current:
   ${data.notices.map(message=>`<p class="comparison-notice">${esc(message)}</p>`).join('')}${groups.join('')}`;
 }
 async function chooseComparison(load:()=>Promise<ComparisonReference|null>){
- if(!resultModel||comparisonChoose.disabled)return;
- const snapshot=resultModel, calculation=revision, request=++comparisonRequest;
- const active=()=>request===comparisonRequest&&revision===calculation;
- const source=comparisonPracticeTitle(snapshot)||projectLocation?.name||'';
- const label=[source,changed?'含未保存修改':''].filter(Boolean).join(' · ');
+ if(!editor.resultModel||comparisonChoose.disabled)return;
+ const snapshot=editor.resultModel, calculation=editor.revision, request=++comparisonRequest;
+ const active=()=>request===comparisonRequest&&editor.revision===calculation;
+ const source=comparisonPracticeTitle(snapshot)||editor.projectLocation?.name||'';
+ const label=[source,editor.changed?'含未保存修改':''].filter(Boolean).join(' · ');
  setComparisonBusy(true);
  setComparisonStatus();
  try{
@@ -135,7 +135,7 @@ comparisonExport.onclick=async()=>{
  setComparisonBusy(true);
  try{
   const blob=new Blob(['\ufeff',rows.map(row=>row.map(csvValue).join(',')).join('\r\n')+'\r\n'],{type:'text/csv;charset=utf-8'});
-  const status=await saveExport(blob,projectFileStem(resultModel)+'-方案对比.csv');
+  const status=await saveExport(blob,projectFileStem(editor.resultModel)+'-方案对比.csv');
   if(request===comparisonRequest)setComparisonStatus(status);
  }catch(error){
   if(request===comparisonRequest)setComparisonStatus('导出失败，'+String(error.message||error),true);

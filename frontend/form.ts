@@ -8,8 +8,8 @@ function updateStepStates(){
  steps.forEach(el=>{
   const group=fields[Number(el.dataset.page)];
   const count=missingOf(group).length;
-  const disabled=group===fields[4]&&!model.beam_enabled;
-  const complete=!disabled&&!count&&visibleFields(group).some(f=>model[f[0]]!==undefined);
+  const disabled=group===fields[4]&&!editor.model.beam_enabled;
+  const complete=!disabled&&!count&&visibleFields(group).some(f=>editor.model[f[0]]!==undefined);
   el.classList.toggle('optional',disabled);
   if(complete)done++;
   el.classList.toggle('complete',complete);
@@ -24,17 +24,17 @@ function showGuide(show:boolean){
 }
 function groupDescription(i: number): string {return explicitLayout()&&i===3?'按实际油路标出每个悬架所属的回路。':explicitLayout()&&i===7?'填写当前工况的纵横坡，可另行录入多个路段。':fields[i].desc}
 function beamCoordinateTool(group: Group): string {
- if(group!==fields[4]||model.beam_enabled!==true)return '';
+ if(group!==fields[4]||editor.model.beam_enabled!==true)return '';
  return '<div class="beam-coordinate-tool field wide"><span>原资料以货物重心或车组中点为起点时，可先换算托架位置。</span><button class="button secondary" type="button" data-open-support-conversion>换算托架坐标</button></div>';
 }
 const profileStatusFields=['n','m2_t','a_m','column_count','b_m','d_m','H0_m','H2_m','tyre_curve','hydraulic_pressure_curve','accumulator_pv_curve'];
 function vehicleReferenceHTML(early:boolean):string{
- const statusKey=model.vehicle_reference_kind;
+ const statusKey=editor.model.vehicle_reference_kind;
  const category=statusKey==='legacy_reference'?'旧库车型参考':statusKey==='personal'?'我的实车配置':
    statusKey==='project_file'?'工程车型参考':'未选择车型';
- const vehicle=String(model.vehicle_name??'').trim();
- const source=String(model.case_vehicle_source??'').trim();
- const isFilled=(key:string)=>String(model[key]??'').trim()!=='';
+ const vehicle=String(editor.model.vehicle_name??'').trim();
+ const source=String(editor.model.case_vehicle_source??'').trim();
+ const isFilled=(key:string)=>String(editor.model[key]??'').trim()!=='';
  const present=profileStatusFields.filter(isFilled);
  const needed=['n','m2_t','a_m','d_m','H2_m','H0_m'].filter(key=>!isFilled(key));
  const note=vehicle||statusKey?
@@ -85,7 +85,7 @@ function updateSchematic(){
  const workspace=document.querySelector('.input-workspace');
  if(workspace)workspace.classList.toggle('has-schematic',show);
  if(!show){host.innerHTML='';return}
- host.innerHTML='<div class="sch-cap"><span>本页示意</span><em>点标注定位参数</em></div>'+renderSchematic(page,model,schematicProblems());
+ host.innerHTML='<div class="sch-cap"><span>本页示意</span><em>点标注定位参数</em></div>'+renderSchematic(page,editor.model,schematicProblems());
  syncSchematicFocus();
 }
 function renderOverview(){
@@ -114,10 +114,10 @@ function render(){
   $('#step-check-status').textContent='';
   renderPracticeNotice();
   scheduleCheck();
-  if(overviewMode){$('#current-project').textContent=exampleProjectName(model.case_name||'未命名项目');renderOverview();return}
+  if(overviewMode){$('#current-project').textContent=exampleProjectName(editor.model.case_name||'未命名项目');renderOverview();return}
   const pages=availablePages(), step=pages.indexOf(page)+1, next=pages[step];
   const group=fields[page]; $('#form').classList.remove('overview'); $('.form-footer').hidden=false;
-  $('#current-project').textContent=exampleProjectName(model.case_name||'未命名项目'); $('#progress').style.width=(step/pages.length*100)+'%';$('#nav').innerHTML=navigation(page);updateStepStates();$('#step-label').textContent='步骤 '+String(step).padStart(2,'0');$('#step-title').textContent=explicitLayout()&&page===7?'道路坡度':group.title;$('#step-desc').textContent=groupDescription(page);$('#guide-title').textContent=guidance[page][0];$('#guide-text').textContent=explicitLayout()&&page===3?'向车辆操作人员确认回路；停用悬架不分配荷载。':guidance[page][1];const visible=visibleFields(group),required=visible.filter(isRequired);$('#guide-req-title').textContent='本页必填 '+required.length+' 项（含单位）';updateGuide();$('#guide-next').textContent=next===undefined?'确认参数后开始计算。':'下一步：'+fields[next].title+'。';$('#counter').textContent=`${step} / ${pages.length}`;
+  $('#current-project').textContent=exampleProjectName(editor.model.case_name||'未命名项目'); $('#progress').style.width=(step/pages.length*100)+'%';$('#nav').innerHTML=navigation(page);updateStepStates();$('#step-label').textContent='步骤 '+String(step).padStart(2,'0');$('#step-title').textContent=explicitLayout()&&page===7?'道路坡度':group.title;$('#step-desc').textContent=groupDescription(page);$('#guide-title').textContent=guidance[page][0];$('#guide-text').textContent=explicitLayout()&&page===3?'向车辆操作人员确认回路；停用悬架不分配荷载。':guidance[page][1];const visible=visibleFields(group),required=visible.filter(isRequired);$('#guide-req-title').textContent='本页必填 '+required.length+' 项（含单位）';updateGuide();$('#guide-next').textContent=next===undefined?'确认参数后开始计算。':'下一步：'+fields[next].title+'。';$('#counter').textContent=`${step} / ${pages.length}`;
 $('#form').innerHTML=groupInputHTML(group,visible);$('#form').insertAdjacentHTML('beforeend',pageHint(group,visible.length));updateBeamReference();$('#prev').disabled=step===1;$('#next').textContent=next===undefined?'开始计算 →':'下一步 →';updateSchematic();}
 function markGroup(index:string){
  document.querySelectorAll<HTMLButtonElement>('#nav button').forEach(el=>{

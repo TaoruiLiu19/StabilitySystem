@@ -1,7 +1,7 @@
 const resultTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('#result-tabs [data-result-tab]'));
 const openedResultPanels = new Set<ResultPanel>();
 function openResultPanel(panel: ResultPanel, drawing?: DrawingSelection & {kind: DrawingKind}){
- if(!resultModel)return;
+ if(!editor.resultModel)return;
  const activeTab=resultTabs.find(tab=>tab.dataset.resultTab===panel && !tab.hidden);
  if(!activeTab)return;
  for(const tab of resultTabs){
@@ -13,9 +13,9 @@ function openResultPanel(panel: ResultPanel, drawing?: DrawingSelection & {kind:
  const firstVisit=!openedResultPanels.has(panel);
  openedResultPanels.add(panel);
  if(panel==='drawings')requestAnimationFrame(fitDrawingArea);
- if(panel==='drawings'&&(firstVisit||drawing))void showDrawing(drawing?.kind??'support',resultModel,drawingToken,drawing);
- if(panel==='engineering'&&firstVisit)renderEngineering(resultModel,revision,result.results.structural);
- if(panel==='process'&&firstVisit)renderProcess(result.steps,result.results.calculation_basis);
+ if(panel==='drawings'&&(firstVisit||drawing))void showDrawing(drawing?.kind??'support',editor.resultModel,drawingCache.token,drawing);
+ if(panel==='engineering'&&firstVisit)renderEngineering(editor.resultModel,editor.revision,editor.result.results.structural);
+ if(panel==='process'&&firstVisit)renderProcess(editor.result.steps,editor.result.results.calculation_basis);
  window.scrollTo(0,0);
  activeTab.focus({preventScroll:true});
 }
@@ -32,29 +32,29 @@ $('#result-tabs').addEventListener('keydown',(event:KeyboardEvent)=>{
 async function run(){
  const button=$('#calculate');
  if(button.disabled)return;
- navigationId++;
+ editor.nextNavigation();
  commitAxleCount();
  syncDerivedStandard();
  inputIssuesRequested=true;
  const issues=collectInputIssues();
  if(issues.length){paintInputIssues(issues,true);return}
  paintInputIssues([]);
- const current=++revision, snapshot=calculationInput(structuredClone(model));
+ const current=editor.beginCalculation(), snapshot=calculationInput(structuredClone(editor.model));
  clearDrawings();
  button.disabled=true;
  $('#input-error').hidden=true;
  button.textContent='检查输入…';
  try{
   const preflight=await semanticInputIssues(snapshot);
-  if(current!==revision)return;
+  if(current!==editor.revision)return;
   if(preflight.length){paintInputIssues(preflight,true);return}
   button.textContent='计算中…';
   const response=await WorkbenchApi.post('/api/calculate-presentation', snapshot);
   const data=await response.json();
-  if(current!==revision)return;
+  if(current!==editor.revision)return;
   if(!response.ok)throw Error(friendlyError(data.error||'计算失败'));
   inputIssuesRequested=false;
-  acceptCalculation(snapshot, data);
+  if(!editor.acceptCalculation(current, snapshot, data))return;
   showResult();
   prepareDrawings();
   $('#result-project-name').textContent=[exampleProjectName(snapshot.case_name||'未命名项目'),snapshot.vehicle_name].filter(Boolean).join(' · ');
@@ -64,7 +64,7 @@ async function run(){
   document.body.classList.add('results-mode');
   openResultPanel('overview');
  }catch(err){
-  if(current!==revision)return;
+  if(current!==editor.revision)return;
   const message=String(err.message);
   let index=/第 \d+ 路段|路段工况/.test(message)?7:fields.findIndex(group=>group.fields.some(field=>message.includes(field[1])));
   if(index<0 && /纵列/.test(message))index=2;
@@ -75,7 +75,7 @@ async function run(){
   if(index<0 && /口径/.test(message))index=7;
   if(index>=0){
    const target=visibleFields(fields[index]).find(field=>message.includes(field[1]));
-   const fallback=index===3?(explicitLayout()?'suspension_grid':model.manual?'mp_xA':'xg_mm'):
+   const fallback=index===3?(explicitLayout()?'suspension_grid':editor.model.manual?'mp_xA':'xg_mm'):
      visibleFields(fields[index])[0]?.[0];
    paintInputIssues([{page:index,key:target?.[0]??fallback??'',label:target?.[1]??fields[index].title,message}],true);
    return;

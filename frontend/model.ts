@@ -1,20 +1,20 @@
 function routeFieldVisible(key: string): boolean {
  if(!explicitLayout())return false;
  if(key==='route_loads_enabled')return true;
- if(!model.route_loads_enabled)return false;
- if(key==='route_wind_kN')return model.route_wind_mode===windMethods[1];
- if(key==='route_wind_height_m')return windMethods.slice(1).includes(model.route_wind_mode);
- if(windTableKeys.has(key))return model.route_wind_mode===windMethods[2];
+ if(!editor.model.route_loads_enabled)return false;
+ if(key==='route_wind_kN')return editor.model.route_wind_mode===windMethods[1];
+ if(key==='route_wind_height_m')return windMethods.slice(1).includes(editor.model.route_wind_mode);
+ if(windTableKeys.has(key))return editor.model.route_wind_mode===windMethods[2];
  return true;
 }
-function columnCount(): number {return Number(String(model.column_count??'2').replace('纵列',''))}
-function fourCircuits(): boolean {return model.circuit_count==='4回路'}
-function sixCircuits(): boolean {return model.circuit_count==='6回路'||model.twin_trailer_enabled===true}
+function columnCount(): number {return Number(String(editor.model.column_count??'2').replace('纵列',''))}
+function fourCircuits(): boolean {return editor.model.circuit_count==='4回路'}
+function sixCircuits(): boolean {return editor.model.circuit_count==='6回路'||editor.model.twin_trailer_enabled===true}
 function usableCircuits(): string {return sixCircuits()?'ABCDEF':fourCircuits()?'ABCD':'ABC'}
-function explicitLayout(): boolean {return columnCount()>2||model.explicit_layout===true||fourCircuits()||sixCircuits()||model.twin_trailer_enabled===true}
+function explicitLayout(): boolean {return columnCount()>2||editor.model.explicit_layout===true||fourCircuits()||sixCircuits()||editor.model.twin_trailer_enabled===true}
 function availablePages(): number[] {return fields.map((_,i)=>i).filter(i=>visibleFields(fields[i]).length>0)}
 
-function layoutSize(input=model): {axles:number; columns:number}|undefined {
+function layoutSize(input=editor.model): {axles:number; columns:number}|undefined {
  const axles=Number(input.n), columns=Number(String(input.column_count??'2').replace('纵列',''));
  if(Number.isInteger(axles)&&axles>=2&&axles<=80&&[2,3,4].includes(columns))return {axles,columns};
 }
@@ -31,16 +31,16 @@ function alignLayoutRows(input: Model){
   row?.axle===undefined||row?.column===undefined||row.axle<=axles&&row.column<=columns);
 }
 function commitAxleCount(){
- if(!axleCountPending)return;
- axleCountPending=false;
- alignLayoutRows(model);
+ if(!editor.axleCountPending)return;
+ editor.axleCountPending=false;
+ alignLayoutRows(editor.model);
 }
 
 function firstUnassignedSuspension(): {axle:number;column:number}|undefined {
  const size=layoutSize(), allowed=usableCircuits()+'-';
  if(!size)return;
  for(let axle=0;axle<size.axles;axle++)for(let column=0;column<size.columns;column++){
-  const circuit=model.suspension_grid?.[axle]?.[column];
+  const circuit=editor.model.suspension_grid?.[axle]?.[column];
   if(typeof circuit!=='string'||circuit.length!==1||!allowed.includes(circuit))return {axle,column};
  }
 }
@@ -92,13 +92,13 @@ function standardInput(input:Model):boolean{
  return !input.explicit_layout&&!input.twin_trailer_enabled&&String(input.column_count??'2').replace('纵列','')==='2'
   && !['4','6'].includes(String(input.circuit_count??'3').replace('回路',''));
 }
-function syncDerivedStandard(input:Model=model){
+function syncDerivedStandard(input:Model=editor.model){
  if(!standardInput(input))return;
  const n=Number(input.n), n1=Number(input.n1);
  if(Number.isInteger(n)&&Number.isInteger(n1)&&n1>0&&n>n1)input.n2=n-n1;
  else delete input.n2;
 }
-function calculationInput(input:Model=model):Model{
+function calculationInput(input:Model=editor.model):Model{
  const snapshot={...input};
  syncDerivedStandard(snapshot);
  if(standardInput(snapshot)&&String(snapshot.yg_mm??'').trim()==='')snapshot.yg_mm='0';

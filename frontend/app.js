@@ -722,12 +722,12 @@ function renderComparison(data, labels) {
   ${data.notices.map(message => `<p class="comparison-notice">${esc(message)}</p>`).join('')}${groups.join('')}`;
 }
 async function chooseComparison(load) {
-    if (!resultModel || comparisonChoose.disabled)
+    if (!editor.resultModel || comparisonChoose.disabled)
         return;
-    const snapshot = resultModel, calculation = revision, request = ++comparisonRequest;
-    const active = () => request === comparisonRequest && revision === calculation;
-    const source = comparisonPracticeTitle(snapshot) || projectLocation?.name || '';
-    const label = [source, changed ? '含未保存修改' : ''].filter(Boolean).join(' · ');
+    const snapshot = editor.resultModel, calculation = editor.revision, request = ++comparisonRequest;
+    const active = () => request === comparisonRequest && editor.revision === calculation;
+    const source = comparisonPracticeTitle(snapshot) || editor.projectLocation?.name || '';
+    const label = [source, editor.changed ? '含未保存修改' : ''].filter(Boolean).join(' · ');
     setComparisonBusy(true);
     setComparisonStatus();
     try {
@@ -805,7 +805,7 @@ comparisonExport.onclick = async () => {
     setComparisonBusy(true);
     try {
         const blob = new Blob(['\ufeff', rows.map(row => row.map(csvValue).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
-        const status = await saveExport(blob, projectFileStem(resultModel) + '-方案对比.csv');
+        const status = await saveExport(blob, projectFileStem(editor.resultModel) + '-方案对比.csv');
         if (request === comparisonRequest)
             setComparisonStatus(status);
     }
@@ -937,27 +937,118 @@ const routeFields = [
 fields[6].fields.push(...routeFields);
 const routeKeys = new Set(routeFields.map(f => f[0]));
 const windTableKeys = new Set(['route_wind_area_m2', 'route_wind_shape', 'route_wind_level', 'route_wind_terrain']);
-// Model replacement is restricted to initialization, project changes and vehicle application.
-// invalidate owns editVersion and cancels outstanding calculations. Navigation has its own token.
-let model = {}, examples = [], page = 0, result = null, revision = 0, resultModel = null, changed = false;
-let editVersion = 0;
-let axleCountPending = false;
-let navigationId = 0;
+// No DOM, dialog or transport access. Each window owns one independent session.
+class WorkbenchSession {
+    constructor() {
+        this.input = {};
+        this.calculation = null;
+        this.generation = 0;
+        this.edits = 0;
+        this.navigation = 0;
+        this.dirty = false;
+        this.location = null;
+        this.busy = false;
+        this.axleCountPending = false;
+    }
+    get model() { return this.input; }
+    get result() { return this.calculation?.response ?? null; }
+    get resultModel() { return this.calculation?.snapshot ?? null; }
+    get revision() { return this.generation; }
+    get editVersion() { return this.edits; }
+    get navigationId() { return this.navigation; }
+    get changed() { return this.dirty; }
+    get projectLocation() { return this.location; }
+    get projectBusy() { return this.busy; }
+    replaceModel(input, location = this.location) {
+        this.input = input;
+        this.location = location;
+        this.axleCountPending = false;
+    }
+    nextNavigation() { return ++this.navigation; }
+    beginCalculation() { return ++this.generation; }
+    acceptCalculation(revision, snapshot, response) {
+        if (revision !== this.generation)
+            return false;
+        this.calculation = { snapshot, response };
+        return true;
+    }
+    invalidate(edited) {
+        this.generation++;
+        this.edits++;
+        this.dirty = edited;
+        this.calculation = null;
+    }
+    saved(location, observed, coefficient) {
+        this.location = location;
+        if (observed === this.edits) {
+            this.input.k1 = coefficient;
+            this.dirty = false;
+        }
+    }
+    async projectAction(work) {
+        if (this.busy)
+            return;
+        this.busy = true;
+        try {
+            await work();
+        }
+        finally {
+            this.busy = false;
+        }
+    }
+}
+class DrawingCache {
+    constructor(objects) {
+        this.objects = objects;
+        this.generation = 0;
+        this.urls = new Map();
+        this.pending = new Map();
+    }
+    get token() { return this.generation; }
+    get pendingCount() { return this.pending.size; }
+    get(key) { return this.urls.get(key); }
+    clear() {
+        this.generation++;
+        this.urls.forEach(url => this.objects.revokeObjectURL(url));
+        this.urls.clear();
+        this.pending.clear();
+    }
+    async load(key, token, request) {
+        if (token !== this.generation)
+            return;
+        const cached = this.get(key);
+        if (cached)
+            return cached;
+        const promise = this.pending.get(key) ?? request();
+        this.pending.set(key, promise);
+        try {
+            const blob = await promise;
+            if (token !== this.generation)
+                return;
+            const url = this.get(key) ?? this.objects.createObjectURL(blob);
+            this.urls.set(key, url);
+            return url;
+        }
+        finally {
+            if (this.pending.get(key) === promise)
+                this.pending.delete(key);
+        }
+    }
+}
+const editor = new WorkbenchSession();
+const drawingCache = new DrawingCache(URL);
+let examples = [], page = 0;
 let invalidKeys = new Set();
 let inputIssuesRequested = false;
 let overviewMode = false;
 let checkTimer;
 let checkRequest = 0;
 function invalidate(edited = true) {
-    revision++;
-    editVersion++;
+    editor.invalidate(edited);
     clearDrawings();
     if (inputIssuesRequested)
         paintInputIssues(collectInputIssues());
     $('#input-error').hidden = true;
-    changed = edited;
-    result = null;
-    resultModel = null;
     $('#status').textContent = '参数已修改';
     $('#status').className = 'status';
     $('#result').innerHTML = '<div class="empty-icon">↗</div><h3>参数已修改</h3><p>请重新计算，以查看与当前参数对应的结果。</p>';
@@ -967,36 +1058,28 @@ function invalidate(edited = true) {
     updateStepStates();
     scheduleCheck();
 }
-function replaceModel(input) {
-    model = input;
-    axleCountPending = false;
-}
-function acceptCalculation(snapshot, response) {
-    result = response;
-    resultModel = snapshot;
-}
 function routeFieldVisible(key) {
     if (!explicitLayout())
         return false;
     if (key === 'route_loads_enabled')
         return true;
-    if (!model.route_loads_enabled)
+    if (!editor.model.route_loads_enabled)
         return false;
     if (key === 'route_wind_kN')
-        return model.route_wind_mode === windMethods[1];
+        return editor.model.route_wind_mode === windMethods[1];
     if (key === 'route_wind_height_m')
-        return windMethods.slice(1).includes(model.route_wind_mode);
+        return windMethods.slice(1).includes(editor.model.route_wind_mode);
     if (windTableKeys.has(key))
-        return model.route_wind_mode === windMethods[2];
+        return editor.model.route_wind_mode === windMethods[2];
     return true;
 }
-function columnCount() { return Number(String(model.column_count ?? '2').replace('纵列', '')); }
-function fourCircuits() { return model.circuit_count === '4回路'; }
-function sixCircuits() { return model.circuit_count === '6回路' || model.twin_trailer_enabled === true; }
+function columnCount() { return Number(String(editor.model.column_count ?? '2').replace('纵列', '')); }
+function fourCircuits() { return editor.model.circuit_count === '4回路'; }
+function sixCircuits() { return editor.model.circuit_count === '6回路' || editor.model.twin_trailer_enabled === true; }
 function usableCircuits() { return sixCircuits() ? 'ABCDEF' : fourCircuits() ? 'ABCD' : 'ABC'; }
-function explicitLayout() { return columnCount() > 2 || model.explicit_layout === true || fourCircuits() || sixCircuits() || model.twin_trailer_enabled === true; }
+function explicitLayout() { return columnCount() > 2 || editor.model.explicit_layout === true || fourCircuits() || sixCircuits() || editor.model.twin_trailer_enabled === true; }
 function availablePages() { return fields.map((_, i) => i).filter(i => visibleFields(fields[i]).length > 0); }
-function layoutSize(input = model) {
+function layoutSize(input = editor.model) {
     const axles = Number(input.n), columns = Number(String(input.column_count ?? '2').replace('纵列', ''));
     if (Number.isInteger(axles) && axles >= 2 && axles <= 80 && [2, 3, 4].includes(columns))
         return { axles, columns };
@@ -1015,10 +1098,10 @@ function alignLayoutRows(input) {
         input.collapse_stop_properties = input.collapse_stop_properties.filter(row => row?.axle === undefined || row?.column === undefined || row.axle <= axles && row.column <= columns);
 }
 function commitAxleCount() {
-    if (!axleCountPending)
+    if (!editor.axleCountPending)
         return;
-    axleCountPending = false;
-    alignLayoutRows(model);
+    editor.axleCountPending = false;
+    alignLayoutRows(editor.model);
 }
 function firstUnassignedSuspension() {
     const size = layoutSize(), allowed = usableCircuits() + '-';
@@ -1026,7 +1109,7 @@ function firstUnassignedSuspension() {
         return;
     for (let axle = 0; axle < size.axles; axle++)
         for (let column = 0; column < size.columns; column++) {
-            const circuit = model.suspension_grid?.[axle]?.[column];
+            const circuit = editor.model.suspension_grid?.[axle]?.[column];
             if (typeof circuit !== 'string' || circuit.length !== 1 || !allowed.includes(circuit))
                 return { axle, column };
         }
@@ -1092,7 +1175,7 @@ function standardInput(input) {
     return !input.explicit_layout && !input.twin_trailer_enabled && String(input.column_count ?? '2').replace('纵列', '') === '2'
         && !['4', '6'].includes(String(input.circuit_count ?? '3').replace('回路', ''));
 }
-function syncDerivedStandard(input = model) {
+function syncDerivedStandard(input = editor.model) {
     if (!standardInput(input))
         return;
     const n = Number(input.n), n1 = Number(input.n1);
@@ -1101,7 +1184,7 @@ function syncDerivedStandard(input = model) {
     else
         delete input.n2;
 }
-function calculationInput(input = model) {
+function calculationInput(input = editor.model) {
     const snapshot = { ...input };
     syncDerivedStandard(snapshot);
     if (standardInput(snapshot) && String(snapshot.yg_mm ?? '').trim() === '')
@@ -1112,22 +1195,22 @@ const OPTIONAL_KEYS = new Set(['case_section', 'case_author', ...caseDocumentKey
 function visibleFields(group) {
     const explicit = explicitLayout();
     return group.fields.filter(([key]) => {
-        if (accumulatorKeys.has(key) && model.acc_on !== true)
+        if (accumulatorKeys.has(key) && editor.model.acc_on !== true)
             return false;
-        if (calibrationKeys.has(key) && key === 'accumulator_pv_curve' && model.acc_on !== true)
+        if (calibrationKeys.has(key) && key === 'accumulator_pv_curve' && editor.model.acc_on !== true)
             return false;
         if (trailerOutlineKeys.has(key))
-            return model.trailer_outline_enabled === true;
+            return editor.model.trailer_outline_enabled === true;
         if (twinFieldKeys.has(key) && key !== 'hydraulic_interconnects')
-            return model.twin_trailer_enabled === true;
+            return editor.model.twin_trailer_enabled === true;
         if (key === 'hydraulic_interconnects')
             return explicit && (fourCircuits() || sixCircuits());
-        if (key === 'column_gaps_m' && model.twin_trailer_enabled === true)
+        if (key === 'column_gaps_m' && editor.model.twin_trailer_enabled === true)
             return false;
         if (key === 'explicit_layout')
             return columnCount() === 2 && !fourCircuits() && !sixCircuits();
         if (key === 'route_sections')
-            return explicit && model.route_loads_enabled === true;
+            return explicit && editor.model.route_loads_enabled === true;
         if (routeKeys.has(key))
             return routeFieldVisible(key);
         if (explicitOnly.has(key))
@@ -1137,12 +1220,12 @@ function visibleFields(group) {
         if (key === 'collapse_enabled')
             return explicit && !sixCircuits();
         if (key === 'collapse_stop_stiffness_kN_mm')
-            return explicit && fourCircuits() && model.collapse_enabled === true;
+            return explicit && fourCircuits() && editor.model.collapse_enabled === true;
         if (mechanicalStopFields.has(key))
-            return explicit && model.collapse_enabled === true;
+            return explicit && editor.model.collapse_enabled === true;
         if (explicit && (conventionalOnly.has(key) || key.startsWith('mp_')) && !explicitGradingKeys.has(key))
             return false;
-        return (!key.startsWith('mp_') || model.manual === true) && (!key.startsWith('beam_') || key === 'beam_enabled' || model.beam_enabled === true);
+        return (!key.startsWith('mp_') || editor.model.manual === true) && (!key.startsWith('beam_') || key === 'beam_enabled' || editor.model.beam_enabled === true);
     });
 }
 function isRequired(field) {
@@ -1151,9 +1234,9 @@ function isRequired(field) {
         return false;
     if (OPTIONAL_KEYS.has(key) || (!explicitLayout() && (key === 'n2' || key === 'yg_mm')))
         return false;
-    if ((key === 'Kp_mm_per_kN' && String(model.tyre_curve ?? '').trim()) ||
-        ((key === 'hyd_c' || key === 'hyd_lambda') && String(model.hydraulic_pressure_curve ?? '').trim()) ||
-        (key === 'p0_MPa' && String(model.accumulator_pv_curve ?? '').trim()))
+    if ((key === 'Kp_mm_per_kN' && String(editor.model.tyre_curve ?? '').trim()) ||
+        ((key === 'hyd_c' || key === 'hyd_lambda') && String(editor.model.hydraulic_pressure_curve ?? '').trim()) ||
+        (key === 'p0_MPa' && String(editor.model.accumulator_pv_curve ?? '').trim()))
         return false;
     if (explicitLayout() && ['eps_pct', 'k1', 'k2', 'kc', 'beta1_mode', 'eval_boundary', 'q_tyre', 'Kp_mm_per_kN', 'tyre_rated_kN', 'cargo_L', 'cargo_W', 'cargo_H', 'shape'].includes(key))
         return false;
@@ -1164,14 +1247,14 @@ const zeroKeys = new Set(['H0_m', 'hyd_c', 's_tyre_m', 'eps_pct', 'beam_front_m'
     'trailer_front_overhang_m', 'trailer_rear_overhang_m', 'twin_coupling_vertical_kN_mm', 'twin_coupling_roll_kNm_per_deg']);
 const integerKeys = new Set(['n', 'n1', 'n2', 'q_tyre', 'i_acc']);
 function enteredNumber(key) {
-    const value = model[key];
+    const value = editor.model[key];
     return String(value ?? '').trim() === '' ? NaN : Number(value);
 }
 function columnGaps(value) {
     return String(value ?? '').trim().split(/[,，\s]+/).map(Number);
 }
 function fieldProblem(field) {
-    const [key, , type] = field, value = model[key];
+    const [key, , type] = field, value = editor.model[key];
     if (type === 'stop-properties')
         return stopPropertiesProblem(value);
     if (type === 'circuit-ratings') {
@@ -1197,12 +1280,12 @@ function fieldProblem(field) {
     if (type === 'beam-zones')
         return beamZoneProblem()?.message ?? '';
     if (key === 'column_gaps_m') {
-        if (model.twin_trailer_enabled === true)
+        if (editor.model.twin_trailer_enabled === true)
             return '';
         const gaps = columnGaps(value);
         return gaps.length === columnCount() - 1 && gaps.every(gap => Number.isFinite(gap) && gap > 0) && gaps.reduce((sum, gap) => sum + gap, 0) <= 200 ? '' : '请填写每对相邻纵列的间距';
     }
-    if (model.twin_trailer_enabled === true && ['twin_left_track_m', 'twin_right_track_m', 'twin_clear_gap_m'].includes(key)) {
+    if (editor.model.twin_trailer_enabled === true && ['twin_left_track_m', 'twin_right_track_m', 'twin_clear_gap_m'].includes(key)) {
         const number = Number(value);
         return String(value ?? '').trim() !== '' && Number.isFinite(number) && number > 0 ? '' : '请填写大于零的纵列距或净距';
     }
@@ -1235,14 +1318,14 @@ function fieldProblem(field) {
     }
     if (type === 'stop-grid') {
         const rows = Array.isArray(value) ? value : [];
-        const n = Number(model.n), columns = columnCount();
+        const n = Number(editor.model.n), columns = columnCount();
         if (rows.length && (rows.length !== n || rows.some(row => !Array.isArray(row) || row.length !== columns)))
             return '限位表与悬架布置不一致';
-        const inherited = String(model.collapse_gap_mm ?? '').trim() !== '';
+        const inherited = String(editor.model.collapse_gap_mm ?? '').trim() !== '';
         let hasStop = false;
         for (let i = 0; i < n; i++)
             for (let j = 0; j < columns; j++) {
-                if (!usableCircuits().includes(model.suspension_grid?.[i]?.[j] || '—'))
+                if (!usableCircuits().includes(editor.model.suspension_grid?.[i]?.[j] || '—'))
                     continue;
                 const cell = String(rows[i]?.[j] ?? '').trim();
                 if (cell === '-')
@@ -1262,7 +1345,7 @@ function fieldProblem(field) {
         for (const entry of entries) {
             const parts = entry.split(/[:：]/);
             const x = Number(parts[0]);
-            if (parts.length > 2 || parts.some(part => !part.trim() || !Number.isFinite(Number(part))) || x <= Number(model.beam_front_m) || x >= Number(model.beam_rear_m) || seen.has(x))
+            if (parts.length > 2 || parts.some(part => !part.trim() || !Number.isFinite(Number(part))) || x <= Number(editor.model.beam_front_m) || x >= Number(editor.model.beam_rear_m) || seen.has(x))
                 return '请检查托架格式、位置和重复项';
             seen.add(x);
         }
@@ -1281,8 +1364,8 @@ function fieldProblem(field) {
         return '请输入有效数字';
     if ((key === 'k1' || key === 'k2') && number < 1)
         return '安全系数不得小于 1';
-    if (key === 'mp_xC' && enteredNumber('mp_xA') !== number && model.mode && Number.isFinite(enteredNumber('mp_xA')) &&
-        (enteredNumber('mp_xA') > number) !== (model.mode === '三点·一点在前两点在后'))
+    if (key === 'mp_xC' && enteredNumber('mp_xA') !== number && editor.model.mode && Number.isFinite(enteredNumber('mp_xA')) &&
+        (enteredNumber('mp_xA') > number) !== (editor.model.mode === '三点·一点在前两点在后'))
         return '前后方向与编点方式不一致';
     if (integerKeys.has(key) && !Number.isInteger(number))
         return '请输入整数';
@@ -1291,9 +1374,9 @@ function fieldProblem(field) {
     if (trailerOutlineKeys.has(key) && !Number.isFinite(number * 1000))
         return '尺寸超出可绘图范围';
     if (key === 'trailer_outline_width_m') {
-        const twinTrack = Number(model.twin_left_track_m) + Number(model.twin_clear_gap_m) + Number(model.twin_right_track_m);
-        const track = model.twin_trailer_enabled === true && Number.isFinite(twinTrack) ? twinTrack :
-            (explicitLayout() ? columnGaps(model.column_gaps_m).reduce((sum, gap) => sum + gap, 0) : enteredNumber('b_m'));
+        const twinTrack = Number(editor.model.twin_left_track_m) + Number(editor.model.twin_clear_gap_m) + Number(editor.model.twin_right_track_m);
+        const track = editor.model.twin_trailer_enabled === true && Number.isFinite(twinTrack) ? twinTrack :
+            (explicitLayout() ? columnGaps(editor.model.column_gaps_m).reduce((sum, gap) => sum + gap, 0) : enteredNumber('b_m'));
         if (number < track - 1e-9)
             return '不得小于最外两纵列中心距';
     }
@@ -1310,13 +1393,13 @@ function fieldProblem(field) {
         return '当前仅支持 0';
     if (key === 'n1' && !explicitLayout() && enteredNumber('n') > 0 && number >= enteredNumber('n'))
         return '须小于总轴数，至少为两点组保留 1 轴';
-    if (key === 'beam_rear_m' && String(model.beam_front_m ?? '').trim() !== '' && number <= Number(model.beam_front_m))
+    if (key === 'beam_rear_m' && String(editor.model.beam_front_m ?? '').trim() !== '' && number <= Number(editor.model.beam_front_m))
         return '必须大于前货物支点位置';
-    const frameLength = Number(model.n) * Number(model.a_m);
+    const frameLength = Number(editor.model.n) * Number(editor.model.a_m);
     if ((key === 'beam_front_m' || key === 'beam_rear_m') && Number.isFinite(frameLength) && frameLength > 0 && number > frameLength)
         return '超出车架计算范围';
-    if (key === 'beam_cargo_xg_mm' && frameLength > 0 && String(model.beam_front_m ?? '').trim() !== '' && String(model.beam_rear_m ?? '').trim() !== '') {
-        const x = frameLength / 2 - number / 1000, front = Number(model.beam_front_m), rear = Number(model.beam_rear_m);
+    if (key === 'beam_cargo_xg_mm' && frameLength > 0 && String(editor.model.beam_front_m ?? '').trim() !== '' && String(editor.model.beam_rear_m ?? '').trim() !== '') {
+        const x = frameLength / 2 - number / 1000, front = Number(editor.model.beam_front_m), rear = Number(editor.model.beam_rear_m);
         if (Number.isFinite(front) && Number.isFinite(rear) && front < rear && (x < front || x > rear))
             return '货物重心应位于两个支点之间';
     }
@@ -1370,7 +1453,7 @@ function validatePage() {
 function openInputPage(target, key) {
     if (!availablePages().includes(target))
         return;
-    navigationId++;
+    editor.nextNavigation();
     commitAxleCount();
     overviewMode = false;
     $('#toggle-view').textContent = '分组总览';
@@ -1490,13 +1573,13 @@ function updateGuide() {
     const pending = visible.filter(f => !!fieldProblem(f));
     $('#guide-toggle').textContent = '填写指引' + (pending.length ? ' · ' + pending.length : '');
     $('#guide-req-title').textContent = pending.length ? '待检查 ' + pending.length + ' 项' : '必填项已填写';
-    $('#guide-list').innerHTML = visible.map(f => { const problem = fieldProblem(f), status = problem || (!isRequired(f) && !String(model[f[0]] ?? '').trim() ? '选填' : '已填写'); return `<li><button type="button" class="guide-field" data-guide-field="${esc(f[0])}" title="定位到${esc(f[1])}"><span class="nm">${esc(f[1])}</span><em>${esc(unitOf(f))}</em><i class="${problem ? '' : status === '已填写' ? 'filled' : 'opt'}">${esc(status)}</i></button></li>`; }).join('');
+    $('#guide-list').innerHTML = visible.map(f => { const problem = fieldProblem(f), status = problem || (!isRequired(f) && !String(editor.model[f[0]] ?? '').trim() ? '选填' : '已填写'); return `<li><button type="button" class="guide-field" data-guide-field="${esc(f[0])}" title="定位到${esc(f[1])}"><span class="nm">${esc(f[1])}</span><em>${esc(unitOf(f))}</em><i class="${problem ? '' : status === '已填写' ? 'filled' : 'opt'}">${esc(status)}</i></button></li>`; }).join('');
 }
 function updateBeamReference() {
     const panel = $('#beam-reference');
     if (!panel)
         return;
-    const n = Number(model.n), a = Number(model.a_m), raw = model.beam_cargo_xg_mm;
+    const n = Number(editor.model.n), a = Number(editor.model.a_m), raw = editor.model.beam_cargo_xg_mm;
     if (!Number.isFinite(n) || !Number.isFinite(a) || n <= 0 || a <= 0) {
         panel.textContent = '请先填写挂车轴数与相邻轴距，再核对支点坐标。';
         return;
@@ -1511,9 +1594,9 @@ function updateBeamReference() {
     panel.textContent = origin + ` 按当前货物重心偏移换算，重心距前端横梁 ${x.toFixed(2)} m；该值须位于两个支点之间。`;
 }
 function pageHint(group, count) {
-    if (group.title === '挂车受力与变形' && explicitLayout() && !model.beam_enabled)
+    if (group.title === '挂车受力与变形' && explicitLayout() && !editor.model.beam_enabled)
         return '<div class="page-hint"><strong>纵梁计算</strong><p>适用于货物横向居中且各轴线货载不产生净扭矩的布置。</p></div>';
-    if (group.title === '挂车受力与变形' && model.beam_enabled === true)
+    if (group.title === '挂车受力与变形' && editor.model.beam_enabled === true)
         return '<div class="page-hint"><strong>支点和重心的坐标基准</strong><p id="beam-reference"></p><p>上一步的重心偏移用于稳定性模型；本页填写货物本身的重心偏移。</p></div>';
     if (group.title === '挂车受力与变形' && count <= 2)
         return '<div class="page-hint"><strong>车架受力计算</strong><p>关闭时仅计算稳定性和塌点。启用后，请填写支点位置、货物重心和车架刚度。</p><ul><li>未填允许值时，该项显示「未校核」。</li><li>惯性矩须采用整车口径。</li></ul></div>';
@@ -1539,7 +1622,7 @@ function adhesionReferenceHTML() {
 }
 function fieldHTML([key, label, type, extra, help]) {
     const readOnly = key === 'k1' || (!explicitLayout() && (key === 'n2' || key === 'yg_mm'));
-    let value = model[key] ?? (key === 'column_count' ? '2纵列' : key === 'beam_enabled' ? false : '');
+    let value = editor.model[key] ?? (key === 'column_count' ? '2纵列' : key === 'beam_enabled' ? false : '');
     if (readOnly && key === 'n2')
         extra = '由总轴数减一点组轴数。';
     if (readOnly && key === 'yg_mm') {
@@ -1592,7 +1675,7 @@ function suspensionCountsHTML() {
     const counts = {};
     for (let i = 0; i < size.axles; i++)
         for (let j = 0; j < size.columns; j++) {
-            const state = suspensionState(model.suspension_grid?.[i]?.[j]);
+            const state = suspensionState(editor.model.suspension_grid?.[i]?.[j]);
             counts[state] = (counts[state] ?? 0) + 1;
         }
     const chips = [...[...usableCircuits()].map(group => [group, `${group} 回路`]), ['-', '停用'], ['?', '待编点']];
@@ -1655,13 +1738,13 @@ function renderLayoutPreview(data) {
     panel.scrollIntoView({ block: 'nearest' });
 }
 async function verifyLayout(request, showPreview) {
-    const current = revision;
-    const active = () => request === navigationId && current === revision && page === 3 && !overviewMode;
+    const current = editor.revision;
+    const active = () => request === editor.navigationId && current === editor.revision && page === 3 && !overviewMode;
     const status = $('#layout-check-status'), preview = $('#layout-preview');
     status.textContent = '正在检查支承布置…';
     preview.hidden = true;
     try {
-        const response = await WorkbenchApi.post('/api/layout-preview', model);
+        const response = await WorkbenchApi.post('/api/layout-preview', editor.model);
         const data = await response.json();
         if (!active())
             return false;
@@ -1700,7 +1783,7 @@ function suspensionGridHTML(label) {
   <table><thead><tr><th scope="col">回路</th><th scope="col">悬架</th><th scope="col">纵向 / m</th><th scope="col">横向 / m</th></tr></thead><tbody></tbody></table></div>
  </section>`;
     return vehicleGrid('suspension_grid', label, '从车头向后数轴线。面对行驶方向，从左向右数纵列。按实际油路逐格选择，也可一次设置整条轴线。', (i, j) => {
-        const state = suspensionState(model.suspension_grid?.[i]?.[j]);
+        const state = suspensionState(editor.model.suspension_grid?.[i]?.[j]);
         return `<select ${i === 0 && j === 0 ? 'id="field-suspension_grid"' : ''} aria-label="第 ${i + 1} 轴线，第 ${j + 1} 纵列"
    data-station="${i}" data-column="${j}" data-suspension-state="${state}">${options.map(([key, text]) => `<option value="${key}" ${state === key ? 'selected' : ''}>${text}</option>`).join('')}</select>`;
     }, { summary, footer, actions: i => `<select class="suspension-row-select" aria-label="第 ${i + 1} 轴线整轴设置" data-suspension-row="${i}">
@@ -1708,7 +1791,7 @@ function suspensionGridHTML(label) {
 }
 function circuitSpringsHTML(label) {
     const rows = [...usableCircuits()].map(group => {
-        const spring = model.circuit_springs?.[group] || {};
+        const spring = editor.model.circuit_springs?.[group] || {};
         return `<tr><th scope="row">${group}</th><td><input ${group === 'A' ? 'id="field-circuit_springs"' : ''} type="number" step="any" aria-label="${group} 回路整组刚度" data-spring="${group}" data-property="stiffness_kN_mm" value="${esc(spring.stiffness_kN_mm ?? '')}"></td>
    <td><input type="number" step="any" aria-label="${group} 回路支承高度差" data-spring="${group}" data-property="rest_offset_mm" placeholder="0" value="${esc(spring.rest_offset_mm ?? '')}"></td></tr>`;
     });
@@ -1718,9 +1801,9 @@ function circuitSpringsHTML(label) {
 }
 function circuitRatingsHTML(label) {
     const key = 'circuit_suspension_limits_kN';
-    const values = model[key];
+    const values = editor.model[key];
     const open = invalidKeys.has(key) || [...usableCircuits()].some(group => String(values?.[group] ?? '').trim());
-    const fallback = esc(model.suspension_limit_kN ?? '');
+    const fallback = esc(editor.model.suspension_limit_kN ?? '');
     const fields = [...usableCircuits()].map(group => `<label class="field">${group} 回路单悬架 / kN
   <input type="number" min="0" step="any" data-circuit-rating="${group}" value="${esc(values?.[group] ?? '')}" placeholder="${fallback}"></label>`);
     return `<details class="circuit-ratings field wide${invalidKeys.has(key) ? ' invalid' : ''}" data-field="${key}" ${open ? 'open' : ''}>
@@ -1730,11 +1813,11 @@ function circuitRatingsHTML(label) {
   <button type="button" class="text-button" data-reset-circuit-ratings>恢复默认额定值</button></details>`;
 }
 function mechanicalStopGridHTML(label) {
-    const rows = Array.isArray(model.collapse_stop_grid) ? model.collapse_stop_grid : [];
-    const gap = String(model.collapse_gap_mm ?? '').trim();
+    const rows = Array.isArray(editor.model.collapse_stop_grid) ? editor.model.collapse_stop_grid : [];
+    const gap = String(editor.model.collapse_gap_mm ?? '').trim();
     let anchor = true;
     return vehicleGrid('collapse_stop_grid', label, '单位 mm。留空采用统一值。确认没有有效限位时填「-」。', (i, j) => {
-        const circuit = model.suspension_grid?.[i]?.[j];
+        const circuit = editor.model.suspension_grid?.[i]?.[j];
         if (!usableCircuits().includes(circuit || '—'))
             return circuit === '-' ? '停用' : '待编点';
         const id = anchor ? 'id="field-collapse_stop_grid"' : '';
@@ -1753,8 +1836,8 @@ function stopPropertiesProblem(value) {
         const label = `第 ${index + 1} 行`;
         if (!Number.isInteger(axle) || !Number.isInteger(column) || axle < 1 || column < 1)
             return `${label}请选择限位位置`;
-        const assigned = model.suspension_grid?.[axle - 1]?.[column - 1] ?? '—';
-        const gap = String(model.collapse_stop_grid?.[axle - 1]?.[column - 1] ?? '').trim() || String(model.collapse_gap_mm ?? '').trim();
+        const assigned = editor.model.suspension_grid?.[axle - 1]?.[column - 1] ?? '—';
+        const gap = String(editor.model.collapse_stop_grid?.[axle - 1]?.[column - 1] ?? '').trim() || String(editor.model.collapse_gap_mm ?? '').trim();
         if (!usableCircuits().includes(assigned) || !gap || !Number.isFinite(Number(gap)) || Number(gap) < 0)
             return `${label}请选择启用悬架且下沉量已知的位置`;
         const id = `${axle}:${column}`;
@@ -1770,17 +1853,17 @@ function stopPropertiesProblem(value) {
 }
 function stopPropertiesHTML(label) {
     const key = 'collapse_stop_properties';
-    const value = model[key];
+    const value = editor.model[key];
     const rows = Array.isArray(value) ? value : [];
-    const grid = Array.isArray(model.suspension_grid) ? model.suspension_grid : [];
+    const grid = Array.isArray(editor.model.suspension_grid) ? editor.model.suspension_grid : [];
     const options = grid.flatMap((station, index) => typeof station === 'string' ? [...station].flatMap((group, column) => usableCircuits().includes(group) ? [{ id: `${index + 1}:${column + 1}`, name: `${index + 1} 轴 / ${column + 1} 列 · ${group} 回路` }] : []) : []);
     const column = (row, index, property, name, fallback) => `<td><input type="number" step="any" data-stop-property-row="${index}" data-stop-property-key="${property}" aria-label="第 ${index + 1} 行${name}" value="${esc(row?.[property] ?? '')}" placeholder="${esc(fallback ?? '—')}"></td>`;
     const table = rows.map((row, index) => {
         const position = row?.axle && row?.column ? `${row.axle}:${row.column}` : '';
         const stale = position && !options.some(option => option.id === position) ? `<option selected value="${esc(position)}">${esc(position)} · 当前位置不可用</option>` : '';
         return `<tr><td><select aria-label="第 ${index + 1} 行限位位置" data-stop-property-row="${index}" data-stop-property-key="position"><option value="">选择限位位置</option>${stale}${options.map(option => `<option value="${option.id}" ${option.id === position ? 'selected' : ''}>${option.name}</option>`).join('')}</select></td>
-   ${column(row, index, 'limit_kN', '允许载荷', model.collapse_stop_limit_kN)}
-   ${fourCircuits() ? column(row, index, 'stiffness_kN_mm', '等效刚度', model.collapse_stop_stiffness_kN_mm) : ''}
+   ${column(row, index, 'limit_kN', '允许载荷', editor.model.collapse_stop_limit_kN)}
+   ${fourCircuits() ? column(row, index, 'stiffness_kN_mm', '等效刚度', editor.model.collapse_stop_stiffness_kN_mm) : ''}
    <td><button type="button" class="text-button" data-remove-stop-property="${index}" aria-label="移除第 ${index + 1} 行限位参数">移除</button></td></tr>`;
     }).join('');
     const open = rows.length || invalidKeys.has(key);
@@ -1808,8 +1891,8 @@ function vehicleGrid(key, label, help, cell, extra) {
 }
 const routeSectionFields = [['longitudinal_pct', '纵坡 / %'], ['cross_pct', '横坡 / %'], ['brake_mps2', '制动减速度 / m/s²'],
     ['wind_kN', '侧风合力 / kN'], ['wind_height_m', '风力作用高 / m'], ['adhesion', '附着系数']];
-function routeRows() { return Array.isArray(model.route_sections) ? model.route_sections : []; }
-function routeSectionProblem(rows = model.route_sections) {
+function routeRows() { return Array.isArray(editor.model.route_sections) ? editor.model.route_sections : []; }
+function routeSectionProblem(rows = editor.model.route_sections) {
     if (rows == null)
         return;
     if (!Array.isArray(rows))
@@ -1841,7 +1924,7 @@ function routeSectionProblem(rows = model.route_sections) {
             if (key === 'adhesion' && number <= 0)
                 return error(key, '附着系数须大于零，未测填「-」');
         }
-        if (Number(row.wind_kN) > 0 && model.route_wind_mode === windMethods[0] && !String(row.wind_height_m ?? '').trim())
+        if (Number(row.wind_kN) > 0 && editor.model.route_wind_mode === windMethods[0] && !String(row.wind_height_m ?? '').trim())
             return error('wind_height_m', '有侧风时须填写作用高');
     }
 }
@@ -1859,16 +1942,16 @@ function routeSectionsHTML(label) {
 }
 const beamZoneFields = [['start_m', '起点 / m'], ['end_m', '终点 / m'], ['added_ei_kNm2', '新增抗弯刚度 / kN·m²']];
 function beamZoneRows() {
-    if ('beam_reinforcements' in model)
-        return Array.isArray(model.beam_reinforcements) ? model.beam_reinforcements : [];
-    const values = [model.beam_reinforcement_front_m, model.beam_reinforcement_rear_m, model.beam_reinforcement_ei];
+    if ('beam_reinforcements' in editor.model)
+        return Array.isArray(editor.model.beam_reinforcements) ? editor.model.beam_reinforcements : [];
+    const values = [editor.model.beam_reinforcement_front_m, editor.model.beam_reinforcement_rear_m, editor.model.beam_reinforcement_ei];
     return values.some(value => String(value ?? '').trim()) ? [Object.fromEntries(beamZoneFields.map(([key], i) => [key, values[i]]))] : [];
 }
 function beamZoneProblem() {
     const error = (index, key, message) => ({ index, key, message: `第 ${index + 1} 段${message}` });
-    if ('beam_reinforcements' in model && !Array.isArray(model.beam_reinforcements))
+    if ('beam_reinforcements' in editor.model && !Array.isArray(editor.model.beam_reinforcements))
         return { index: 0, key: 'start_m', message: '须按行填写加强区' };
-    const pitch = Number(model.a_m), length = Number(model.n) * pitch;
+    const pitch = Number(editor.model.a_m), length = Number(editor.model.n) * pitch;
     const snap = (value) => {
         if (pitch <= 0 || !Number.isFinite(pitch))
             return value;
@@ -1898,9 +1981,9 @@ function beamZoneProblem() {
     }
 }
 function setBeamZoneRows(rows) {
-    model.beam_reinforcements = rows;
+    editor.model.beam_reinforcements = rows;
     for (const key of ['beam_reinforcement_front_m', 'beam_reinforcement_rear_m', 'beam_reinforcement_ei'])
-        delete model[key];
+        delete editor.model[key];
 }
 function beamZonesHTML(label) {
     const rows = beamZoneRows().map((row, index) => `<tr><th scope="row">${index + 1}</th>${beamZoneFields.map(([key, name]) => `<td><input type="number" step="any" min="0" data-beam-zone="${index}" data-zone-key="${key}" aria-label="第 ${index + 1} 段${esc(name)}" value="${esc(row?.[key] ?? '')}"></td>`).join('')}
@@ -1924,8 +2007,8 @@ function updateStepStates() {
     steps.forEach(el => {
         const group = fields[Number(el.dataset.page)];
         const count = missingOf(group).length;
-        const disabled = group === fields[4] && !model.beam_enabled;
-        const complete = !disabled && !count && visibleFields(group).some(f => model[f[0]] !== undefined);
+        const disabled = group === fields[4] && !editor.model.beam_enabled;
+        const complete = !disabled && !count && visibleFields(group).some(f => editor.model[f[0]] !== undefined);
         el.classList.toggle('optional', disabled);
         if (complete)
             done++;
@@ -1941,18 +2024,18 @@ function showGuide(show) {
 }
 function groupDescription(i) { return explicitLayout() && i === 3 ? '按实际油路标出每个悬架所属的回路。' : explicitLayout() && i === 7 ? '填写当前工况的纵横坡，可另行录入多个路段。' : fields[i].desc; }
 function beamCoordinateTool(group) {
-    if (group !== fields[4] || model.beam_enabled !== true)
+    if (group !== fields[4] || editor.model.beam_enabled !== true)
         return '';
     return '<div class="beam-coordinate-tool field wide"><span>原资料以货物重心或车组中点为起点时，可先换算托架位置。</span><button class="button secondary" type="button" data-open-support-conversion>换算托架坐标</button></div>';
 }
 const profileStatusFields = ['n', 'm2_t', 'a_m', 'column_count', 'b_m', 'd_m', 'H0_m', 'H2_m', 'tyre_curve', 'hydraulic_pressure_curve', 'accumulator_pv_curve'];
 function vehicleReferenceHTML(early) {
-    const statusKey = model.vehicle_reference_kind;
+    const statusKey = editor.model.vehicle_reference_kind;
     const category = statusKey === 'legacy_reference' ? '旧库车型参考' : statusKey === 'personal' ? '我的实车配置' :
         statusKey === 'project_file' ? '工程车型参考' : '未选择车型';
-    const vehicle = String(model.vehicle_name ?? '').trim();
-    const source = String(model.case_vehicle_source ?? '').trim();
-    const isFilled = (key) => String(model[key] ?? '').trim() !== '';
+    const vehicle = String(editor.model.vehicle_name ?? '').trim();
+    const source = String(editor.model.case_vehicle_source ?? '').trim();
+    const isFilled = (key) => String(editor.model[key] ?? '').trim() !== '';
     const present = profileStatusFields.filter(isFilled);
     const needed = ['n', 'm2_t', 'a_m', 'd_m', 'H2_m', 'H0_m'].filter(key => !isFilled(key));
     const note = vehicle || statusKey ?
@@ -2017,7 +2100,7 @@ function updateSchematic() {
         host.innerHTML = '';
         return;
     }
-    host.innerHTML = '<div class="sch-cap"><span>本页示意</span><em>点标注定位参数</em></div>' + renderSchematic(page, model, schematicProblems());
+    host.innerHTML = '<div class="sch-cap"><span>本页示意</span><em>点标注定位参数</em></div>' + renderSchematic(page, editor.model, schematicProblems());
     syncSchematicFocus();
 }
 function renderOverview() {
@@ -2056,7 +2139,7 @@ function render() {
     renderPracticeNotice();
     scheduleCheck();
     if (overviewMode) {
-        $('#current-project').textContent = exampleProjectName(model.case_name || '未命名项目');
+        $('#current-project').textContent = exampleProjectName(editor.model.case_name || '未命名项目');
         renderOverview();
         return;
     }
@@ -2064,7 +2147,7 @@ function render() {
     const group = fields[page];
     $('#form').classList.remove('overview');
     $('.form-footer').hidden = false;
-    $('#current-project').textContent = exampleProjectName(model.case_name || '未命名项目');
+    $('#current-project').textContent = exampleProjectName(editor.model.case_name || '未命名项目');
     $('#progress').style.width = (step / pages.length * 100) + '%';
     $('#nav').innerHTML = navigation(page);
     updateStepStates();
@@ -2092,7 +2175,7 @@ function markGroup(index) {
         el.setAttribute('aria-current', current ? 'step' : 'false');
     });
 }
-function bindFormEvents() {
+function bindFormEvents(editor) {
     $('#input-checklist-list').onclick = (e) => {
         const entry = e.target.closest('[data-issue-page]');
         if (!entry)
@@ -2115,7 +2198,7 @@ function bindFormEvents() {
         if (event.key === 'Escape' && $('#guide-panel').classList.contains('is-open'))
             $('#close-guide').click();
     });
-    $('#toggle-view').onclick = () => { navigationId++; overviewMode = !overviewMode; invalidKeys = new Set(); $('#page-error').hidden = true; $('#toggle-view').textContent = overviewMode ? '分步视图' : '分组总览'; render(); };
+    $('#toggle-view').onclick = () => { editor.nextNavigation(); overviewMode = !overviewMode; invalidKeys = new Set(); $('#page-error').hidden = true; $('#toggle-view').textContent = overviewMode ? '分步视图' : '分组总览'; render(); };
     $('#form').addEventListener('focusin', () => syncSchematicFocus());
     $('#form').addEventListener('focusout', () => syncSchematicFocus());
     $('#page-schematic').onclick = (e) => {
@@ -2165,23 +2248,23 @@ function bindFormEvents() {
             key = 'route_sections';
             const rows = [...routeRows()], i = Number(e.target.dataset.routeRow);
             rows[i] = { ...rows[i], [e.target.dataset.routeKey]: e.target.value };
-            model[key] = rows;
+            editor.model[key] = rows;
         }
         else if (e.target.dataset.circuitRating !== undefined) {
             key = 'circuit_suspension_limits_kN';
-            const value = model[key];
+            const value = editor.model[key];
             const ratings = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-            model[key] = { ...ratings, [e.target.dataset.circuitRating]: e.target.value };
+            editor.model[key] = { ...ratings, [e.target.dataset.circuitRating]: e.target.value };
         }
         else if (e.target.dataset.spring !== undefined) {
             key = 'circuit_springs';
             const group = e.target.dataset.spring, property = e.target.dataset.property;
-            const current = model[key] || {};
-            model[key] = { ...current, [group]: { ...current[group], [property]: e.target.value } };
+            const current = editor.model[key] || {};
+            editor.model[key] = { ...current, [group]: { ...current[group], [property]: e.target.value } };
         }
         else if (e.target.dataset.stopPropertyRow !== undefined) {
             key = 'collapse_stop_properties';
-            const rows = [...model[key]], index = Number(e.target.dataset.stopPropertyRow);
+            const rows = [...editor.model[key]], index = Number(e.target.dataset.stopPropertyRow);
             const property = e.target.dataset.stopPropertyKey;
             if (property === 'position') {
                 const [axle, column] = e.target.value.split(':').map(Number);
@@ -2189,15 +2272,15 @@ function bindFormEvents() {
             }
             else
                 rows[index] = { ...rows[index], [property]: e.target.value };
-            model[key] = rows;
+            editor.model[key] = rows;
         }
         else if (e.target.dataset.stopStation !== undefined) {
             key = 'collapse_stop_grid';
-            const n = Number(model.n), columns = columnCount(), station = Number(e.target.dataset.stopStation), column = Number(e.target.dataset.column);
-            const current = Array.isArray(model[key]) ? model[key] : [];
+            const n = Number(editor.model.n), columns = columnCount(), station = Number(e.target.dataset.stopStation), column = Number(e.target.dataset.column);
+            const current = Array.isArray(editor.model[key]) ? editor.model[key] : [];
             const rows = Array.from({ length: n }, (_, i) => Array.isArray(current[i]) && current[i].length === columns ? [...current[i]] : Array(columns).fill(null));
             rows[station][column] = String(e.target.value).trim();
-            model[key] = rows;
+            editor.model[key] = rows;
         }
         else if (e.target.dataset.station !== undefined || e.target.dataset.suspensionRow !== undefined) {
             const size = layoutSize();
@@ -2207,7 +2290,7 @@ function bindFormEvents() {
             key = 'suspension_grid';
             const { axles, columns } = size, batch = e.target.dataset.suspensionRow !== undefined;
             const station = Number(batch ? e.target.dataset.suspensionRow : e.target.dataset.station);
-            const current = Array.isArray(model[key]) ? model[key] : [];
+            const current = Array.isArray(editor.model[key]) ? editor.model[key] : [];
             const rows = Array.from({ length: axles }, (_, i) => typeof current[i] === 'string' ? current[i].slice(0, columns).padEnd(columns, '?') : '?'.repeat(columns));
             if (batch)
                 rows[station] = assignment.repeat(columns);
@@ -2215,7 +2298,7 @@ function bindFormEvents() {
                 const column = Number(e.target.dataset.column), row = rows[station];
                 rows[station] = row.slice(0, column) + assignment + row.slice(column + 1);
             }
-            model[key] = rows;
+            editor.model[key] = rows;
             document.querySelectorAll(`[data-station="${station}"]`).forEach(select => {
                 const state = suspensionState(rows[station][Number(select.dataset.column)]);
                 select.value = state;
@@ -2234,28 +2317,28 @@ function bindFormEvents() {
         else {
             if (!key)
                 return;
-            const previous = model[key];
-            model[key] = ['manual', 'acc_on', 'beam_enabled', 'explicit_layout', 'collapse_enabled', 'route_loads_enabled', 'trailer_outline_enabled', 'twin_trailer_enabled'].includes(key) ? e.target.value === 'true' : e.target.value;
-            if (key === 'twin_trailer_enabled' && model[key] === true) {
-                model.column_count = '4纵列';
-                model.circuit_count = '6回路';
-                model.explicit_layout = true;
-                if (!model.hydraulic_interconnects)
-                    model.hydraulic_interconnects = '';
-                alignLayoutRows(model);
+            const previous = editor.model[key];
+            editor.model[key] = ['manual', 'acc_on', 'beam_enabled', 'explicit_layout', 'collapse_enabled', 'route_loads_enabled', 'trailer_outline_enabled', 'twin_trailer_enabled'].includes(key) ? e.target.value === 'true' : e.target.value;
+            if (key === 'twin_trailer_enabled' && editor.model[key] === true) {
+                editor.model.column_count = '4纵列';
+                editor.model.circuit_count = '6回路';
+                editor.model.explicit_layout = true;
+                if (!editor.model.hydraulic_interconnects)
+                    editor.model.hydraulic_interconnects = '';
+                alignLayoutRows(editor.model);
             }
-            if (key === 'circuit_count' && model[key] === '6回路') {
-                model.column_count = '4纵列';
-                model.explicit_layout = true;
-                alignLayoutRows(model);
+            if (key === 'circuit_count' && editor.model[key] === '6回路') {
+                editor.model.column_count = '4纵列';
+                editor.model.explicit_layout = true;
+                alignLayoutRows(editor.model);
             }
-            if (key === 'n' && Number(previous) !== Number(model.n))
-                axleCountPending = true;
-            if (key === 'column_count' && previous !== model[key]) {
-                alignLayoutRows(model);
+            if (key === 'n' && Number(previous) !== Number(editor.model.n))
+                editor.axleCountPending = true;
+            if (key === 'column_count' && previous !== editor.model[key]) {
+                alignLayoutRows(editor.model);
                 const prevColumns = Number(String(previous ?? '').replace(/[^0-9]/g, ''));
-                if (model.column_count === '2纵列' && prevColumns > 2)
-                    model.explicit_layout = true;
+                if (editor.model.column_count === '2纵列' && prevColumns > 2)
+                    editor.model.explicit_layout = true;
             }
             if (key === 'collapse_gap_mm')
                 document.querySelectorAll('[data-stop-station]').forEach(input => input.placeholder = e.target.value || '—');
@@ -2263,7 +2346,7 @@ function bindFormEvents() {
         syncDerivedStandard();
         const derived = $('#field-n2');
         if (derived && !explicitLayout())
-            derived.value = String(model.n2 ?? '');
+            derived.value = String(editor.model.n2 ?? '');
         invalidate();
         $('#step-check-status').textContent = '';
         const layoutPreview = $('#layout-preview');
@@ -2298,8 +2381,8 @@ function bindFormEvents() {
             return;
         }
         if (e.target.closest('[data-reset-standard-offset]')) {
-            if (standardInput(model)) {
-                delete model.yg_mm;
+            if (standardInput(editor.model)) {
+                delete editor.model.yg_mm;
                 invalidKeys.delete('yg_mm');
                 invalidate();
                 render();
@@ -2311,12 +2394,12 @@ function bindFormEvents() {
         const clearStops = e.target.closest('[data-reset-stop-properties]');
         if (addStop || removeStop || clearStops) {
             const key = 'collapse_stop_properties';
-            const rows = Array.isArray(model[key]) ? [...model[key]] : [];
+            const rows = Array.isArray(editor.model[key]) ? [...editor.model[key]] : [];
             if (addStop)
                 rows.push({});
             else if (removeStop)
                 rows.splice(Number(removeStop.dataset.removeStopProperty), 1);
-            model[key] = clearStops ? [] : rows;
+            editor.model[key] = clearStops ? [] : rows;
             invalidKeys.delete(key);
             invalidate();
             render();
@@ -2328,7 +2411,7 @@ function bindFormEvents() {
             return;
         }
         if (e.target.closest('[data-reset-circuit-ratings]')) {
-            delete model.circuit_suspension_limits_kN;
+            delete editor.model.circuit_suspension_limits_kN;
             invalidKeys.delete('circuit_suspension_limits_kN');
             invalidate();
             render();
@@ -2344,7 +2427,7 @@ function bindFormEvents() {
             return;
         }
         if (e.target.closest('[data-check-layout]')) {
-            const request = ++navigationId;
+            const request = editor.nextNavigation();
             if (validatePage())
                 void verifyLayout(request, true);
             return;
@@ -2373,7 +2456,7 @@ function bindFormEvents() {
             rows.push({ name: '', longitudinal_pct: '', cross_pct: '' });
         else
             rows.splice(Number(remove.dataset.routeRemove), 1);
-        model.route_sections = rows;
+        editor.model.route_sections = rows;
         invalidKeys.delete('route_sections');
         invalidate();
         render();
@@ -2384,7 +2467,7 @@ function bindFormEvents() {
             $('#field-route_sections')?.focus();
     };
     $('#form').onchange = e => {
-        if (e.target.dataset.key !== 'n' || !axleCountPending)
+        if (e.target.dataset.key !== 'n' || !editor.axleCountPending)
             return;
         commitAxleCount();
         if (overviewMode && explicitLayout())
@@ -2400,7 +2483,7 @@ function bindFormEvents() {
             void run();
     };
 }
-bindFormEvents();
+bindFormEvents(editor);
 const routeImportDialog = document.querySelector('#route-import');
 const routeImportFile = document.querySelector('#route-import-file');
 const routeImportMode = document.querySelector('#route-import-mode');
@@ -2427,16 +2510,16 @@ function openRouteImport() {
     routeImportDialog.showModal();
 }
 function routeImportDraft() {
-    if (!routeImport || routeImport.modelRevision !== revision || !routeImportDialog.open)
+    if (!routeImport || routeImport.modelRevision !== editor.revision || !routeImportDialog.open)
         return;
     const replacing = routeImportMode.value === 'replace';
-    if (!replacing && model.route_sections != null && !Array.isArray(model.route_sections)) {
+    if (!replacing && editor.model.route_sections != null && !Array.isArray(editor.model.route_sections)) {
         showRouteImportStatus('现有路段格式有误，请改用替换方式。', true);
         return;
     }
     const existing = replacing ? [] : routeRows();
     const rows = [...existing, ...routeImport.rows.map(row => row.values)];
-    const modelSize = new TextEncoder().encode(JSON.stringify({ ...model, route_sections: rows })).byteLength;
+    const modelSize = new TextEncoder().encode(JSON.stringify({ ...editor.model, route_sections: rows })).byteLength;
     if (modelSize > routeImport.max_model_bytes) {
         showRouteImportStatus('写入后将超出单个模型的容量。可拆分勘测表，分别保存和计算。', true);
         return;
@@ -2462,8 +2545,8 @@ routeImportFile.onchange = async () => {
     const file = routeImportFile.files?.[0];
     if (!file)
         return;
-    const request = routeImportRequest, current = revision;
-    const active = () => request === routeImportRequest && current === revision && routeImportDialog.open;
+    const request = routeImportRequest, current = editor.revision;
+    const active = () => request === routeImportRequest && current === editor.revision && routeImportDialog.open;
     showRouteImportStatus('正在读取勘测表…');
     try {
         const response = await fetch('/api/route-table', { method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: file });
@@ -2487,7 +2570,7 @@ routeImportApply.onclick = () => {
     const draft = routeImportDraft();
     if (!draft)
         return;
-    model.route_sections = draft.rows;
+    editor.model.route_sections = draft.rows;
     invalidKeys.delete('route_sections');
     routeImportDialog.close();
     invalidate();
@@ -2519,12 +2602,12 @@ $('#support-conversion-close').onclick = () => supportConversionDialog.close();
 supportConversionForm.onsubmit = async (event) => {
     event.preventDefault();
     resetSupportConversion();
-    const request = conversionRequest, current = revision;
-    const active = () => request === conversionRequest && current === revision && supportConversionDialog.open;
+    const request = conversionRequest, current = editor.revision;
+    const active = () => request === conversionRequest && current === editor.revision && supportConversionDialog.open;
     const status = $('#support-conversion-status');
     const form = new FormData(supportConversionForm);
     const payload = {
-        n: model.n, a_m: model.a_m, beam_cargo_xg_mm: model.beam_cargo_xg_mm,
+        n: editor.model.n, a_m: editor.model.a_m, beam_cargo_xg_mm: editor.model.beam_cargo_xg_mm,
         reference: form.get('reference'), position_unit: form.get('position_unit'),
         positions: String(form.get('positions') ?? '').trim(),
         elevations: String(form.get('elevations') ?? '').trim(), height_unit: form.get('height_unit')
@@ -2553,11 +2636,11 @@ supportConversionForm.onsubmit = async (event) => {
     }
 };
 $('#support-conversion-apply').onclick = () => {
-    if (!supportConversion || supportConversion.modelRevision !== revision || !supportConversionDialog.open)
+    if (!supportConversion || supportConversion.modelRevision !== editor.revision || !supportConversionDialog.open)
         return;
     const values = supportConversion.result.fields;
     for (const key of ['beam_front_m', 'beam_rear_m', 'beam_extra_supports']) {
-        model[key] = values[key];
+        editor.model[key] = values[key];
         invalidKeys.delete(key);
     }
     resetSupportConversion();
@@ -2572,7 +2655,6 @@ function projectFileStem(input) {
     return (trainingModel(input) ? '练习-' : '') + name;
 }
 function download(name, data) { let a = document.createElement('a'); let url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 600000); }
-let projectLocation = null, projectBusy = false;
 let recoveryWork = Promise.resolve(), recoveryTimer, recoverySource = '', bridgeConnected = false;
 const projectDialog = document.querySelector('#project-unsaved');
 const reviewVerifyDialog = document.querySelector('#review-verify');
@@ -2585,8 +2667,8 @@ function desktopProjects() {
 }
 function paintProjectState(message = '', error = false) {
     const status = $('#project-file-status');
-    status.textContent = message || (projectLocation ? `${projectLocation.name} · ${changed ? '未保存' : '已保存'}` : changed ? '模型尚未保存' : '');
-    status.title = message || (projectLocation?.path ?? '');
+    status.textContent = message || (editor.projectLocation ? `${editor.projectLocation.name} · ${editor.changed ? '未保存' : '已保存'}` : editor.changed ? '模型尚未保存' : '');
+    status.title = message || (editor.projectLocation?.path ?? '');
     status.classList.toggle('project-error', error);
 }
 function queueRecovery(work, failure) {
@@ -2594,18 +2676,18 @@ function queueRecovery(work, failure) {
     return recoveryWork;
 }
 function scheduleRecovery() {
-    if (!changed || recoveryTimer !== undefined || typeof desktopProjects()?.write_recovery !== 'function')
+    if (!editor.changed || recoveryTimer !== undefined || typeof desktopProjects()?.write_recovery !== 'function')
         return;
     recoveryTimer = window.setTimeout(() => {
         recoveryTimer = undefined;
         void queueRecovery(async () => {
             const api = desktopProjects();
-            if (!changed || !api)
+            if (!editor.changed || !api)
                 return;
-            const snapshot = { ...structuredClone(model), format: MODEL_FORMAT, schema_version: MODEL_VERSION };
-            if (axleCountPending)
+            const snapshot = { ...structuredClone(editor.model), format: MODEL_FORMAT, schema_version: MODEL_VERSION };
+            if (editor.axleCountPending)
                 alignLayoutRows(snapshot);
-            const response = await api.write_recovery(snapshot, page, projectLocation?.name || recoverySource);
+            const response = await api.write_recovery(snapshot, page, editor.projectLocation?.name || recoverySource);
             if (response?.error)
                 throw Error(response.error);
         }, '无法保存自动草稿，请手动保存模型。');
@@ -2652,8 +2734,8 @@ var ProjectSnapshots;
     ProjectSnapshots.forSave = forSave;
 })(ProjectSnapshots || (ProjectSnapshots = {}));
 async function saveModel(saveAs = false) {
-    const snapshot = ProjectSnapshots.forSave(model, axleCountPending);
-    const api = desktopProjects(), observed = editVersion;
+    const snapshot = ProjectSnapshots.forSave(editor.model, editor.axleCountPending);
+    const api = desktopProjects(), observed = editor.editVersion;
     if (!api) {
         download(projectFileStem(snapshot) + '.stab_model', snapshot);
         paintProjectState('请在下载位置核对文件');
@@ -2662,18 +2744,14 @@ async function saveModel(saveAs = false) {
     const file = await api.save_project(snapshot, saveAs);
     if (!file)
         return false;
-    projectLocation = file;
-    if (observed === editVersion) {
-        model.k1 = FIXED_K1;
-        changed = false;
-    }
+    editor.saved(file, observed, FIXED_K1);
     paintProjectState();
-    if (!changed)
+    if (!editor.changed)
         await clearActiveRecovery();
-    return !changed;
+    return !editor.changed;
 }
 async function confirmProjectChange(action) {
-    if (!changed)
+    if (!editor.changed)
         return true;
     $('#project-unsaved-message').textContent = `${action}前是否保存修改？`;
     const choice = await new Promise(resolve => {
@@ -2696,17 +2774,11 @@ async function confirmProjectChange(action) {
     return choice === 'discard';
 }
 async function projectAction(work) {
-    if (projectBusy)
-        return;
-    projectBusy = true;
     try {
-        await work();
+        await editor.projectAction(work);
     }
     catch (error) {
         paintProjectState(friendlyError(error.message), true);
-    }
-    finally {
-        projectBusy = false;
     }
 }
 function displayProject(input, location, recovered) {
@@ -2715,8 +2787,7 @@ function displayProject(input, location, recovered) {
 function installProject(input, location, recovered) {
     inputIssuesRequested = false;
     paintInputIssues([]);
-    replaceModel(input);
-    projectLocation = location;
+    editor.replaceModel(input, location);
     recoverySource = recovered?.source_name ?? '';
     page = recovered && availablePages().includes(recovered.page) ? recovered.page : 0;
     overviewMode = false;
@@ -2744,7 +2815,7 @@ function newModel() {
 function openModel() {
     const api = desktopProjects();
     if (!api) {
-        if (!projectBusy)
+        if (!editor.projectBusy)
             $('#file').click();
         return;
     }
@@ -2798,7 +2869,7 @@ async function refreshRecovery(offer = false) {
             throw Error(response.error);
         recoveryItems = response;
         showRecoveryStatus(response.length ? '' : '没有待恢复的工程草稿。');
-        if (offer && response.length && !changed && !projectLocation && !projectBusy && !document.querySelector('dialog[open]') && $('#basis-modal').hidden) {
+        if (offer && response.length && !editor.changed && !editor.projectLocation && !editor.projectBusy && !document.querySelector('dialog[open]') && $('#basis-modal').hidden) {
             recoveryDialog.showModal();
         }
     }
@@ -2812,7 +2883,7 @@ async function refreshRecovery(offer = false) {
     }
 }
 function openProjectRecovery() {
-    if (projectBusy || recoveryDialog.open)
+    if (editor.projectBusy || recoveryDialog.open)
         return;
     $('#settings').focus();
     recoveryDialog.showModal();
@@ -2876,7 +2947,7 @@ $('#recovery-restore').onclick = () => projectAction(async () => {
         updateRecoverySelection();
     }
 });
-recoveryDialog.addEventListener('cancel', event => { if (projectBusy)
+recoveryDialog.addEventListener('cancel', event => { if (editor.projectBusy)
     event.preventDefault(); });
 function showReviewVerifyStatus(message = '', error = false) {
     const status = $('#review-verify-status');
@@ -2884,7 +2955,7 @@ function showReviewVerifyStatus(message = '', error = false) {
     status.classList.toggle('error', error);
 }
 function openReviewVerify() {
-    if (projectBusy || reviewVerifyDialog.open)
+    if (editor.projectBusy || reviewVerifyDialog.open)
         return;
     verifiedReview = null;
     showReviewVerifyStatus();
@@ -2936,7 +3007,7 @@ $('#review-verify-choose').onclick = () => projectAction(async () => {
         choose.focus();
     }
 });
-reviewVerifyDialog.addEventListener('cancel', event => { if (projectBusy)
+reviewVerifyDialog.addEventListener('cancel', event => { if (editor.projectBusy)
     event.preventDefault(); });
 $('#review-verify-open').onclick = () => projectAction(async () => {
     if (!reviewVerifyDialog.open || !verifiedReview?.model)
@@ -2969,7 +3040,7 @@ $('#file').onchange = e => {
     });
 };
 window.requestProjectClose = async () => {
-    if (projectBusy)
+    if (editor.projectBusy)
         return false;
     let allowed = false;
     await projectAction(async () => {
@@ -2995,7 +3066,7 @@ function connectProjectBridge() {
 window.addEventListener('pywebviewready', connectProjectBridge);
 connectProjectBridge();
 window.addEventListener('beforeunload', event => {
-    if (changed && !desktopProjects()) {
+    if (editor.changed && !desktopProjects()) {
         event.preventDefault();
         event.returnValue = '';
     }
@@ -3017,7 +3088,7 @@ document.addEventListener('keydown', event => {
 const resultTabs = Array.from(document.querySelectorAll('#result-tabs [data-result-tab]'));
 const openedResultPanels = new Set();
 function openResultPanel(panel, drawing) {
-    if (!resultModel)
+    if (!editor.resultModel)
         return;
     const activeTab = resultTabs.find(tab => tab.dataset.resultTab === panel && !tab.hidden);
     if (!activeTab)
@@ -3033,11 +3104,11 @@ function openResultPanel(panel, drawing) {
     if (panel === 'drawings')
         requestAnimationFrame(fitDrawingArea);
     if (panel === 'drawings' && (firstVisit || drawing))
-        void showDrawing(drawing?.kind ?? 'support', resultModel, drawingToken, drawing);
+        void showDrawing(drawing?.kind ?? 'support', editor.resultModel, drawingCache.token, drawing);
     if (panel === 'engineering' && firstVisit)
-        renderEngineering(resultModel, revision, result.results.structural);
+        renderEngineering(editor.resultModel, editor.revision, editor.result.results.structural);
     if (panel === 'process' && firstVisit)
-        renderProcess(result.steps, result.results.calculation_basis);
+        renderProcess(editor.result.steps, editor.result.results.calculation_basis);
     window.scrollTo(0, 0);
     activeTab.focus({ preventScroll: true });
 }
@@ -3057,7 +3128,7 @@ async function run() {
     const button = $('#calculate');
     if (button.disabled)
         return;
-    navigationId++;
+    editor.nextNavigation();
     commitAxleCount();
     syncDerivedStandard();
     inputIssuesRequested = true;
@@ -3067,14 +3138,14 @@ async function run() {
         return;
     }
     paintInputIssues([]);
-    const current = ++revision, snapshot = calculationInput(structuredClone(model));
+    const current = editor.beginCalculation(), snapshot = calculationInput(structuredClone(editor.model));
     clearDrawings();
     button.disabled = true;
     $('#input-error').hidden = true;
     button.textContent = '检查输入…';
     try {
         const preflight = await semanticInputIssues(snapshot);
-        if (current !== revision)
+        if (current !== editor.revision)
             return;
         if (preflight.length) {
             paintInputIssues(preflight, true);
@@ -3083,12 +3154,13 @@ async function run() {
         button.textContent = '计算中…';
         const response = await WorkbenchApi.post('/api/calculate-presentation', snapshot);
         const data = await response.json();
-        if (current !== revision)
+        if (current !== editor.revision)
             return;
         if (!response.ok)
             throw Error(friendlyError(data.error || '计算失败'));
         inputIssuesRequested = false;
-        acceptCalculation(snapshot, data);
+        if (!editor.acceptCalculation(current, snapshot, data))
+            return;
         showResult();
         prepareDrawings();
         $('#result-project-name').textContent = [exampleProjectName(snapshot.case_name || '未命名项目'), snapshot.vehicle_name].filter(Boolean).join(' · ');
@@ -3099,7 +3171,7 @@ async function run() {
         openResultPanel('overview');
     }
     catch (err) {
-        if (current !== revision)
+        if (current !== editor.revision)
             return;
         const message = String(err.message);
         let index = /第 \d+ 路段|路段工况/.test(message) ? 7 : fields.findIndex(group => group.fields.some(field => message.includes(field[1])));
@@ -3117,7 +3189,7 @@ async function run() {
             index = 7;
         if (index >= 0) {
             const target = visibleFields(fields[index]).find(field => message.includes(field[1]));
-            const fallback = index === 3 ? (explicitLayout() ? 'suspension_grid' : model.manual ? 'mp_xA' : 'xg_mm') :
+            const fallback = index === 3 ? (explicitLayout() ? 'suspension_grid' : editor.model.manual ? 'mp_xA' : 'xg_mm') :
                 visibleFields(fields[index])[0]?.[0];
             paintInputIssues([{ page: index, key: target?.[0] ?? fallback ?? '', label: target?.[1] ?? fields[index].title, message }], true);
             return;
@@ -3134,7 +3206,7 @@ async function run() {
 function showResult() {
     $('#review-export').disabled = false;
     $('#review-export-status').textContent = '';
-    const r = result.results;
+    const r = editor.result.results;
     renderPracticeResult(r);
     if (r.hydraulic) {
         showHydraulicResult(r);
@@ -3143,7 +3215,7 @@ function showResult() {
     const state = assessmentStyle(r.assessment.state);
     let metric = (label, key, unit) => `<div class="metric" data-result-key="${esc(key)}">${label}<strong>${typeof r[key] === 'number' ? r[key].toFixed(2) : '—'} ${unit}</strong></div>`;
     setVerdict(r.assessment);
-    $('#result').innerHTML = `${assessmentHTML(r.assessment)}<div class="result-level ${state}"><small>稳定性评价</small><br><strong>${esc(r.level === '不足' ? '稳定性不足' : (r.level || '—') + ' 级')}</strong><p>${esc(professionalText(r.level_desc))}</p></div>${r.lateral_ok === false ? '<div class="warnings"><strong>当前道路横坡未满足计算条件，请检查运输条件并复核方案。</strong></div>' : ''}<div class="metrics">${metric('允许横坡', 'ak_deg', '°')}${metric('允许横倾角', 'psik_deg', '°')}${metric('给定横坡下实际ψ', 'actual_psi_deg', '°')}${metric('β1', 'beta1_deg', '°')}${metric('β2', 'beta2_deg', '°')}${metric('组合重心高度', 'H_mm', 'mm')}${metric('几何稳定角', 'phi_deg', '°')}${metric('塌点临界重心高度', 'Hp_mm', 'mm')}${metric('塌点后倾斜角', 'theta_deg', '°')}</div>${r.beta_calibration_note ? `<p class="axle-load-note">横坡倾角标定：${esc(professionalText(r.beta_calibration_note))}（口径：${esc(professionalText(r.lateral_beta_mode || '—'))}）</p>` : ''}${r.actual_lateral ? `<p class="axle-load-note">给定横坡下：α=${r.actual_lateral.alpha_deg?.toFixed(3) ?? '—'}°，β1=${r.actual_lateral.beta1_deg?.toFixed(3) ?? '—'}°，β2=${r.actual_lateral.beta2_deg?.toFixed(3) ?? '—'}°，ψ实际=${r.actual_lateral.psi_deg?.toFixed(3) ?? '—'}°，实际车板倾角（不含β0）=${r.actual_lateral.deck_tilt_deg?.toFixed(3) ?? '—'}°</p>` : ''}<div class="collapse-result ${r.collapse_ok === true ? 'ok' : 'warn'}"><strong>塌点校核：${r.collapse_ok === true ? '满足' : r.collapse_ok === false ? '不满足' : '无法判定'}</strong><span>按 C 回路外端第 ${r.collapse_axle} 轴右侧限位假设计算。</span></div>${result.warnings.length ? `<div class="warnings"><strong>计算提示</strong><ul>${result.warnings.map(w => `<li>${esc(friendlyError(w).replace(/β1/g, '轮胎变形角').replace(/β2/g, '储能器倾斜角'))}</li>`).join('')}</ul></div>` : ''}${beamOverview(r.structural)}<div class="result-advice">${(r.level_advice || []).length ? `<strong>控制建议</strong><ul>${r.level_advice.map(a => `<li>${esc(professionalText(a))}</li>`).join('')}</ul>` : ''}</div><div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`;
+    $('#result').innerHTML = `${assessmentHTML(r.assessment)}<div class="result-level ${state}"><small>稳定性评价</small><br><strong>${esc(r.level === '不足' ? '稳定性不足' : (r.level || '—') + ' 级')}</strong><p>${esc(professionalText(r.level_desc))}</p></div>${r.lateral_ok === false ? '<div class="warnings"><strong>当前道路横坡未满足计算条件，请检查运输条件并复核方案。</strong></div>' : ''}<div class="metrics">${metric('允许横坡', 'ak_deg', '°')}${metric('允许横倾角', 'psik_deg', '°')}${metric('给定横坡下实际ψ', 'actual_psi_deg', '°')}${metric('β1', 'beta1_deg', '°')}${metric('β2', 'beta2_deg', '°')}${metric('组合重心高度', 'H_mm', 'mm')}${metric('几何稳定角', 'phi_deg', '°')}${metric('塌点临界重心高度', 'Hp_mm', 'mm')}${metric('塌点后倾斜角', 'theta_deg', '°')}</div>${r.beta_calibration_note ? `<p class="axle-load-note">横坡倾角标定：${esc(professionalText(r.beta_calibration_note))}（口径：${esc(professionalText(r.lateral_beta_mode || '—'))}）</p>` : ''}${r.actual_lateral ? `<p class="axle-load-note">给定横坡下：α=${r.actual_lateral.alpha_deg?.toFixed(3) ?? '—'}°，β1=${r.actual_lateral.beta1_deg?.toFixed(3) ?? '—'}°，β2=${r.actual_lateral.beta2_deg?.toFixed(3) ?? '—'}°，ψ实际=${r.actual_lateral.psi_deg?.toFixed(3) ?? '—'}°，实际车板倾角（不含β0）=${r.actual_lateral.deck_tilt_deg?.toFixed(3) ?? '—'}°</p>` : ''}<div class="collapse-result ${r.collapse_ok === true ? 'ok' : 'warn'}"><strong>塌点校核：${r.collapse_ok === true ? '满足' : r.collapse_ok === false ? '不满足' : '无法判定'}</strong><span>按 C 回路外端第 ${r.collapse_axle} 轴右侧限位假设计算。</span></div>${editor.result.warnings.length ? `<div class="warnings"><strong>计算提示</strong><ul>${editor.result.warnings.map(w => `<li>${esc(friendlyError(w).replace(/β1/g, '轮胎变形角').replace(/β2/g, '储能器倾斜角'))}</li>`).join('')}</ul></div>` : ''}${beamOverview(r.structural)}<div class="result-advice">${(r.level_advice || []).length ? `<strong>控制建议</strong><ul>${r.level_advice.map(a => `<li>${esc(professionalText(a))}</li>`).join('')}</ul>` : ''}</div><div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`;
     $('#export-result').onclick = saveCalculationData;
     document.querySelectorAll('#result [data-export]').forEach(b => b.onclick = () => exportFile(b));
 }
@@ -3217,7 +3289,7 @@ function showHydraulicResult(r) {
   ${(groups.length === 4 || groups.length === 6) ? fourCircuitInputs(h.circuits) : `<div class="support-table"><table><caption>单回路失压静态筛查</caption><thead><tr><th scope="col">失压回路</th><th scope="col">投影距剩余支承线段 / mm</th></tr></thead><tbody>${Object.entries(h.loss_distance_m).map(([key, v]) => `<tr><th scope="row">${esc(key)}</th><td>${(v * 1000).toFixed(1)}</td></tr>`).join('')}</tbody></table></div>`}</div>
   ${(groups.length === 4 || groups.length === 6) ? fourCircuitFailure(h.failure_cases, groups) : ''}
   ${collapseSummary(h)}
-  <div class="warnings"><strong>计算范围</strong><ul>${result.warnings.map((message) => `<li>${esc(professionalText(message))}</li>`).join('')}</ul></div>
+  <div class="warnings"><strong>计算范围</strong><ul>${editor.result.warnings.map((message) => `<li>${esc(professionalText(message))}</li>`).join('')}</ul></div>
   ${beamOverview(r.structural)}
   <div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`;
     $('#export-result').onclick = saveCalculationData;
@@ -3475,9 +3547,9 @@ function exportPath(kind, circuit = '', section = 0) {
     return '/api/export/' + kind + (query.size ? `?${query}` : '');
 }
 async function exportFile(button, circuit = '') {
-    if (!resultModel || !button.dataset.export)
+    if (!editor.resultModel || !button.dataset.export)
         return;
-    const kind = button.dataset.export, snapshot = structuredClone(resultModel), current = revision;
+    const kind = button.dataset.export, snapshot = structuredClone(editor.resultModel), current = editor.revision;
     const message = button.closest('[data-export-scope]')?.querySelector('[data-export-status]') ?? $('#export-message');
     const isCad = kind.endsWith('_dxf');
     const namedFiles = { report: '计算报告.docx', route_csv: '路段工况明细.csv', beam_csv: '纵梁截面明细.csv', settled_csv: '失压静载明细.csv', axle_csv: '逐轴与逐悬架静载.csv', review_zip: '复核资料.zip' };
@@ -3491,18 +3563,18 @@ async function exportFile(button, circuit = '') {
             throw Error(String(data.error || '导出失败').includes('导出需要安装') ? '缺少出图组件，请参阅使用手册。' : friendlyError(data.error || '导出失败'));
         }
         const blob = await response.blob();
-        if (current !== revision)
+        if (current !== editor.revision)
             return;
         const status = await saveExport(blob, projectFileStem(snapshot) + (circuit ? `-${circuit}回路` : '') + '-' + filename);
-        if (current === revision)
+        if (current === editor.revision)
             message.textContent = status;
     }
     catch (error) {
-        if (current === revision)
+        if (current === editor.revision)
             message.textContent = '导出失败：' + error.message;
     }
     finally {
-        if (kind !== 'review_zip' || current === revision)
+        if (kind !== 'review_zip' || current === editor.revision)
             button.disabled = false;
     }
 }
@@ -3532,18 +3604,18 @@ async function savePreview(control, url, filename) {
     if (control.getAttribute('aria-disabled') === 'true')
         return;
     const message = control.closest('[data-export-scope]')?.querySelector('[data-export-status]');
-    const current = revision;
+    const current = editor.revision;
     control.setAttribute('aria-disabled', 'true');
     try {
         const response = await fetch(url);
         if (!response.ok)
             throw Error('请重新打开图纸预览。');
         const status = await saveExport(await response.blob(), filename);
-        if (current === revision)
+        if (current === editor.revision)
             message.textContent = status;
     }
     catch (error) {
-        if (current === revision)
+        if (current === editor.revision)
             message.textContent = '导出失败：' + error.message;
     }
     finally {
@@ -3561,21 +3633,21 @@ function linkPreview(link, url, filename) {
     };
 }
 async function saveCalculationData(event) {
-    if (!resultModel)
+    if (!editor.resultModel)
         return;
-    const current = revision;
+    const current = editor.revision;
     const button = event.currentTarget;
     const message = $('#export-message');
-    const { drawing_catalog: _drawingCatalog, ...data } = result;
+    const { drawing_catalog: _drawingCatalog, ...data } = editor.result;
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     button.disabled = true;
     try {
-        const status = await saveExport(blob, projectFileStem(resultModel) + '-计算结果.json');
-        if (current === revision)
+        const status = await saveExport(blob, projectFileStem(editor.resultModel) + '-计算结果.json');
+        if (current === editor.revision)
             message.textContent = status;
     }
     catch (error) {
-        if (current === revision)
+        if (current === editor.revision)
             message.textContent = '导出失败：' + error.message;
     }
     finally {
@@ -3669,7 +3741,7 @@ function renderEngineering(snapshot, current, structural) {
                 throw Error(data.error || '生成失败');
             }
             const blob = await response.blob();
-            if (current !== revision)
+            if (current !== editor.revision)
                 return;
             const url = URL.createObjectURL(blob);
             engineeringUrls.push(url);
@@ -3694,24 +3766,22 @@ function renderEngineering(snapshot, current, structural) {
             preview.disabled = false;
         }
         catch (e) {
-            if (current === revision)
+            if (current === editor.revision)
                 message.textContent = '生成失败：' + friendlyError(e.message);
         }
     });
 }
 function drawingSpec(kind) {
-    return result?.drawing_catalog?.find(entry => entry.kind === kind);
+    return editor.result?.drawing_catalog?.find(entry => entry.kind === kind);
 }
 let drawingKind = 'support', drawingCircuit = '', drawingSection = 0;
-let drawingUrls = {}, drawingToken = 0;
 const drawingCircuitSelect = document.querySelector('#drawing-circuit');
 const drawingRouteSelect = document.querySelector('#drawing-route');
-const displayedDrawings = new Map();
 const drawingImage = document.querySelector('#drawing-image');
 const drawingPng = document.querySelector('#drawing-png');
 const retryDrawing = document.querySelector('#retry-drawing');
 function drawingGroups(kind) {
-    const hydraulic = result?.results.hydraulic;
+    const hydraulic = editor.result?.results.hydraulic;
     if (!hydraulic)
         return [];
     if (kind === 'failure')
@@ -3727,10 +3797,7 @@ function clearDrawings() {
     openedResultPanels.clear();
     clearComparison();
     clearEngineering();
-    drawingToken++;
-    Object.values(drawingUrls).forEach(url => URL.revokeObjectURL(url));
-    drawingUrls = {};
-    displayedDrawings.clear();
+    drawingCache.clear();
     drawingCircuit = '';
     drawingSection = 0;
     drawingImage.removeAttribute('src');
@@ -3763,7 +3830,7 @@ async function showDrawing(kind, snapshot, token, selection = { circuit: drawing
         return;
     }
     const groups = drawingGroups(kind);
-    const h = result?.results.hydraulic;
+    const h = editor.result?.results.hydraulic;
     const routeSections = kind === 'route_forces' ? h?.route_sections?.sections ?? [] : [];
     drawingKind = kind;
     drawingCircuit = groups.includes(selection.circuit ?? '') ? selection.circuit : '';
@@ -3797,34 +3864,28 @@ async function showDrawing(kind, snapshot, token, selection = { circuit: drawing
     drawingImage.alt = (selectedCircuit ? `${selectedCircuit} 回路 · ` : '') + $('#drawing-title').textContent;
     drawingPng.disabled = true;
     retryDrawing.hidden = true;
-    if (drawingUrls[key]) {
-        displayDrawing(drawingUrls[key]);
+    const cached = drawingCache.get(key);
+    if (cached) {
+        displayDrawing(cached);
         return;
     }
     $('#drawing-message').textContent = '正在生成图纸…';
-    const pending = displayedDrawings.get(key) ?? requestDrawing(kind, selectedCircuit, selectedSection, snapshot);
-    displayedDrawings.set(key, pending);
     try {
-        const blob = await pending;
-        if (token !== drawingToken)
+        const url = await drawingCache.load(key, token, () => requestDrawing(kind, selectedCircuit, selectedSection, snapshot));
+        if (!url || token !== drawingCache.token)
             return;
-        const url = drawingUrls[key] ?? (drawingUrls[key] = URL.createObjectURL(blob));
         if (drawingKey(drawingKind, drawingCircuit, drawingSection) === key)
             displayDrawing(url);
     }
     catch (error) {
-        if (token === drawingToken && drawingKey(drawingKind, drawingCircuit, drawingSection) === key) {
+        if (token === drawingCache.token && drawingKey(drawingKind, drawingCircuit, drawingSection) === key) {
             $('#drawing-message').textContent = '图纸生成失败：' + error.message;
             retryDrawing.hidden = false;
         }
     }
-    finally {
-        if (displayedDrawings.get(key) === pending)
-            displayedDrawings.delete(key);
-    }
 }
 function prepareDrawings() {
-    const loss = result.results.hydraulic;
+    const loss = editor.result.results.hydraulic;
     $('[data-drawing="route_forces"]').hidden = !loss?.road_loads && !loss?.route_sections?.sections?.length;
     $('[data-drawing="collapse"]').hidden = !loss?.collapse.length;
     $('[data-drawing="failure"]').hidden = !loss?.failure_cases.length;
@@ -3835,24 +3896,24 @@ function prepareDrawings() {
             button.textContent = spec.label;
     });
 }
-document.querySelectorAll('[data-drawing]').forEach(b => b.onclick = () => { if (resultModel)
-    showDrawing(b.dataset.drawing, resultModel, drawingToken); });
+document.querySelectorAll('[data-drawing]').forEach(b => b.onclick = () => { if (editor.resultModel)
+    showDrawing(b.dataset.drawing, editor.resultModel, drawingCache.token); });
 $('#zoom-in').onclick = () => setZoom(1.25);
 $('#zoom-out').onclick = () => setZoom(.8);
 $('#zoom-reset').onclick = resetView;
-drawingCircuitSelect.onchange = () => { if (resultModel)
-    showDrawing(drawingKind, resultModel, drawingToken, { circuit: drawingCircuitSelect.value }); };
-drawingRouteSelect.onchange = () => { if (resultModel)
-    showDrawing('route_forces', resultModel, drawingToken, { section: Number(drawingRouteSelect.value) }); };
-retryDrawing.onclick = () => { if (resultModel)
-    void showDrawing(drawingKind, resultModel, drawingToken); };
+drawingCircuitSelect.onchange = () => { if (editor.resultModel)
+    showDrawing(drawingKind, editor.resultModel, drawingCache.token, { circuit: drawingCircuitSelect.value }); };
+drawingRouteSelect.onchange = () => { if (editor.resultModel)
+    showDrawing('route_forces', editor.resultModel, drawingCache.token, { section: Number(drawingRouteSelect.value) }); };
+retryDrawing.onclick = () => { if (editor.resultModel)
+    void showDrawing(drawingKind, editor.resultModel, drawingCache.token); };
 drawingPng.onclick = () => {
-    const url = drawingUrls[drawingKey(drawingKind, drawingCircuit, drawingSection)];
-    if (!resultModel || !url)
+    const url = drawingCache.get(drawingKey(drawingKind, drawingCircuit, drawingSection));
+    if (!editor.resultModel || !url)
         return;
     const circuit = drawingCircuit ? `-${drawingCircuit}回路` : '';
     const title = drawingSection ? routeFigureName(drawingSection) : drawingFileName(drawingKind);
-    void savePreview(drawingPng, url, `${projectFileStem(resultModel)}${circuit}-${title}.png`);
+    void savePreview(drawingPng, url, `${projectFileStem(editor.resultModel)}${circuit}-${title}.png`);
 };
 $('#drawing-export').onclick = () => {
     const button = $('#drawing-export');
@@ -3911,13 +3972,13 @@ function lessonValues(lesson, calculated) {
     return `<table class="practice-values"><thead><tr><th scope="col">指标</th><th scope="col">原案例</th>${calculated ? '<th scope="col">本次计算</th>' : ''}</tr></thead><tbody>${rows}</tbody></table>`;
 }
 function renderPracticeNotice() {
-    const active = trainingModel(model), example = currentPractice(model);
+    const active = trainingModel(editor.model), example = currentPractice(editor.model);
     $('#practice-notice').hidden = !active;
-    $('#practice-notice-title').textContent = example ? exampleTitle(example) : String(model.case_name || '练习模型');
+    $('#practice-notice-title').textContent = example ? exampleTitle(example) : String(editor.model.case_name || '练习模型');
     $('#practice-input-help').hidden = !example;
 }
 function renderPracticeResult(calculated) {
-    const active = trainingModel(resultModel), lesson = currentPractice(resultModel)?.lesson;
+    const active = trainingModel(editor.resultModel), lesson = currentPractice(editor.resultModel)?.lesson;
     $('#practice-result').open = false;
     $('#practice-result').hidden = !active;
     $('#practice-result-help').hidden = !lesson;
@@ -3964,9 +4025,9 @@ function renderPractice() {
     renderPracticeDetail();
 }
 function openPractice() {
-    if (projectBusy || practiceDialog.open)
+    if (editor.projectBusy || practiceDialog.open)
         return;
-    const selected = examples.findIndex(example => example.name === model.training_case);
+    const selected = examples.findIndex(example => example.name === editor.model.training_case);
     if (selected >= 0)
         practiceIndex = selected;
     renderPractice();
@@ -4011,8 +4072,8 @@ function loadExamples() {
         renderPracticeNotice();
         if (practiceDialog.open)
             renderPractice();
-        if (resultModel && result?.results && !$('#results-page').hidden)
-            renderPracticeResult(result.results);
+        if (editor.resultModel && editor.result?.results && !$('#results-page').hidden)
+            renderPracticeResult(editor.result.results);
     }).catch(error => {
         practiceError = error instanceof TypeError ? '无法读取练习案例。' : String(error.message);
         if (practiceDialog.open)
@@ -4137,7 +4198,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') {
 } });
 $('#back-input').onclick = () => { $('#results-page').hidden = true; $('#input-page').hidden = false; document.body.classList.remove('results-mode'); window.scrollTo(0, 0); };
 $('#calculate').onclick = run;
-replaceModel(normalizeModel(blankModel()));
+editor.replaceModel(normalizeModel(blankModel()));
 render();
 loadExamples();
 // The same assessment rows are used by Word and the comparison service.
@@ -4182,18 +4243,18 @@ function scheduleCheck() {
             box.className = state;
             box.textContent = text;
         };
-        if (!changed)
+        if (!editor.changed)
             return;
         const issues = fields.flatMap(group => missingOf(group));
-        const error = issues.find(f => String(model[f[0]] ?? '').trim() !== '');
+        const error = issues.find(f => String(editor.model[f[0]] ?? '').trim() !== '');
         if (error) {
             message(error[1] + ' · ' + fieldProblem(error), 'warn');
             return;
         }
-        if (!explicitLayout() && !model.manual) {
+        if (!explicitLayout() && !editor.model.manual) {
             const [n, n1, n2, pitch, x] = ['n', 'n1', 'n2', 'a_m', 'xg_mm'].map(enteredNumber);
-            if (model.mode && n1 + n2 === n && n1 > 0 && n2 > 0 && pitch > 0 && Number.isFinite(x)) {
-                const sign = model.mode === '三点·一点在前两点在后' ? 1 : -1;
+            if (editor.model.mode && n1 + n2 === n && n1 > 0 && n2 > 0 && pitch > 0 && Number.isFinite(x)) {
+                const sign = editor.model.mode === '三点·一点在前两点在后' ? 1 : -1;
                 const limits = [sign * n2 * pitch * 500, -sign * n1 * pitch * 500].sort((a, b) => a - b);
                 if (x <= limits[0] || x >= limits[1]) {
                     message(`重心投影不在支承内部 · 纵向偏移应在 ${limits[0]} 与 ${limits[1]} mm 之间`, 'fail');
@@ -4270,7 +4331,7 @@ async function refreshLibrary() {
     renderLibrary();
 }
 function openLibrary(kind) {
-    if (projectBusy || libraryBusy || libraryDialog.open)
+    if (editor.projectBusy || libraryBusy || libraryDialog.open)
         return;
     const vehicle = kind === 'vehicle';
     libraryKind = kind;
@@ -4278,7 +4339,7 @@ function openLibrary(kind) {
     $('#library-vehicle-filter').hidden = !vehicle;
     $('#library-title').textContent = vehicle ? '车辆参数库' : '工程版本';
     $('#library-note').textContent = vehicle ? '旧库车型只供参考。请用已核过的轴数、整车质量和标定数据另存实车配置。套用不改变本工程的货物、重心或路线。' : '各版本独立保存在本机。打开版本会创建副本，原文件保持不变。';
-    $('#library-name').value = vehicle ? String(model.vehicle_name || '') : String(model.case_name || '');
+    $('#library-name').value = vehicle ? String(editor.model.vehicle_name || '') : String(editor.model.case_name || '');
     $('#library-label').textContent = vehicle ? '车型与配置名称' : '工程版本名称';
     $('#library-query').value = '';
     $('#library-confirm').hidden = true;
@@ -4327,8 +4388,8 @@ function confirmLibrary(question, detail, apply) {
 $('#library-cancel').onclick = () => { $('#library-confirm').hidden = true; };
 function previewVehicle(title, source, training, category = 'project_file') {
     // The library whitelist is authoritative. Applying a profile never copies project data.
-    const before = revision, previousPage = overviewMode ? 0 : page;
-    const candidate = { ...model };
+    const before = editor.revision, previousPage = overviewMode ? 0 : page;
+    const candidate = { ...editor.model };
     for (const key of libraryKeys) {
         delete candidate[key];
         if (Object.prototype.hasOwnProperty.call(source, key))
@@ -4347,8 +4408,8 @@ function previewVehicle(title, source, training, category = 'project_file') {
         const text = typeof value === 'object' ? JSON.stringify(value) : String(value);
         return text.length > 145 ? text.slice(0, 144) + '…' : text;
     };
-    const changes = libraryKeys.filter(k => JSON.stringify(model[k]) !== JSON.stringify(next[k]))
-        .map(key => `${fieldNames[key] || key}　${format(model[key])} → ${format(next[key])}`);
+    const changes = libraryKeys.filter(k => JSON.stringify(editor.model[k]) !== JSON.stringify(next[k]))
+        .map(key => `${fieldNames[key] || key}　${format(editor.model[key])} → ${format(next[key])}`);
     const missing = ['n', 'm2_t', 'a_m', 'd_m', 'H2_m', 'H0_m'].filter(key => format(next[key]) === '未填');
     const notes = [
         category === 'legacy_reference' ? '旧库只供参考。没有记录的轴数、整车质量等不会从当前车辆继承。' : '只替换车辆参数，不改货物、重心、路线，也不改库里任何已保存的记录。',
@@ -4359,16 +4420,16 @@ function previewVehicle(title, source, training, category = 'project_file') {
         changes.join('\n') || '车辆参数相同。'
     ];
     confirmLibrary('套用车型「' + title + '」并替换当前车辆配置？', notes.filter(Boolean).join('\n'), async () => {
-        if (before !== revision) {
+        if (before !== editor.revision) {
             libraryStatus('当前参数已改变，请重新预览后再套用。');
             return;
         }
-        replaceModel(next);
+        editor.replaceModel(next);
         page = availablePages().includes(previousPage) ? previousPage : 2;
         overviewMode = false;
         $('#toggle-view').textContent = '分组总览';
         invalidKeys.clear();
-        navigationId++;
+        editor.nextNavigation();
         libraryDialog.close();
         $('#back-input').click();
         invalidate();
@@ -4427,14 +4488,14 @@ async function measurementAction(action, file) {
     const panel = $('#result .measure');
     const status = $('#measure-status');
     const save = $('[data-measure=save]');
-    if (!panel || !resultModel || panel.hasAttribute('aria-busy'))
+    if (!panel || !editor.resultModel || panel.hasAttribute('aria-busy'))
         return;
     if (action === 'open') {
         $('#measured-file').click();
         return;
     }
     panel.setAttribute('aria-busy', 'true');
-    const current = resultModel;
+    const current = editor.resultModel;
     try {
         const stem = projectFileStem(current);
         if (action === 'save') {
@@ -4452,7 +4513,7 @@ async function measurementAction(action, file) {
         }
         const reply = await WorkbenchApi.post('/api/measure', request);
         const data = await reply.json();
-        if (!panel.isConnected || resultModel !== current)
+        if (!panel.isConnected || editor.resultModel !== current)
             return;
         if (!reply.ok)
             throw Error(data.error || '实测对照失败');

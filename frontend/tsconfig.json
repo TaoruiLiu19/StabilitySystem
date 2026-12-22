@@ -19,6 +19,7 @@
     "shared.ts",
     "fields.ts",
     "session.ts",
+    "sessionView.ts",
     "model.ts",
     "validation.ts",
     "controls.ts",
