@@ -1,5 +1,6 @@
 """Shared model conversion and calculation service for local clients."""
 import math
+from typing import TypedDict
 from dataclasses import asdict
 from app.core.stability import StabilitySolver
 from app.core.hydraulic_layout import HydraulicLayout, calculate_hydraulic_layout, circuit_groups
@@ -37,6 +38,53 @@ CURVE_REPLACES = {
     'hyd_lambda': ('hydraulic_pressure_curve', 1.0),
     'p0_MPa': ('accumulator_pv_curve', 1.0),
 }
+
+
+class ModelInput(TypedDict, total=False):
+    """Partial form. Unknown keys remain on the original mapping during round trips."""
+    k1: object
+    acc_on: object
+    explicit_layout: object
+    beam_enabled: object
+    training_case: str
+    schema_version: int
+
+
+class GradingParameters(TypedDict):
+    k1: float
+    k2: float
+    kc: float
+    eps_pct: float
+    acc_on: bool
+    switches: dict[str, str]
+    calibration: dict
+    defaulted_keys: list[str]
+
+
+class SolverParameters(GradingParameters, total=False):
+    n: int
+    a_m: float
+    xg_mm: float
+    yg_mm: float
+    m1_t: float
+    m2_t: float
+    H0_m: float
+    tan_alpha_pct: float
+    tan_gamma_pct: float
+    hydraulic_layout: HydraulicLayout
+    case: dict
+    original_k1: float
+
+
+def _number(raw):
+    """Coerce numeric text without accepting True as one. Callers own error wording."""
+    if isinstance(raw, bool):
+        raise ValueError
+    return float(raw)
+
+
+def _valid_dimension(key, value):
+    return math.isfinite(value) and (key in NONPOSITIVE_ALLOWED or value > 0)
 
 
 def _has_curve(model, key):
@@ -116,7 +164,7 @@ def _wind_level(raw):
     return int(level)
 
 
-def _grading_parameters(model, *, explicit):
+def _grading_parameters(model: ModelInput, *, explicit: bool) -> GradingParameters:
     enabled = model.get('acc_on', False if explicit else None)
     if not isinstance(enabled, bool):
         raise ValueError('储能器开关 acc_on 必须为布尔值')
@@ -135,9 +183,7 @@ def _grading_parameters(model, *, explicit):
                 raw = GRADING_DEFAULTS[key]
                 defaults.append(key)
         try:
-            if isinstance(raw, bool):
-                raise ValueError
-            value = float(raw)
+            value = _number(raw)
         except (TypeError, ValueError, OverflowError):
             raise ValueError(f'{key}：请填写有效数字') from None
         invalid_sign = value < 0 if key == 'eps_pct' else value <= 0 and key != 'hyd_c'
@@ -170,23 +216,34 @@ def _calculation_basis(p):
                 original_k1=p.get('original_k1'))
 
 
-def parse_model(model):
+def parse_model(model: ModelInput) -> SolverParameters:
     columns = _explicit_columns(model)
     if columns is not None:
         return parse_hydraulic_model(model, columns)
     p = _grading_parameters(model, explicit=False)
+    _read_standard_dimensions(model, p)
+    _validate_standard_geometry(model, p)
+    p['wind_level'] = _wind_level(model.get('wind_level'))
+    p['manual_points'] = _manual_support_points(model, p['b_m']) if model.get('manual') else None
+    p['trailer_outline_mm'] = _trailer_outline(model, p['n'], p['a_m'], p['b_m'])
+    p['case'] = _case_metadata(model)
+    return p
+
+
+def _read_standard_dimensions(model, p):
     for key in NUMBERS + INTEGERS:
         try:
-            if isinstance(model[key],bool):
-                raise ValueError
-            value = float(model[key])
+            value = _number(model[key])
         except (KeyError, TypeError, ValueError, OverflowError):
             raise ValueError(f'{key}: 请填写有效数字') from None
-        if not math.isfinite(value) or (key not in NONPOSITIVE_ALLOWED and value <= 0):
+        if not _valid_dimension(key, value):
             raise ValueError(f'{key}: 数值必须有限且符合正数要求')
         if key in INTEGERS and not value.is_integer():
             raise ValueError(f'{key}: 必须是整数')
         p[key] = int(value) if key in INTEGERS else value
+
+
+def _validate_standard_geometry(model, p):
     if p['n1'] + p['n2'] != p['n']:
         raise ValueError('编点轴数 n1 + n2 必须等于总轴数 n')
     if p['yg_mm'] != 0:
@@ -205,20 +262,21 @@ def parse_model(model):
         raise ValueError('稳定面高度、轮胎下沉量和装载误差不能为负数')
     if (p['m1_t'] * (p['d_m'] + p['hg_m']) + p['m2_t'] * p['H2_m']) / (p['m1_t'] + p['m2_t']) <= p['H0_m']:
         raise ValueError('组合重心必须高于稳定面，请检查高度参数')
-    p['wind_level'] = _wind_level(model.get('wind_level'))
-    p['manual_points'] = _manual_support_points(model, p['b_m']) if model.get('manual') else None
-    p['trailer_outline_mm'] = _trailer_outline(model, p['n'], p['a_m'], p['b_m'])
-    p['case'] = _case_metadata(model)
-    return p
 
-def _hydraulic_number(model, key, label):
+
+HYDRAULIC_LABELS = {'m1_t': '货物质量', 'm2_t': '挂车质量', 'd_m': '车板上表面离地高度',
+              'hg_m': '货物重心高出车板', 'H2_m': '挂车重心离地高度', 'H0_m': '稳定面离地高度',
+              'xg_mm': '重心纵向偏移', 'yg_mm': '重心横向偏移',
+              'tan_gamma_pct': '道路纵坡', 'tan_alpha_pct': '道路横坡', 'suspension_limit_kN': '单悬架额定载荷'}
+
+def _hydraulic_number(model, key, label=None):
+    if label is None:
+        label = HYDRAULIC_LABELS[key]
     try:
-        if isinstance(model[key],bool):
-            raise ValueError
-        value = float(model[key])
+        value = _number(model[key])
     except (KeyError, TypeError, ValueError):
         raise ValueError(f'{label}：请填写有效数字') from None
-    if not math.isfinite(value) or (key not in NONPOSITIVE_ALLOWED and value <= 0):
+    if not _valid_dimension(key, value):
         raise ValueError(f'{label}：请填写有效数值')
     return value
 
@@ -264,14 +322,13 @@ def check_beam_input(model):
     if model.get('beam_enabled') is not True:
         raise ValueError('请先启用挂车受力与变形计算')
     axles, pitch = _layout_dimensions(model)
-    p = {'n':axles, 'a_m':pitch, 'm1_t':_hydraulic_number(model,'m1_t','货物质量')}
+    p = {'n':axles, 'a_m':pitch, 'm1_t':_hydraulic_number(model, 'm1_t')}
     columns = _explicit_columns(model)
     if columns is not None:
         layout = HydraulicLayout.from_model(model,columns,axles,pitch)
         p['hydraulic_layout'] = layout
         if layout.springs:
-            fields = {'m2_t':'挂车质量','xg_mm':'重心纵向偏移','yg_mm':'重心横向偏移'}
-            p.update({key:_hydraulic_number(model,key,label) for key,label in fields.items()})
+            p.update({key: _hydraulic_number(model, key) for key in ('m2_t', 'xg_mm', 'yg_mm')})
     else:
         if model.get('manual'):
             p['manual_points'] = _manual_support_points(model,_hydraulic_number(model,'b_m','左右纵列距'))
@@ -295,7 +352,7 @@ def preview_hydraulic_layout(model):
     equilibrium = layout.equilibrium()
     parse_mechanical_stops(model, layout)
     if model.get('circuit_suspension_limits_kN') is not None:
-        default = _hydraulic_number(model,'suspension_limit_kN','单悬架额定载荷')
+        default = _hydraulic_number(model, 'suspension_limit_kN')
         parse_suspension_ratings(model['circuit_suspension_limits_kN'],equilibrium.points,default)
     outline = _trailer_outline(model, n, pitch, layout.column_y[-1] - layout.column_y[0])
     return {
@@ -307,12 +364,8 @@ def preview_hydraulic_layout(model):
         'trailer_outline_mm': outline,
     }
 
-def parse_hydraulic_model(model, columns):
-    labels = {'m1_t': '货物质量', 'm2_t': '挂车质量', 'd_m': '车板上表面离地高度',
-              'hg_m': '货物重心高出车板', 'H2_m': '挂车重心离地高度', 'H0_m': '稳定面离地高度',
-              'xg_mm': '重心纵向偏移', 'yg_mm': '重心横向偏移',
-              'tan_gamma_pct': '道路纵坡', 'tan_alpha_pct': '道路横坡', 'suspension_limit_kN': '单悬架额定载荷'}
-    p = {key: _hydraulic_number(model, key, label) for key, label in labels.items()}
+def parse_hydraulic_model(model: ModelInput, columns: int) -> SolverParameters:
+    p = {key: _hydraulic_number(model, key, label) for key, label in HYDRAULIC_LABELS.items()}
     if p['H0_m'] < 0:
         raise ValueError('稳定面离地高度不能为负数')
     p['n'], p['a_m'] = _layout_dimensions(model)
@@ -328,6 +381,13 @@ def parse_hydraulic_model(model, columns):
     p['route_loads'] = parse_route_loads(model, p['H0_m'])
     p['route_sections'] = parse_route_sections(model,p['route_loads'],p['H0_m'])
     p.update(_grading_parameters(model, explicit=True))
+    _read_optional_environment(model, p)
+    p['_grading_enabled'] = True
+    p['case'] = _case_metadata(model)
+    return p
+
+
+def _read_optional_environment(model, p):
     if model.get('wind_level') not in (None, ''):
         p['wind_level'] = _wind_level(model['wind_level'])
     for key, choices in (('shape', TABLE_3_2_MU_S), ('terrain', TERRAIN_DESC)):
@@ -346,16 +406,13 @@ def parse_hydraulic_model(model, columns):
         if raw in (None, ''):
             continue
         try:
-            if isinstance(raw, bool): raise ValueError
-            value = float(raw)
+            value = _number(raw)
         except (TypeError, ValueError):
             raise ValueError(f'{label}：请填写有效数字') from None
         if not math.isfinite(value) or value <= 0:
             raise ValueError(f'{label}：须为正数')
         p[key] = value
-    p['_grading_enabled'] = True
-    p['case'] = _case_metadata(model)
-    return p
+
 
 def calculate_raw(model):
     check_project(model)
