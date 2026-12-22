@@ -49,6 +49,18 @@ def check_project(model):
         raise ValueError('此模型由更新版本保存，请升级软件后打开')
 
 
+def decode_project(raw: bytes) -> dict:
+    try:
+        model = json.loads(raw.decode('utf-8-sig'))
+        json.dumps(model,allow_nan=False)
+    except (UnicodeDecodeError,ValueError,RecursionError):
+        raise ValueError('文件无法读取为 UTF-8 JSON 模型') from None
+    check_project(model)
+    if model.get('format')!=MODEL_FORMAT and not _LEGACY_MODEL_KEYS.intersection(model):
+        raise ValueError('请选择包含输入参数的稳行模型文件。')
+    return model
+
+
 class ProjectFile:
     def __init__(self):
         self.path = None
@@ -62,14 +74,7 @@ class ProjectFile:
         if path.suffix.lower() not in MODEL_EXTENSIONS:
             raise ValueError('请选择 .stab_model 或 .json 模型')
         raw = path.read_bytes()
-        try:
-            model = json.loads(raw.decode('utf-8-sig'))
-            json.dumps(model,allow_nan=False)
-        except (UnicodeDecodeError,ValueError,RecursionError):
-            raise ValueError('文件无法读取为 UTF-8 JSON 模型') from None
-        check_project(model)
-        if model.get('format')!=MODEL_FORMAT and not _LEGACY_MODEL_KEYS.intersection(model):
-            raise ValueError('请选择包含输入参数的稳行模型文件。')
+        model = decode_project(raw)
         self.path,self._digest = path,sha256(raw).digest()
         return model
 

@@ -77,13 +77,19 @@ class DesktopProjects:
         self._check_origin()
         return self._library.remove(key)
 
+    def _choose_input(self, filters=_FILTERS):
+        """Recheck the window after returning from the native modal dialog."""
+        location = self._choose(self._open_dialog, file_types=filters)
+        if location is not None:
+            self._check_origin()
+        return location
+
     def open_project(self):
         self._check_origin()
         with self._files:
-            location = self._choose(self._open_dialog)
+            location = self._choose_input()
             if location is None:
                 return None
-            self._check_origin()
             try:
                 model = self._project.open(location)
             except OSError as exc:
@@ -100,10 +106,9 @@ class DesktopProjects:
 
         self._check_origin()
         with self._files:
-            location = self._choose(self._open_dialog,file_types=_ARCHIVE_FILTERS)
+            location = self._choose_input(_ARCHIVE_FILTERS)
             if location is None:
                 return None
-            self._check_origin()
             try:
                 verification = verify_review_archive(location)
             except OSError:
@@ -116,10 +121,9 @@ class DesktopProjects:
     def choose_reference_model(self):
         self._check_origin()
         with self._files:
-            location = self._choose(self._open_dialog)
+            location = self._choose_input()
             if location is None:
                 return None
-            self._check_origin()
             reference = ProjectFile()
             try:
                 model = reference.open(location)
