@@ -261,6 +261,17 @@ class BrowserInputs(unittest.TestCase):
                                   dict(model,column_count=4,circuit_count=6))
         self.assertEqual(calculate(sent), calculate(model))
 
+    def test_layout_counts_distinguish_missing_and_invalid(self):
+        model = load('例3-1')
+        for key in ('column_count','circuit_count'):
+            for value in (None,False,0,'','5',[3],'2纵列2'):
+                with self.subTest(key=key,value=value):
+                    self.assert_import_rejected(dict(model,**{key:value}))
+        for raw in (model, dict(model,column_count=2,circuit_count=' 3回路')):
+            sent = self.page.evaluate('m=>calculationInput(prepareProject(m))',raw)
+            self.assertEqual([sent['column_count'],sent['circuit_count']],['2纵列','3回路'])
+            self.assertEqual(calculate(raw),calculate(sent))
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive

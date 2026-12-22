@@ -1192,6 +1192,17 @@ function normalizeModel(input) {
         if (key in m && !['严格口径', '原书口径'].includes(m[key]))
             throw Error('计算口径无效');
     }
+    // Match the column parser and circuit_groups before selecting the layout.
+    const columns = 'column_count' in m ? m.column_count : 2;
+    const circuits = 'circuit_count' in m ? m.circuit_count : 3;
+    const count = String(columns).replace(/纵列$/, '');
+    const groups = String(circuits).replace(/回路$/, '').trim();
+    if (!['string', 'number'].includes(typeof columns) || !['2', '3', '4'].includes(count))
+        throw Error('悬架纵列数须为 2、3 或 4');
+    if (!['string', 'number'].includes(typeof circuits) || !['3', '4', '6'].includes(groups))
+        throw Error('液压回路数须为 3、4 或 6');
+    m.column_count = count + '纵列';
+    m.circuit_count = groups + '回路';
     // Older forms also wrote placeholders for controls outside the selected layout.
     const standard = standardInput({ ...m, twin_trailer_enabled: m.twin_trailer_enabled === true });
     for (const key of standard ? ['n', 'n1'] : ['n']) {
@@ -1223,14 +1234,6 @@ function normalizeModel(input) {
         m.route_wind_mode = windMethods[0];
     else if (!standard && m.route_loads_enabled && !windMethods.includes(m.route_wind_mode))
         throw Error('侧风取值方式无效');
-    if (!m.column_count)
-        m.column_count = '2纵列';
-    if (['2', '3', '4'].includes(String(m.column_count)))
-        m.column_count = m.column_count + '纵列';
-    if (!m.circuit_count)
-        m.circuit_count = '3回路';
-    if (['3', '4', '6'].includes(String(m.circuit_count)))
-        m.circuit_count = m.circuit_count + '回路';
     if (m.twin_trailer_enabled) {
         if (m.column_count !== '4纵列' || m.circuit_count !== '6回路')
             throw Error('横向拼车须采用 4 纵列、6 回路');
