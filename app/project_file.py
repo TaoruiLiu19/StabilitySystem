@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from hashlib import sha256
 import json
+import math
 from pathlib import Path
 import os
 from tempfile import NamedTemporaryFile
@@ -49,6 +50,18 @@ def check_project(model):
         raise ValueError('此模型由更新版本保存，请升级软件后打开')
 
 
+def check_coefficient(model):
+    raw = model.get('k1')
+    if raw in (None, ''):
+        return
+    try:
+        value = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        value = math.nan
+    if isinstance(raw, bool) or not math.isfinite(value) or value < 1:
+        raise ValueError('原模型的 k1 无效，请检查模型文件。')
+
+
 def decode_project(raw: bytes) -> dict:
     try:
         model = json.loads(raw.decode('utf-8-sig'))
@@ -56,6 +69,7 @@ def decode_project(raw: bytes) -> dict:
     except (UnicodeDecodeError,ValueError,RecursionError):
         raise ValueError('文件无法读取为 UTF-8 JSON 模型') from None
     check_project(model)
+    check_coefficient(model)
     if model.get('format')!=MODEL_FORMAT and not _LEGACY_MODEL_KEYS.intersection(model):
         raise ValueError('请选择包含输入参数的稳行模型文件。')
     return model

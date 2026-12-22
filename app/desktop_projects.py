@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 from threading import Lock, Thread
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from .paths import resource_root
 from .project_file import ProjectFile, staged_file
@@ -33,6 +34,7 @@ class DesktopProjects:
         self._save_dialog = save_dialog
         self._window = None
         self._project = ProjectFile()
+        self._pending_open = None
         self._folder = ''
         self._files = Lock()
         self._recovery = ProjectRecovery(recovery_directory)
@@ -85,21 +87,42 @@ class DesktopProjects:
         return location
 
     def open_project(self):
+        """Compatibility entry for clients that open in a single call."""
+        preview = self.preview_project()
+        if preview is not None:
+            self.confirm_project(preview.pop('token'))
+        return preview
+
+    def preview_project(self):
         self._check_origin()
         with self._files:
+            self._pending_open = None
             location = self._choose_input()
             if location is None:
                 return None
             try:
-                model = self._project.open(location)
+                candidate = ProjectFile()
+                model = candidate.open(location)
             except OSError as exc:
                 raise ValueError('无法读取模型文件，请检查文件是否存在及读取权限。') from exc
-            details = self._details()
-            if self._project.path.parent==_BUNDLED_MODELS and model.get('training_case')==self._project.path.stem:
-                self._project.clear()
-                return {**details,'model':model,'as_copy':True}
-            self._folder = str(self._project.path.parent)
-            return {**details,'model':model}
+            path = candidate.path
+            token = uuid4().hex
+            preview = dict(name=path.name, path=str(path), model=model, token=token)
+            if path.parent == _BUNDLED_MODELS and model.get('training_case') == path.stem:
+                candidate.clear()
+                preview['as_copy'] = True
+            self._pending_open = token, candidate
+            return preview
+
+    def confirm_project(self, token):
+        self._check_origin()
+        with self._files:
+            if not self._pending_open or self._pending_open[0] != token:
+                raise ValueError('打开请求已失效，请重新打开工程。')
+            self._project = self._pending_open[1]
+            self._pending_open = None
+            if self._project.path:
+                self._folder = str(self._project.path.parent)
 
     def verify_review(self):
         from backend.review_archive import verify_review_archive
@@ -154,6 +177,7 @@ class DesktopProjects:
             self._check_origin()
             try:
                 self._folder = str(self._project.save(model,location).parent)
+                self._pending_open = None
             except OSError as exc:
                 raise ValueError('无法保存模型，请检查文件占用和文件夹写入权限。') from exc
             return self._details()
@@ -194,6 +218,7 @@ class DesktopProjects:
     def clear_project(self):
         self._check_origin()
         with self._files:
+            self._pending_open = None
             self._project.clear()
 
     def _recovery_operation(self, operation, *args):

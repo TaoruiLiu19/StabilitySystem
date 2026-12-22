@@ -2700,9 +2700,12 @@ async function projectAction(work) {
     }
 }
 function displayProject(input, location, recovered) {
+    installProject(normalizeModel(input), location, recovered);
+}
+function installProject(input, location, recovered) {
     inputIssuesRequested = false;
     paintInputIssues([]);
-    replaceModel(normalizeModel(input));
+    replaceModel(input);
     projectLocation = location;
     recoverySource = recovered?.source_name ?? '';
     page = recovered && availablePages().includes(recovered.page) ? recovered.page : 0;
@@ -2738,9 +2741,13 @@ function openModel() {
     return projectAction(async () => {
         if (!await confirmProjectChange('打开其他模型'))
             return;
-        const file = await api.open_project();
-        if (file)
-            displayProject(checkOpenedProject(file.model), file.as_copy ? null : file);
+        const file = await (api.preview_project && api.confirm_project ? api.preview_project() : api.open_project());
+        if (!file)
+            return;
+        const input = normalizeModel(checkOpenedProject(file.model));
+        if ('token' in file)
+            await api.confirm_project(file.token);
+        installProject(input, file.as_copy ? null : file);
     });
 }
 function showRecoveryStatus(message = '', error = false) {

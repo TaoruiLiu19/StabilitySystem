@@ -113,9 +113,12 @@ async function projectAction(work:()=>Promise<void>){
  try{await work()}catch(error){paintProjectState(friendlyError(error.message),true)}finally{projectBusy=false}
 }
 function displayProject(input:Model,location:ProjectLocation|null,recovered?:RecoveryRecord){
+ installProject(normalizeModel(input),location,recovered);
+}
+function installProject(input:Model,location:ProjectLocation|null,recovered?:RecoveryRecord){
  inputIssuesRequested=false;
  paintInputIssues([]);
- replaceModel(normalizeModel(input));
+ replaceModel(input);
  projectLocation=location;
  recoverySource=recovered?.source_name??'';
  page=recovered&&availablePages().includes(recovered.page)?recovered.page:0;
@@ -138,7 +141,10 @@ function openModel(){
  if(!api){if(!projectBusy)$('#file').click();return}
  return projectAction(async()=>{
   if(!await confirmProjectChange('打开其他模型'))return;
-  const file=await api.open_project();
-  if(file)displayProject(checkOpenedProject(file.model),file.as_copy?null:file);
+  const file=await (api.preview_project && api.confirm_project ? api.preview_project() : api.open_project());
+  if(!file)return;
+  const input=normalizeModel(checkOpenedProject(file.model));
+  if('token' in file)await api.confirm_project!(file.token as string);
+  installProject(input,file.as_copy?null:file);
  });
 }

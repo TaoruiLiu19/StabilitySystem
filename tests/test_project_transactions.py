@@ -1,0 +1,48 @@
+"""Exercise the desktop bridge with files owned only by this test."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+
+from app.desktop_projects import DesktopProjects
+
+
+class ProjectTransactions(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.api = DesktopProjects('http://127.0.0.1:8010', 1, 2, self.root/'drafts')
+        self.addCleanup(self.api._release_recovery)
+        self.api._window = SimpleNamespace(
+            get_current_url=lambda: 'http://127.0.0.1:8010/',
+            create_file_dialog=lambda *args, **kwargs: str(self.selected))
+        self.a = self.selected = self.root/'A.stab_model'
+        self.a.write_text('{"case_name":"A"}', encoding='utf8')
+        self.api.open_project()
+        self.b = self.selected = self.root/'B.stab_model'
+        self.b.write_text('{"case_name":"B","k1":false}', encoding='utf8')
+
+    def test_rejected_open_preserves_destination(self):
+        before = self.b.read_bytes()
+        with self.assertRaises(ValueError):
+            self.api.open_project()
+        self.api.save_project({'case_name':'edited A'}, False)
+        self.assertEqual(json.loads(self.a.read_bytes())['case_name'], 'edited A')
+        self.assertEqual(self.b.read_bytes(), before)
+
+    def test_unconfirmed_open_and_stale_confirmation(self):
+        self.b.write_text('{"case_name":"B"}', encoding='utf8')
+        first = self.api.preview_project()
+        second = self.api.preview_project()
+        with self.assertRaises(ValueError):
+            self.api.confirm_project(first['token'])
+        self.api.save_project({'case_name':'edited A'}, False)
+        self.assertEqual(json.loads(self.a.read_bytes())['case_name'], 'edited A')
+        with self.assertRaises(ValueError):
+            self.api.confirm_project(second['token'])
+        valid = self.api.preview_project()
+        self.api.confirm_project(valid['token'])
+        self.api.save_project({'case_name':'edited B'}, False)
+        self.assertEqual(json.loads(self.b.read_bytes())['case_name'], 'edited B')

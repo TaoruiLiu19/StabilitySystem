@@ -30,6 +30,8 @@ type RecoveryError={error:string};
 type RecoveryItem={id:string;title?:string;source_name?:string;saved_at?:string;error?:string};
 type RecoveryRecord={model:Model;page:number;source_name:string;saved_at:string};
 type ProjectBridge = {
+ preview_project?():Promise<(ProjectLocation & {model:Model;as_copy?:boolean;token:string})|null>;
+ confirm_project?(token:string):Promise<void>;
  open_project():Promise<(ProjectLocation & {model:Model;as_copy?:boolean})|null>;
  choose_reference_model():Promise<ComparisonReference|{error:string}|null>;
  verify_review():Promise<ReviewVerification|{error:string}|null>;
