@@ -204,6 +204,28 @@ class BrowserInputs(unittest.TestCase):
         }""",model)
         self.assertEqual(basis, calculate(model)['results']['calculation_basis'])
 
+    def test_two_argument_recovery_bridge(self):
+        self.connect_files()
+        prior = ProjectRecovery(self.a.parent/'drafts')
+        try:
+            prior.checkpoint(dict(load('例3-1'),case_name='Legacy draft'),1,'original')
+        finally:
+            prior.close()
+        self.page.expose_function('legacyRestore', self.api._recovery.restore)
+        self.page.evaluate("""()=>{
+            const api=window.pywebview.api;
+            delete api.confirm_recovery;
+            api.restore_recovery=(...args)=>{
+                if(args.length!==2)throw Error('expected key and digest');
+                return legacyRestore(...args);
+            };
+            openProjectRecovery();
+        }""")
+        self.page.click('#recovery-restore')
+        self.page.wait_for_function('!editor.projectBusy')
+        self.assertEqual(self.page.evaluate('editor.model.case_name'), 'Legacy draft')
+        self.assertTrue(self.page.evaluate('editor.changed'))
+
     def test_invalid_values(self):
         for key, value in [('k1', []), ('k1', '  '), ('k1', '0x2'), ('k1', False),
                            ('acc_on', 1), ('beam_enabled', 1), ('manual', 'false'),

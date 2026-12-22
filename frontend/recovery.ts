@@ -82,7 +82,9 @@ $('#recovery-restore').onclick=()=>projectAction(async()=>{
   const preview=await api.preview_recovery(key);
   if('error' in preview)throw Error(preview.error);
   const input=prepareProject(preview.model);
-  const record=await api.restore_recovery(key,preview.digest,!!api.confirm_recovery);
+  const record=api.confirm_recovery
+   ?await api.restore_recovery(key,preview.digest,true)
+   :await api.restore_recovery(key,preview.digest);
   if('error' in record)throw Error(record.error);
   recoveryDialog.close();
   installProject(input,null,record);
