@@ -131,15 +131,28 @@ function newModel(){return projectAction(async()=>{
  displayProject(blankModel(),null);
  $('#field-case_name')?.focus();
 })}
+async function commitProjectSwitch(commit:()=>Promise<unknown>, install:()=>void){
+ const version=editor.editVersion;
+ const previous=document.body.inert;
+ document.body.inert=true;
+ try{
+  await commit();
+  if(version!==editor.editVersion)throw Error('当前工程已修改，已保留修改，请另存为新文件。');
+  install();
+ }finally{document.body.inert=previous}
+}
 function openModel(){
  const api=desktopProjects();
  if(!api){if(!editor.projectBusy)$('#file').click();return}
  return projectAction(async()=>{
   if(!await confirmProjectChange('打开其他模型'))return;
+  const version=editor.editVersion;
   const file=await (api.preview_project && api.confirm_project ? api.preview_project() : api.open_project());
   if(!file)return;
+  if(version!==editor.editVersion)throw Error('打开期间当前工程已修改，已取消切换。');
   const input=normalizeModel(checkOpenedProject(file.model));
-  if('token' in file)await api.confirm_project!(file.token as string);
-  installProject(input,file.as_copy?null:file);
+  await commitProjectSwitch(async()=>{
+   if('token' in file)await api.confirm_project!(file.token as string);
+  },()=>installProject(input,file.as_copy?null:file));
  });
 }

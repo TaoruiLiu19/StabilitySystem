@@ -71,6 +71,48 @@ class BrowserInputs(unittest.TestCase):
         self.assertEqual(self.b.read_bytes(), before)
         self.assertTrue(self.page.evaluate('editor.changed'))
 
+    def test_edit_while_opening(self):
+        self.connect_files()
+        page = self.page
+        page.evaluate("""()=>{
+            const api=window.pywebview.api, preview=api.preview_project;
+            api.preview_project=async()=>{const file=await preview();
+                await new Promise(resolve=>window.release=resolve);return file};
+            void openModel();
+        }""")
+        page.wait_for_function('!!window.release')
+        page.fill('#field-case_name','edited A')
+        drafts = self.a.parent/'drafts'
+        page.wait_for_function('recoveryTimer===undefined')
+        page.evaluate('recoveryWork')
+        saved = next(drafts.glob('*.json'))
+        page.evaluate('release()')
+        page.wait_for_function('!editor.projectBusy')
+        page.evaluate('recoveryWork')
+        self.assertEqual(page.evaluate('editor.model.case_name'), 'edited A')
+        self.assertEqual(self.api._project.path, self.a)
+        self.assertEqual(json.loads(saved.read_bytes())['model']['case_name'], 'edited A')
+        self.assertTrue(page.evaluate('editor.changed'))
+
+    def test_confirm_blocks_edits(self):
+        self.connect_files()
+        page = self.page
+        page.evaluate("""()=>{
+            const api=window.pywebview.api, confirm=api.confirm_project;
+            api.confirm_project=async token=>{await confirm(token);
+                await new Promise(resolve=>window.release=resolve)};
+            void openModel();
+        }""")
+        page.wait_for_function('!!window.release')
+        self.assertFalse(page.evaluate("""()=>{
+            const field=document.querySelector('#field-case_name');
+            field.focus();return document.activeElement===field;
+        }"""))
+        page.evaluate('release()')
+        page.wait_for_function('!editor.projectBusy')
+        page.fill('#field-case_name','edited B')
+        self.assertEqual(page.evaluate('editor.model.case_name'), 'edited B')
+
     def test_invalid_values(self):
         for key, value in [('k1', []), ('k1', '  '), ('k1', '0x2'), ('k1', False),
                            ('acc_on', 1), ('beam_enabled', 1), ('manual', 'false'),
