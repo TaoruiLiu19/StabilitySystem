@@ -12,6 +12,10 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from backend.review_archive import verify_review_archive
+from tools.compare_baseline import expected_hashes
+
+# backend.review_archive._engine_digest() in a clean git archive of 6acea11.
+BASE_ENGINE = 'b7c6b945299ce1e0d2172e5687bbb794d758a984f0d80afe8cf757273d866488'
 
 
 def word_parts(data):
@@ -80,10 +84,12 @@ def compare_member(name, a, b):
         raise ValueError(f'{name}: bytes differ')
 
 
-def manifest(package):
+def manifest(package, *, baseline=False):
     data = json.loads(package.read('文件清单.json'))
     data.pop('exported_at_utc')
-    data.pop('engine_sha256')
+    engine = data.pop('engine_sha256')
+    if baseline and engine != BASE_ENGINE:
+        raise ValueError('复核包引擎摘要不属于基线 6acea11')
     entries = data.pop('files')
     if set(entries) | {'文件清单.json'} != set(package.namelist()):
         raise ValueError('清单文件不符')
@@ -95,19 +101,25 @@ def manifest(package):
 
 
 def main(base, candidate):
+    if base.resolve() == candidate.resolve():
+        raise ValueError('请分别指定基线和候选目录')
     old = {p.parent.name: p for p in base.glob('*/review.zip')}
     new = {p.parent.name: p for p in candidate.glob('*/review.zip')}
-    if not old or old.keys() != new.keys():
-        raise ValueError('复核包清单不一致')
+    expected = set(expected_hashes())
+    for folder, inventory in ((base, old), (candidate, new)):
+        if inventory.keys() != expected:
+            raise ValueError(f'{folder} 复核包清单不一致，缺失 {sorted(expected-inventory.keys())}，多余 {sorted(inventory.keys()-expected)}')
     counts = Counter()
     for case in sorted(old):
         for path, current in ((old[case], False), (new[case], True)):
             verified = verify_review_archive(path)
             if verified['replay'] != 'match' or (current and not verified['same_engine']):
                 raise ValueError(f"{case}: {verified['differences']} {verified['reason']}")
+            if verified['model'].get('training_case') != case:
+                raise ValueError(f'{case} 归档模型与目录不符')
             counts['current_engine' if current else 'old_same_engine'] += int(verified['same_engine'])
         with ZipFile(old[case]) as x, ZipFile(new[case]) as y:
-            if x.namelist() != y.namelist() or manifest(x) != manifest(y):
+            if x.namelist() != y.namelist() or manifest(x, baseline=True) != manifest(y):
                 raise ValueError(case)
             for name in x.namelist():
                 if name != '文件清单.json':

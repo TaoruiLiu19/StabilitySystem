@@ -166,6 +166,14 @@ def run(root, cases):
     return {k: rows.get(k, {'worker_error': error}) for k in cases}
 
 
+def expected_hashes():
+    plan = (ROOT/'docs/全项目重构计划书.md').read_text(encoding='utf-8-sig')
+    expected = {n: h for h, n in re.findall(r'^([a-f0-9]{64}) (.+)$', plan, re.M)}
+    if len(expected) != 15:
+        raise ValueError('附录算例清单不完整')
+    return expected
+
+
 def compare(base, candidate, pattern, commit):
     examples = {p.stem: json.loads(p.read_text(encoding='utf-8-sig'))
                 for p in sorted((base/'examples').glob('*.stab_model'))}
@@ -183,10 +191,12 @@ def compare(base, candidate, pattern, commit):
     hashes = {k: digest(old[k]['output']) for k in cases if k in examples and 'output' in old[k]}
     diffs = []
     if commit == BASE:
-        plan = (ROOT/'docs/全项目重构计划书.md').read_text(encoding='utf-8-sig')
-        expected = {n: h for h, n in re.findall(r'^([a-f0-9]{64}) (.+)$', plan, re.M)}
-        if len(expected) != 15 or set(expected) != set(examples):
+        expected = expected_hashes()
+        if set(expected) != set(examples):
             raise ValueError('算例与附录清单不符')
+        candidate_names = {p.stem for p in (candidate/'examples').glob('*.stab_model')}
+        if candidate_names != set(expected):
+            diffs.append(dict(model='examples', path='$.inventory', old=sorted(expected), new=sorted(candidate_names)))
         for name, h in expected.items():
             if pattern in name and hashes.get(name) != h:
                 diffs.append(dict(model=name, path='$.sha256', old=h, new=hashes.get(name)))
