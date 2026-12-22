@@ -1,12 +1,8 @@
 """Small-displacement equilibrium on compression-only supports and stops."""
 import math
 
-from .plane import convex_hull, polygon_margin
+from .plane import vector_dot as _dot, convex_hull, polygon_margin
 from .suspension_rating import suspension_rating
-
-
-def _dot(a, b):
-    return math.fsum(x*y for x,y in zip(a,b))
 
 
 def _solve3(matrix, rhs):

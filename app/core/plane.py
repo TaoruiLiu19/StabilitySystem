@@ -43,3 +43,7 @@ def polygon_margin(points, location):
     hull = convex_hull(points)
     return min(cross(difference(b,a),difference(location,a))/math.dist(a,b)
                for a,b in zip(hull,hull[1:]+hull[:1]))
+
+
+def vector_dot(a, b):
+    return math.fsum(x*y for x, y in zip(a, b))

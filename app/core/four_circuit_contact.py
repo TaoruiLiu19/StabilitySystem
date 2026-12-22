@@ -8,15 +8,11 @@ import math
 
 from .collapse_contact import contact_reactions, requested_settled_analysis
 from .contact_equilibrium import settled_contacts
-from .plane import convex_hull, cross, difference, polygon_margin, triangle_shares
+from .plane import vector_dot as _dot, convex_hull, cross, difference, polygon_margin, triangle_shares
 
 
 _FRACTION_TOL = 1e-9
 _TRAVEL_TOL_M = 1e-9
-
-
-def _dot(a,b):
-    return math.fsum(x*y for x,y in zip(a,b))
 
 
 def _cross(a,b):

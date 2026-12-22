@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import math
 import re
+from typing import Mapping, Protocol
 
 from config import g
 from .calcstep import CalcLog
@@ -16,6 +17,18 @@ from .route_sections import calculate_route_sections
 from .suspension_rating import suspension_rating
 
 OFF = '-'
+
+
+class Equilibrium(Protocol):
+    """Coordinates in metres. shares returns fractions of the supplied normal force (kN)."""
+    @property
+    def points(self) -> Mapping[str, tuple[float, float]]: ...
+
+    @property
+    def counts(self) -> Mapping[str, int]: ...
+
+    def shares(self, x: float, y: float, normal: float, *,
+               compression_only: bool = True) -> dict[str, float]: ...
 
 
 @dataclass(frozen=True)
@@ -99,7 +112,7 @@ class HydraulicLayout:
             for j, group in enumerate(row):
                 yield self.station_x[i], self.column_y[j], group
 
-    def equilibrium(self):
+    def equilibrium(self) -> Equilibrium:
         if self.springs:
             keys = 'ABCDEF' if len(self.springs) == 6 else 'ABCD'
         else:
@@ -289,7 +302,76 @@ def _grade_explicit(p, layout, eq, height, weight_kN, xg, yg):
     return grading
 
 
+@dataclass(frozen=True, slots=True)
+class LoadCase:
+    x: float
+    y: float
+    normal: float
+    shares: dict
+    twin: dict | None
+
+    @classmethod
+    def solve(cls, eq: Equilibrium, x, y, force):
+        shares = eq.shares(x, y, force)
+        # The next solve overwrites the twin trailer's relative displacement.
+        twin = dict(eq.last_state) if getattr(eq, 'last_state', None) else None
+        return cls(x, y, force, shares, twin)
+
+
+@dataclass(frozen=True, slots=True)
+class StaticContext:
+    layout: HydraulicLayout
+    eq: Equilibrium
+    mass: float
+    height: float
+    slope: tuple[float, float]
+    level: LoadCase
+    route: LoadCase
+    default_limit: float
+    limit: float | dict
+
+
+@dataclass(frozen=True, slots=True)
+class SupportResults:
+    footprint: list
+    minimum_margin: float
+    minimum_angle: float | None
+    circuits: list
+    geometry: list
+    states: dict
+    axle_loads: dict
+
+
+@dataclass(frozen=True, slots=True)
+class LossResults:
+    multi_circuit: bool
+    failure: dict
+    failure_cases: list
+    stop_config: dict | None
+    collapse: list
+
+
 def calculate_hydraulic_layout(p):
+    ctx = _static_context(p)
+    support = _support_results(ctx)
+    road, sections = _road_cases(p, ctx, support.footprint)
+    loss = _loss_cases(p, ctx)
+    grading = _grade_explicit(p, ctx.layout, ctx.eq, ctx.height, ctx.level.normal, ctx.level.x, ctx.level.y)
+    log = CalcLog()
+    _log_support(log, ctx, support)
+    if road:
+        _log_route_loads(log, road, ctx.mass, ctx.route.normal)
+    if sections:
+        _log_route_sections(log, sections)
+    _log_loss(log, loss)
+    _log_connection(log, ctx)
+    _log_grading(log, grading)
+    warnings = _layout_warnings(ctx, loss, grading, road)
+    results = _layout_results(p, ctx, support, loss, grading, road, sections)
+    return {'results': results, 'steps': log, 'warns': warnings}
+
+
+def _static_context(p) -> StaticContext:
     layout = p['hydraulic_layout']
     eq = layout.equilibrium()
     cargo_mass, vehicle_mass = p['m1_t'], p['m2_t']
@@ -302,13 +384,19 @@ def calculate_hydraulic_layout(p):
     plan_x, plan_y = p['tan_gamma_pct'] / 100, p['tan_alpha_pct'] / 100
     projected_x, projected_y = x + height * plan_x, y + height * plan_y
     normal = weight / math.sqrt(1 + plan_x**2 + plan_y**2)
-    level = eq.shares(x,y,weight)
-    level_twin = dict(eq.last_state) if getattr(eq, 'last_state', None) else None
-    route = eq.shares(projected_x,projected_y,normal)
-    route_twin = dict(eq.last_state) if getattr(eq, 'last_state', None) else None
+    level = LoadCase.solve(eq, x, y, weight)
+    route = LoadCase.solve(eq, projected_x, projected_y, normal)
     default_limit = p['suspension_limit_kN']
     limit = p.get('circuit_limits_kN',default_limit)
-    block = f'{len(eq.points)} 回路静力'
+    return StaticContext(layout, eq, mass, height, (plan_x, plan_y), level, route, default_limit, limit)
+
+
+def _support_results(ctx: StaticContext) -> SupportResults:
+    eq, layout, height, limit = ctx.eq, ctx.layout, ctx.height, ctx.limit
+    x, y = ctx.level.x, ctx.level.y
+    projected_x, projected_y = ctx.route.x, ctx.route.y
+    weight, normal = ctx.level.normal, ctx.route.normal
+    level, route = ctx.level.shares, ctx.route.shares
     footprint = convex_hull(eq.points.values())
     minimum_margin = polygon_margin(footprint,(x,y))
     minimum_angle = math.degrees(math.atan2(minimum_margin,height)) if minimum_margin>=0 else None
@@ -328,10 +416,27 @@ def calculate_hydraulic_layout(p):
         state = suspension_state(eq,point,shares,force,limit)
         states[label] = '静载满足' if state == SUPPORT_OK else state
     axle_loads = _axle_loads(layout,circuits,states,weight,normal,limit)
+    return SupportResults(footprint, minimum_margin, minimum_angle, circuits, geometry, states, axle_loads)
+
+
+def _road_cases(p, ctx: StaticContext, footprint):
+    eq, mass, height, limit = ctx.eq, ctx.mass, ctx.height, ctx.limit
+    x, y = ctx.level.x, ctx.level.y
+    projected_x, projected_y = ctx.route.x, ctx.route.y
+    weight, normal = ctx.level.normal, ctx.route.normal
+    plan_x, plan_y = ctx.slope
     road = (calculate_route_loads(p['route_loads'],eq,mass,height,(plan_x,plan_y),normal,
                                   (projected_x,projected_y),limit) if p.get('route_loads') else None)
     sections = (calculate_route_sections(p['route_sections'],eq,mass,weight,height,(x,y),footprint,limit)
                 if p.get('route_sections') else None)
+    return road, sections
+
+
+def _loss_cases(p, ctx: StaticContext) -> LossResults:
+    layout, eq, height, limit = ctx.layout, ctx.eq, ctx.height, ctx.limit
+    x, y = ctx.level.x, ctx.level.y
+    projected_x, projected_y, normal = ctx.route.x, ctx.route.y, ctx.route.normal
+    plan_x, plan_y = ctx.slope
     multi_circuit = len(eq.points) > 4 or hasattr(eq, 'shares_without')
     failure = {} if layout.springs else eq.loss_distances(projected_x, projected_y)
     if layout.springs and multi_circuit:
@@ -345,8 +450,15 @@ def calculate_hydraulic_layout(p):
             collapse = analyse_four_circuit_contact(stop_config,eq,failure_cases,(x,y),height,(plan_x,plan_y),normal,limit)
         else:
             collapse = analyse_circuit_loss(stop_config,eq,(x,y),height,(plan_x,plan_y),normal,limit)
-    grading = _grade_explicit(p, layout, eq, height, weight, x, y)
-    log = CalcLog()
+    return LossResults(multi_circuit, failure, failure_cases, stop_config, collapse)
+
+
+def _log_support(log, ctx: StaticContext, support: SupportResults):
+    layout, height, limit = ctx.layout, ctx.height, ctx.limit
+    block = f'{len(ctx.eq.points)} 回路静力'
+    projected_x, projected_y, normal = ctx.route.x, ctx.route.y, ctx.route.normal
+    circuits, states = support.circuits, support.states
+    axle_loads, geometry = support.axle_loads, support.geometry
     log.add('—', '编点与回路合力位置', '同回路启用悬架的坐标取算术平均',
             '\n'.join(f"{c['group']} 回路：{c['count']} 个悬架，纵向 {c['x_m']:+.3f} m，横向 {c['y_m']:+.3f} m" for c in circuits),
             note='同一回路须采用等效承载特性相同的悬架。坐标向前、向右为正。', block='悬架布局')
@@ -372,10 +484,11 @@ def calculate_hydraulic_layout(p):
             '\n'.join(f"{entry['direction']}：{entry['angle_deg']:.2f}°（{entry['unloads']} 回路卸载）"
                       for entry in geometry if entry['angle_deg'] is not None),
             note='从水平基准出发，分别向前、后、左、右倾斜。几何边界与弹性支承先卸载的边界分别计算。', block=block)
-    if road:
-        _log_route_loads(log, road, mass, normal)
-    if sections:
-        _log_route_sections(log,sections)
+
+
+def _log_loss(log, loss: LossResults):
+    failure_cases, failure = loss.failure_cases, loss.failure
+    collapse, stop_config = loss.collapse, loss.stop_config
     if failure_cases:
         log.add('—','单回路失压后的剩余三点',
                 '移除失压回路，以剩余合力点求静载反力。核对支承范围和每个启用悬架的额定载荷。',
@@ -451,6 +564,10 @@ def calculate_hydraulic_layout(p):
                 log.add('—',f"{case['group']} 回路完全失压后的静态承载",
                         '支承反力 = 等效刚度 × max(0, 附加下沉量 − 剩余间隙)。回路有预压时，剩余间隙为负。联立法向力与两个方向的力矩平衡。',
                         '\n'.join(detail),note=reference+'按小变形求完全失压后的平衡。',block='完全失压静态承载')
+
+
+def _log_connection(log, ctx: StaticContext):
+    eq, route_twin, level_twin = ctx.eq, ctx.route.twin, ctx.level.twin
     if getattr(eq, 'twinned', False) and route_twin and level_twin:
         log.add('—', '车组连接响应（相对变形）',
                 '由两台车竖向位移平面求解相对竖向错动、相对俯仰和相对扭转；相对扭转刚度参与平衡',
@@ -460,6 +577,9 @@ def calculate_hydraulic_layout(p):
                 f"相对俯仰 {route_twin['relative_pitch_deg']:+.4f}°，相对扭转 {route_twin['relative_roll_deg']:+.4f}°",
                 None, '', block='悬架布局',
                 note='相对扭转角为两台车车板平面绕纵向轴的相对转角，受连接扭转刚度约束；牵引连接力未计入。')
+
+
+def _log_grading(log, grading):
     if grading:
         actual = grading.get('actual') or {}
         log.add('—', '多纵列横坡分级（αk / ψk）',
@@ -495,12 +615,17 @@ def calculate_hydraulic_layout(p):
                     f"压力组：{'；'.join(grading.get('interconnects') or [])}",
                     None, '', block='横向稳定性分级',
                     note='；'.join(grading['twin'].get('assumptions', [])))
+
+
+def _layout_warnings(ctx, loss, grading, road):
+    eq, layout = ctx.eq, ctx.layout
+    stop_config, multi_circuit, collapse = loss.stop_config, loss.multi_circuit, loss.collapse
     warnings = ['逐悬架模型采用刚体，未计入轮胎变形、储能器、车架扭转及牵引连接力。']
     if grading:
         warnings.extend(grading['beta_warnings'])
         if grading['actual'].get('psi_deg') is None:
             warnings.append('给定横坡下的实际车板倾角' + grading['actual']['state'])
-    if mult_circuit_warning := (len(eq.points) >= 4):
+    if len(eq.points) >= 4:
         if len(eq.points) >= 6:
             warnings.append('六回路/横向拼车：两台车分别按平面刚体计算，车组连接采用等效竖向与扭转刚度；未计入车架扭转、轮胎非线性、悬架摩擦、主动调平及牵引连接冲击。')
             active_twinned = bool(getattr(eq, 'twinned', False))
@@ -539,13 +664,26 @@ def calculate_hydraulic_layout(p):
         warnings.append('塌点按坡面静载计算首次机械接触。侧风与制动、接触冲击及后续支承变化需另行校核。')
     else:
         warnings.append('本次仅进行失压静态筛查。开启塌点机械限位并提供下沉量后，可计算首次接触。')
+    return warnings
+
+
+def _layout_results(p, ctx, support, loss, grading, road, sections):
+    eq, layout, height = ctx.eq, ctx.layout, ctx.height
+    default_limit, limit = ctx.default_limit, ctx.limit
+    level_twin, route_twin = ctx.level.twin, ctx.route.twin
+    projected_x, projected_y, normal = ctx.route.x, ctx.route.y, ctx.route.normal
+    footprint, geometry, states = support.footprint, support.geometry, support.states
+    minimum_margin, minimum_angle = support.minimum_margin, support.minimum_angle
+    circuits, axle_loads = support.circuits, support.axle_loads
+    failure, failure_cases = loss.failure, loss.failure_cases
+    collapse, stop_config = loss.collapse, loss.stop_config
     # Both the top-level result and legacy hydraulic readers use this summary.
     summary = {}
     if grading:
         summary = {k:grading[k] for k in ('level','level_desc','level_advice','lateral_ok',
                    'ak_deg','psik_deg','beta1_deg','beta2_deg','beta0_deg','actual_psi_deg','low_side','calibration')}
         summary.update(stability=grading, actual_lateral=grading['actual'])
-    return {'results': {
+    return {
         'hydraulic': {
             'columns': len(layout.column_y), 'circuits': circuits, 'axle_loads': axle_loads,
             'height_m': height, 'footprint_m': footprint,
@@ -571,7 +709,7 @@ def calculate_hydraulic_layout(p):
         **{f'{axis}{key}_mm': eq.points[key][i] * 1000 for key in eq.points for i, axis in enumerate('xy')},
         'xg_mm': p['xg_mm'], 'yg_mm': p['yg_mm'],
         **summary,
-    }, 'steps': log, 'warns': warnings}
+    }
 
 
 def _geometric_boundaries(points, footprint, origin, height):
