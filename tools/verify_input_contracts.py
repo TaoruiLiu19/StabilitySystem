@@ -259,6 +259,43 @@ class BrowserInputs(unittest.TestCase):
                 self.assertEqual(calculate(sent),expected)
                 self.assertEqual(calculate(saved),expected)
 
+    def test_claim_prevents_interleaved_checkpoint(self):
+        self.connect_files()
+        prior = ProjectRecovery(self.a.parent/'drafts')
+        try:
+            prior.checkpoint(dict(load('例3-1'),case_name='Draft'),0,'original')
+        finally:
+            prior.close()
+        page = self.page
+        page.evaluate("""()=>{
+            const api=window.pywebview.api, claim=api.confirm_recovery;
+            api.confirm_recovery=async(...args)=>{
+                await new Promise(resolve=>window.resumeClaim=resolve);
+                return claim(...args)
+            };
+            openProjectRecovery();
+        }""")
+        page.click('#recovery-restore')
+        page.wait_for_function('!!window.resumeClaim')
+        editable = page.evaluate("""()=>{
+            const field=document.querySelector('#field-case_name');
+            field.focus();return document.activeElement===field;
+        }""")
+        if editable:
+            page.fill('#field-case_name','newer checkpoint')
+            page.wait_for_function('recoveryTimer===undefined')
+            page.evaluate('recoveryWork')
+        page.evaluate('resumeClaim()')
+        page.wait_for_function('!editor.projectBusy')
+        path, = (self.a.parent/'drafts').glob('*.json')
+        self.assertEqual(json.loads(path.read_bytes())['model']['case_name'],
+                         page.evaluate('editor.model.case_name'))
+        self.assertFalse(editable)
+        page.fill('#field-case_name','after claim')
+        page.wait_for_function('recoveryTimer===undefined')
+        page.evaluate('recoveryWork')
+        self.assertEqual(json.loads(path.read_bytes())['model']['case_name'],'after claim')
+
     def test_invalid_values(self):
         for key, value in [('k1', []), ('k1', '  '), ('k1', '0x2'), ('k1', False),
                            ('acc_on', 1), ('beam_enabled', 1), ('manual', 'false'),

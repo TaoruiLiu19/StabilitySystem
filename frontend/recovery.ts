@@ -86,12 +86,16 @@ $('#recovery-restore').onclick=()=>projectAction(async()=>{
    ?await api.restore_recovery(key,preview.digest,true)
    :await api.restore_recovery(key,preview.digest);
   if('error' in record)throw Error(record.error);
-  recoveryDialog.close();
-  installProject(input,null,record);
-  if(api.confirm_recovery){
-   stopRecoveryTimer();
-   const response=await api.confirm_recovery(key,preview.digest);
-   if(response?.error)throw Error(response.error);
+  // Keep the modal edit barrier until the old draft can no longer replace a newer checkpoint.
+  try{
+   installProject(input,null,record);
+   if(api.confirm_recovery){
+    stopRecoveryTimer();
+    const response=await api.confirm_recovery(key,preview.digest);
+    if(response?.error)throw Error(response.error);
+   }
+  }finally{
+   recoveryDialog.close();
    scheduleRecovery();
   }
   paintProjectState('已恢复草稿 · 待保存');
