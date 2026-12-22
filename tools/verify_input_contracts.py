@@ -351,6 +351,23 @@ class BrowserInputs(unittest.TestCase):
                     if accepted:
                         self.assertEqual(calculate(sent),calculate(raw))
 
+    def test_six_circuit_twin_switch_never_changes_solver_branch(self):
+        model = load('横向拼车')
+        for value in ('false','0'):
+            with self.subTest(value=value):
+                raw = dict(model,twin_trailer_enabled=value)
+                # parse_coupling treats nonempty strings as enabled for six circuits.
+                self.assertNotEqual(calculate(raw)['results']['ak_deg'],
+                                    calculate(dict(raw,twin_trailer_enabled=False))['results']['ak_deg'])
+                error = self.page.evaluate("""m=>{
+                    try{prepareProject(m);return null}catch(e){return e.message}
+                }""", raw)
+                self.assertTrue(error, '六回路拼车开关有歧义，不能静默切换求解分支')
+        for value in (True,False,0):
+            raw = dict(model,twin_trailer_enabled=value)
+            sent = self.page.evaluate('m=>calculationInput(prepareProject(m))',raw)
+            self.assertEqual(calculate(sent),calculate(raw))
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive

@@ -1230,7 +1230,10 @@ function normalizeModel(input) {
     m.column_count = count + '纵列';
     m.circuit_count = groups + '回路';
     // Older forms also wrote placeholders for controls outside the selected layout.
-    if ([null, '', 0, '0', 'false'].includes(m.twin_trailer_enabled))
+    // Six-circuit coupling uses Python truthiness. A nonempty string there
+    // cannot safely be interpreted as the boolean false.
+    if ([null, '', 0].includes(m.twin_trailer_enabled) ||
+        (groups !== '6' && ['0', 'false'].includes(m.twin_trailer_enabled)))
         m.twin_trailer_enabled = false;
     const standard = standardInput(m);
     for (const key of standard ? ['n', 'n1'] : ['n']) {
