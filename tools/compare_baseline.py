@@ -205,6 +205,29 @@ def expected_hashes():
     return expected
 
 
+def example_changes(base, candidate, examples):
+    """Check the shipped inputs separately from the shared solver fixtures."""
+    for name, model in examples.items():
+        filename = name+'.stab_model'
+        original = (base/'examples'/filename).read_text(encoding='utf-8')
+        try:
+            text = (candidate/'examples'/filename).read_text(encoding='utf-8')
+            if original == text:
+                continue
+            raw = json.loads(text.removeprefix('\ufeff'))
+        except (OSError, ValueError, RecursionError) as exc:
+            yield dict(model=name, path='$.example', old=filename, new={'error':str(exc)})
+            continue
+        changed = False
+        for path, before, after in differences(model, raw, '$.example'):
+            changed = True
+            yield dict(model=name, path=path, old=before, new=after)
+        if not changed:
+            # Also catch key reordering or duplicate keys. read_text handles CRLF.
+            yield dict(model=name, path='$.example.text_sha256',
+                       old=sha256(original.encode()).hexdigest(), new=sha256(text.encode()).hexdigest())
+
+
 def compare(base, candidate, pattern, commit):
     examples = {p.stem: json.loads(p.read_text(encoding='utf-8-sig'))
                 for p in sorted((base/'examples').glob('*.stab_model'))}
@@ -233,6 +256,7 @@ def compare(base, candidate, pattern, commit):
         candidate_names = {p.stem for p in (candidate/'examples').glob('*.stab_model')}
         if candidate_names != set(expected):
             diffs.append(dict(model='examples', path='$.inventory', old=sorted(expected), new=sorted(candidate_names)))
+        diffs.extend(example_changes(base, candidate, examples))
         for name, h in expected.items():
             if pattern in name and hashes.get(name) != h:
                 diffs.append(dict(model=name, path='$.sha256', old=h, new=hashes.get(name)))

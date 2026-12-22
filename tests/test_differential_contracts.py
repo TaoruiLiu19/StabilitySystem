@@ -12,6 +12,27 @@ from tests.test_stability_extensions import load
 
 
 class DifferentialContracts(unittest.TestCase):
+    def test_candidate_examples_are_checked_independently(self):
+        from shutil import copytree
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            examples = copytree(cb.ROOT/'examples', root/'examples')
+            case = next(examples.glob('例3-1*.stab_model'))
+            broken = next(examples.glob('例4-1*.stab_model'))
+            raw = json.loads(case.read_text(encoding='utf-8-sig'))
+            case.write_text(json.dumps(dict(raw,m1_t='999')),encoding='utf8')
+            broken.write_text('{',encoding='utf8')
+            # Hold both solvers identical and isolate changes to the input files.
+            rows = cb.run(cb.ROOT,{case.stem:raw})
+            reference = cb.WorkerRows(ref=rows[case.stem])
+            with patch.object(cb,'run',side_effect=[reference,rows,rows]):
+                report = cb.compare(cb.ROOT,root,'例3-1',cb.BASE)
+            changes = {(d['model'],d['path']):d for d in report['differences']}
+            self.assertIn((case.stem,'$.example.m1_t'), changes)
+            self.assertEqual(changes[case.stem,'$.example.m1_t']['old'],raw['m1_t'])
+            self.assertEqual(changes[case.stem,'$.example.m1_t']['new'],'999')
+            self.assertIn((broken.stem,'$.example'),changes)
+
     def test_worker_joins_server_before_interpreter_exit(self):
         for payload in ('{}', 'invalid'):
             with self.subTest(payload=payload), patch.object(cb, 'ThreadingHTTPServer') as factory, \
