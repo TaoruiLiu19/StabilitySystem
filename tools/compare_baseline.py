@@ -1,6 +1,6 @@
 """Exact differential tests. Only the child process imports the target app."""
 import argparse
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import fields, is_dataclass
 from hashlib import sha256
 from http.client import HTTPConnection
@@ -126,12 +126,24 @@ def adapters(data, port):
     return cli, http
 
 
+@contextmanager
+def local_server(handler):
+    with ThreadingHTTPServer(('127.0.0.1', 0), handler) as server:
+        server.daemon_threads = False
+        thread = Thread(target=server.serve_forever, kwargs={'poll_interval': 0.05})
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 def worker():
     sys.path.insert(0, str(Path.cwd()))
     from app.service import calculate, calculate_raw
     from backend.server import Handler
-    with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
-        Thread(target=server.serve_forever, daemon=True).start()
+    with local_server(Handler) as server:
         for name, model in json.load(sys.stdin).items():
             try:
                 data = json.dumps(model, ensure_ascii=False).encode()

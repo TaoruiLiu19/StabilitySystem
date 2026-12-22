@@ -1,4 +1,6 @@
 import json
+from io import StringIO
+import sys
 from pathlib import Path
 from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
@@ -10,6 +12,19 @@ from tests.test_stability_extensions import load
 
 
 class DifferentialContracts(unittest.TestCase):
+    def test_worker_joins_server_before_interpreter_exit(self):
+        for payload in ('{}', 'invalid'):
+            with self.subTest(payload=payload), patch.object(cb, 'ThreadingHTTPServer') as factory, \
+                    patch.object(cb, 'Thread') as thread, patch.object(sys, 'path', sys.path.copy()), \
+                    patch.object(sys, 'stdin', StringIO(payload)):
+                if payload == '{}':
+                    cb.worker()
+                else:
+                    with self.assertRaises(json.JSONDecodeError):
+                        cb.worker()
+                factory.return_value.__enter__.return_value.shutdown.assert_called_once()
+                thread.return_value.join.assert_called_once()
+
     def test_native_types_and_real_adapters(self):
         rows = cb.run(cb.ROOT, {'valid': load('例4-1'), 'invalid':dict(load('例3-1'), k1=False)})
         valid, invalid = rows['valid'], rows['invalid']
