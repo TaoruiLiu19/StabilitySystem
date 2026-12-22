@@ -106,7 +106,7 @@ class StandardChecks(unittest.TestCase):
         for fn in check_manual_layout,result:
             with self.assertRaisesRegex(ValueError,'前后方向'):
                 fn(m)
-        self.assertEqual(result(dict(m,mode=self.b['mode']))['level'],'Ⅰ2')
+        self.assertEqual(result(dict(m,mode=self.b['mode']))['level'],'Ⅰ1')
 
     def test_wind_failure_reaches_report_and_comparison(self):
         from backend.export import render
@@ -114,7 +114,7 @@ class StandardChecks(unittest.TestCase):
         m = dict(self.a,m1_t=100,xg_mm=1000,tan_alpha_pct=7,wind_level='12级')
         r = result(m)
         self.assertFalse(r['wind_ok'])
-        self.assertEqual(r['level'],'Ⅰ4')
+        self.assertEqual(r['level'],'Ⅰ2')
         self.assertEqual(r['assessment']['state'],'不满足')
         self.assertIn('侧风校核',r['assessment']['failed'])
         doc = Document(io.BytesIO(render(m,'report')))
@@ -138,7 +138,7 @@ class StandardChecks(unittest.TestCase):
 
     def test_longitudinal_braking_and_eccentricity(self):
         r = result(self.a)
-        expected = math.degrees(math.atan(3/(r['H_mm']/1000)-r['Fj_kN']/2156))/2
+        expected = math.degrees(math.atan(3/(r['H_mm']/1000)-r['Fj_kN']/2156))/3
         self.assertAlmostEqual(r['downhill_deg'],expected)
         self.assertTrue(r['longitudinal_ok'])
         self.assertFalse(result(dict(self.a,tan_gamma_pct=-25))['longitudinal_ok'])

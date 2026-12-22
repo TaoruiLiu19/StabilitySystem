@@ -191,6 +191,7 @@ body:not(.results-mode) .input-workspace{flex:1;min-height:0}
 #practice-list button[aria-pressed="true"]{background:#e5f4f1;color:#05675f;border-color:#b4dcd4;font-weight:700}
 #practice-dialog [data-state="满足"]{--ink:#096558;--tint:#ddf4ed}
 #practice-dialog [data-state="不满足"]{--ink:#9a3828;--tint:#ffebe6}
+#practice-dialog [data-state="待核"]{--ink:#8a5a00;--tint:#fff4dc}
 #practice-list small{flex:none;text-align:center;min-width:45px;border-radius:5px;font-size:11px;line-height:20px;font-weight:600;color:var(--ink);background:var(--tint)}
 .practice-preview{background:var(--tint);color:var(--ink);padding:11px 14px;margin:12px 0;border-radius:8px;font-size:13px;line-height:1.6}
 .practice-preview b{margin-left:12px;font-weight:500;display:inline-block}
@@ -961,3 +962,12 @@ body:not(.results-mode) main{padding:0 var(--gutter) 12px}
  .input-workspace.has-schematic .guide-column{display:flex;position:static;max-height:none;overflow:visible}
  .schematic-card{max-width:420px}
 }
+
+/* 道路附着系数参考表 */
+.adhesion-ref{margin-top:7px;font-size:11px;line-height:1.55;color:#536b86}
+.adhesion-ref summary{cursor:pointer;color:#2a5f9e;font-weight:600}
+.adhesion-ref table{width:100%;margin-top:6px;border-collapse:collapse}
+.adhesion-ref caption{text-align:left;color:#7b8ea5;padding:0 0 4px}
+.adhesion-ref th,.adhesion-ref td{padding:4px 6px;border-bottom:1px solid #e4ecf5;text-align:left;vertical-align:top}
+.adhesion-ref thead{background:#eef4fb;color:#365c84}
+.adhesion-ref p{margin:6px 0 0;color:#6f8399}

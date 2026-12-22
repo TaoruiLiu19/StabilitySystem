@@ -19,7 +19,7 @@ BASE = {
     "Mj_kNm": 11.917, "mu_road": 0.85, "r_m": 0.368,
     "tan_gamma_pct": 5.0, "tan_alpha_pct": 5.0,
     "wind_level": 6, "terrain": "A", "shape": "圆形截面（化工反应器、油罐等）",
-    "eps_pct": 20.0, "k1": 2.0, "k2": 1.0, "kc": 1.15,
+    "eps_pct": 20.0, "k1": 3.0, "k2": 1.0, "kc": 1.15,
     "xg_mm": 300.0, "yg_mm": 0.0,
     "dmin_m": 1.0, "s_tyre_m": 0.03,
     "mode": "三点·一点在前两点在后",
@@ -93,7 +93,8 @@ def main():
     allok &= check("β2 储能器", r["beta2_deg"], 1.85, 0.02, "°")
     allok &= check("β0 装载误差", r["beta0_deg"], 0.93, 0.02, "°")
     allok &= check("等效横倾角 ψ", r["psi1_deg"], 5.41, 0.02, "°")
-    allok &= check("允许横坡 αk1", r["ak1_deg"], -0.7, 0.05, "°")
+    # k1 按原大件系统判据取 3；教材例 3-3 原用 k1=2（αk1=-0.70°）。
+    allok &= check("允许横坡 αk1", r["ak1_deg"], -1.44, 0.02, "°")
     print(f"  → 结论：αk1 < 0，{'与原文一致（不稳定）' if r['ak1_deg'] < 0 else '与原文不符'}")
 
     # ================= 例3-3 措施后 =================
@@ -106,13 +107,13 @@ def main():
     allok &= check("β1 轮胎变形", r["beta1_deg"], 2.02, 0.02, "°")
     allok &= check("β2 储能器", r["beta2_deg"], 0.0, 0.01, "°")
     allok &= check("等效横倾角 ψ", r["psi1_deg"], 10.09, 0.05, "°")
-    allok &= check("允许横坡 αk1", r["ak1_deg"], 2.56, 0.02, "°")
+    allok &= check("允许横坡 αk1", r["ak1_deg"], 1.04, 0.02, "°")
     allok &= check("超载 C 点合力 Rc", r["Rc2_kN"], 1656.0, 0.5, "kN")
     allok &= check("超载 B 点合力 Rb", r["Rb2_kN"], 609.34, 1.0, "kN")
     allok &= check("超载 ψ", r["psi2_deg"], 6.55, 0.05, "°")
     allok &= check("允许横坡 αk2", r["ak2_deg"], 3.6, 0.05, "°")
-    allok &= check("允许横坡 αk", r["ak_deg"], 2.56, 0.02, "°")
-    allok &= check("车体允许横倾角 ψk", r["psik_deg"], 4.58, 0.02, "°")
+    allok &= check("允许横坡 αk", r["ak_deg"], 1.04, 0.02, "°")
+    allok &= check("车体允许横倾角 ψk", r["psik_deg"], 3.05, 0.02, "°")
     print(f"  → 稳定性级别：{r['level']}（原书：Ⅰ2）"
           f"  {'OK' if r['level'] == 'Ⅰ2' else 'FAIL'}")
     allok &= (r["level"] == "Ⅰ2")

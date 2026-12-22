@@ -277,7 +277,7 @@ def parse_hydraulic_model(model, columns):
     p['route_sections'] = parse_route_sections(model,p['route_loads'],p['H0_m'])
     # Optional stability-grading parameters for explicit layouts.  Old models
     # without these fields retain textbook-common defaults so they still run.
-    defaults = {'eps_pct': 20.0, 'k1': 2.0, 'k2': 1.0, 'kc': 1.15}
+    defaults = {'eps_pct': 20.0, 'k1': 3.0, 'k2': 1.0, 'kc': 1.15}
     for key, fallback in defaults.items():
         raw = model.get(key, fallback)
         try:

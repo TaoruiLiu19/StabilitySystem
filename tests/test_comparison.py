@@ -26,11 +26,11 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual((data['arrangement']['baseline'],data['arrangement']['current']),
                          ('一点在前两点在后','两点在前一点在后'))
         self.assertEqual((data['accumulator']['baseline'],data['accumulator']['current']),('开启','关闭'))
-        # The textbook rounds its endpoints to -0.7 and 2.56 degrees.
+        # k1=3 (old-system [n]); textbook prints -0.7 and 2.56 for k1=2.
         angle = data['allowable_cross']
-        self.assertAlmostEqual(angle['baseline'],-0.7,delta=.02)
-        self.assertAlmostEqual(angle['current'],2.56,delta=.02)
-        self.assertAlmostEqual(angle['delta'],3.26,delta=.02)
+        self.assertAlmostEqual(angle['baseline'],-1.4408,delta=.02)
+        self.assertAlmostEqual(angle['current'],1.039,delta=.02)
+        self.assertAlmostEqual(angle['delta'],2.48,delta=.02)
         self.assertEqual((data['cross_check']['baseline'],data['cross_check']['current']),('不满足','不满足'))
         self.assertIsNone(data['cross_check']['delta'])
 
@@ -46,7 +46,7 @@ class ComparisonTests(unittest.TestCase):
         self.assertIn(model['route_sections'][0]['name'], data['route_margin']['current_note'])
         self.assertIsNone(data['route_margin']['delta'])
 
-        model = example('例3-3初算_一点在前_储能器开启')
+        model = example('例3-3措施后_两点在前_关闭储能器')
         result = compare_models({'baseline':model,'current':{**model,'beta1_mode':'严格口径'}})
         data = rows(result)
         self.assertTrue(any('计算口径不同' in notice for notice in result['notices']))

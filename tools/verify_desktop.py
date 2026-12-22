@@ -229,14 +229,14 @@ class DesktopAcceptance:
         self.load_lesson('例 3-3 措施后 · 两点在前')
         self.click('#calculate')
         self.wait_js("!document.querySelector('#results-page').hidden && "
-                     "document.querySelector('#practice-result-values').textContent.includes('2.57')",
+                     "document.querySelector('#practice-result-values').textContent.includes('1.04')",
                      '未打开措施后方案的结果')
         self.click('#result-tab-compare')
         self.model_path = ROOT/'examples'/'例3-3初算_一点在前_储能器开启.stab_model'
         original = self.model_path.read_bytes()
         project_status = js("document.querySelector('#project-file-status').textContent")
         self.click('#comparison-choose')
-        self.wait_js("document.querySelector('[data-comparison-metric=allowable_cross] td:last-child')?.textContent==='+3.26'",
+        self.wait_js("document.querySelector('[data-comparison-metric=allowable_cross] td:last-child')?.textContent==='+2.48'",
                      '方案对比未显示允许横坡的变化量')
         require(js("[...document.querySelectorAll('[data-comparison-metric=cross_check] td')].slice(0,2)"
                    ".every(cell=>cell.textContent==='不满足')"), '方案对比没有分别保留横坡判定')
@@ -245,7 +245,7 @@ class DesktopAcceptance:
         self.click('#comparison-export')
         with self.saved('-方案对比.csv').open(encoding='utf-8-sig',newline='') as handle:
             comparison = next(row for row in csv.reader(handle) if len(row)>7 and row[1]=='允许横坡角')
-        require(abs(float(comparison[7])-3.26)<.02 and self.model_path.read_bytes()==original,
+        require(abs(float(comparison[7])-2.48)<.02 and self.model_path.read_bytes()==original,
                 '对比表存在计算偏差，或改变了基准文件')
         print('通过 · 选择基准、比较教材算例、保存对比表', flush=True)
 
