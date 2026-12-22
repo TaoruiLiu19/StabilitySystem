@@ -5,7 +5,31 @@ from http.server import ThreadingHTTPServer
 from backend.server import Handler
 from app.desktop_projects import DesktopProjects
 
+def self_test():
+    """Exercise exports and replay from the installed resources without opening a window."""
+    import json
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from backend.export import render
+    from backend.review_archive import verify_review_archive
+    from backend.server import EXAMPLES
+    from app.service import calculate
+    from config import K1
+
+    models = [json.loads(path.read_text(encoding='utf-8-sig')) for path in EXAMPLES]
+    for model in models:
+        if calculate(model)['results']['calculation_basis']['parameters']['k1'] != K1:
+            return 1
+    with TemporaryDirectory() as tmp:
+        archive = Path(tmp) / 'review.zip'
+        archive.write_bytes(render(next(m for m in models if m.get('beam_enabled')), 'review_zip'))
+        check = verify_review_archive(archive)
+        return 0 if check['same_engine'] and check['replay'] == 'match' else 1
+
+
 def main():
+    if sys.argv[1:] == ['--self-test']:
+        return self_test()
     try:
         import webview
     except ImportError:

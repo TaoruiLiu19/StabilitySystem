@@ -6,7 +6,7 @@
 """
 import math
 
-from config import g, DEFAULT_MU_ROAD
+from config import K1, g, DEFAULT_MU_ROAD
 from .calcstep import CalcLog
 from . import calibration as CAL
 from . import lateral as LAT
@@ -20,7 +20,7 @@ class StabilitySolver:
     """给定工程参数，完成横向/纵向/侧风/塌点稳定性计算与评价。"""
 
     def __init__(self, p):
-        self.p = p
+        self.p = p = dict(p, k1=K1)
         self.log = CalcLog()
         self.R = {}          # 结果字典
         self.warns = []
@@ -339,22 +339,18 @@ class StabilitySolver:
     # =================================================================
     def _branch_gamma(self, branch):
         """返回该分支应采用的 tanγ 与是否计入 Fj。"""
-        p = self.p
-        mag = abs(U.pct2tan(p["tan_gamma_pct"]))
-        front_single = (self.mode == MODE_3P_FRONT)
-        if branch == "overturn":
-            sign = -1.0 if front_single else +1.0
-            use_Fj = front_single
-            why = ("一点在前：下坡对倾覆不利 → γ 取负值；计入 Fj"
-                   if front_single else
-                   "两点在前：上坡对倾覆不利 → γ 取正值；取 Fj = 0")
-        else:
-            sign = +1.0 if front_single else -1.0
-            use_Fj = not front_single
-            why = ("一点在前：上坡对悬架超载不利 → γ 取正值；取 Fj = 0"
-                   if front_single else
-                   "两点在前：下坡对悬架超载不利 → γ 取负值；计入 Fj")
-        return sign * mag, use_Fj, why
+        front = self.mode == MODE_3P_FRONT
+        slope, brake = LAT.branch_gamma(self.p, front, branch)
+        why = ('一点在前' if front else '两点在前') + ('，下坡制动' if brake else '，上坡无制动')
+        return slope, brake, why
+
+    def _allowable_step(self, sid, index, label, k, psi, b1, b2, angle, strict):
+        basis = "严格口径，采用本分支允许横坡下的两侧位移差" if strict else "原书口径，采用倾覆临界状态值"
+        self.log.add(sid, f"{label}失效允许道路横坡角 αk{index}",
+                     f"αk{index} = (1/k{index})·(ψ − β0) − β1 − β2",
+                     f"(1/{k})×({math.degrees(psi):.6f} − {math.degrees(self.beta0):.6f}) "
+                     f"− {math.degrees(b1):.6f} − {math.degrees(b2):.6f}",
+                     round(math.degrees(angle), 2), "°", block="横向稳定性", note=basis)
 
     def _lateral(self):
         p = self.p
@@ -385,24 +381,32 @@ class StabilitySolver:
               round(Rc1 / 1000.0, 2), "kN", block="横向稳定性",
               note=f"{why}；tanγ = {tg:.3f}（{'计入' if use_Fj else '不计入'} Fj = {Fj_u/1000:.1f} kN）")
 
-        beta1 = self._beta1_for(Rc1, "倾覆临界状态")
-        beta2 = self._beta2_for(Rc1, "倾覆临界状态")
-        self.beta1, self.beta2 = beta1, beta2
+        strict = p.get("switches", {}).get("beta1_mode") == "严格口径"
+        generic = self._generic_lateral(Fw, Hw, Fj) if strict else None
+        # Preserve critical tyre rating checks even when the allowable-state
+        # calculation uses different side reactions.
+        if strict:
+            self._beta1_for(Rc1, "倾覆临界状态，仅供对照")
+            overturn = generic['branches']['overturn']
+            overload = generic['branches']['overload']
+            beta1, beta2 = overturn['beta1'], overturn['beta2']
+        else:
+            beta1 = self._beta1_for(Rc1, "倾覆临界状态")
+            beta2 = self._beta2_for(Rc1, "倾覆临界状态")
 
         num = Rc1 * (yC - yA) + mg * yA - Fw * Hw
         psi1 = math.atan(num / (mg * H))
-        ak1 = (psi1 - self.beta0) / k1 - beta1 - beta2
+        if strict:
+            psi1, ak1 = overturn['psi_crit'], overturn['alpha']
+        else:
+            ak1 = (psi1 - self.beta0) / k1 - beta1 - beta2
         L.add("3-25", "倾覆失稳：车体等效横倾角 ψ",
               "ψ = arctan[ (Rc·(yC − yA) + m·g·yA − Fw·Hw) / (m·g·H) ]",
               f"arctan[ ({Rc1/1000:.2f}×({yC*1000:.0f}−({yA*1000:.0f})) + "
               f"{mg/1000:.0f}×{yA*1000:.0f} − {Fw/1000:.2f}×{Hw*1000:.0f}) / "
               f"({mg/1000:.0f}×{H*1000:.0f}) ]",
               round(math.degrees(psi1), 2), "°", block="横向稳定性")
-        L.add("3-25", "倾覆失效允许道路横坡角 αk1",
-              "αk1 = (1/k1)·(ψ − β0) − β1 − β2",
-              f"(1/{k1})×({math.degrees(psi1):.2f} − {math.degrees(self.beta0):.2f}) "
-              f"− {math.degrees(beta1):.2f} − {math.degrees(beta2):.2f}",
-              round(math.degrees(ak1), 2), "°", block="横向稳定性")
+        self._allowable_step("3-25", 1, "倾覆", k1, psi1, beta1, beta2, ak1, strict)
         self.psi1, self.ak1 = psi1, ak1
 
         # ---------- 分支二：悬架超载失稳 ----------
@@ -434,7 +438,11 @@ class StabilitySolver:
 
         num2 = Rb2 * (yB - yA) + Rc2 * (yC - yA) + mg * yA - Fw * Hw
         psi2 = math.atan(num2 / (mg * H))
-        ak2 = (psi2 - self.beta0) / k2 - beta1 - beta2
+        if strict:
+            psi2, ak2 = overload['psi_crit'], overload['alpha']
+            beta1, beta2 = overload['beta1'], overload['beta2']
+        else:
+            ak2 = (psi2 - self.beta0) / k2 - beta1 - beta2
         L.add("3-29", "悬架超载：车体等效横倾角 ψ",
               "ψ = arctan[ (Rb·(yB − yA) + Rc·(yC − yA) + m·g·yA − Fw·Hw) / (m·g·H) ]",
               f"arctan[ ({Rb2/1000:.2f}×({yB*1000:.0f}−({yA*1000:.0f})) + "
@@ -442,64 +450,41 @@ class StabilitySolver:
               f"{mg/1000:.0f}×{yA*1000:.0f} − {Fw/1000:.2f}×{Hw*1000:.0f}) / "
               f"({mg/1000:.0f}×{H*1000:.0f}) ]",
               round(math.degrees(psi2), 2), "°", block="横向稳定性")
-        L.add("3-29", "悬架超载失效允许道路横坡角 αk2",
-              "αk2 = (1/k2)·(ψ − β0) − β1 − β2",
-              f"(1/{k2})×({math.degrees(psi2):.2f} − {math.degrees(self.beta0):.2f}) "
-              f"− {math.degrees(beta1):.2f} − {math.degrees(beta2):.2f}",
-              round(math.degrees(ak2), 2), "°", block="横向稳定性",
-              note="β1、β2 沿用倾覆临界状态值（与表3-6 一致）")
+        self._allowable_step("3-29", 2, "悬架超载", k2, psi2, beta1, beta2, ak2, strict)
         self.psi2, self.ak2 = psi2, ak2
 
         # ---------- 合成 ----------
-        valid2 = Rb2 >= -1e-6 and mg-Rb2-Rc2 >= -1e-6
+        if strict:
+            reactions = overload['reactions']
+            valid2 = overload['valid']
+            main = generic['main_mode']
+            control = generic['branches'][generic['main_branch_key']]
+            ak, beta1, beta2 = control['alpha'], control['beta1'], control['beta2']
+            note = f"严格口径，{main}控制，按允许横坡下两侧反力差与位移差求解"
+            summary = []
+            for label, branch in (("倾覆", overturn), ("超载", overload)):
+                summary.append(f"{label}目标 {branch['target_deg']:.6f}°，反算 {branch['forward_deg']:.6f}°，"
+                               f"差值 {branch['difference_deg']:.2e}°，迭代 {branch['iterations']} 次，"
+                               f"反算残差 {branch['residual_deg']:.2e}°")
+            L.add("3-25/3-29", "严格口径联立求解与反算复核",
+                  "ψ目标 = (ψ临界 − β0)/k + β0，ψ反算 = αk + β1 + β2 + β0",
+                  "；".join(summary), block="横向稳定性",
+                  note="；".join(b['diagnostic'] for b in (overturn, overload) if b['diagnostic']),
+                  level="warn" if any(b['diagnostic'] for b in (overturn, overload)) else "info")
+        else:
+            reactions = {'A': mg-Rb2-Rc2, 'B': Rb2, 'C': Rc2}
+            valid2 = min(reactions.values()) >= -1e-6
+            ak = min(ak1, ak2) if valid2 else ak1
+            main = "倾覆" if ak == ak1 else "悬架超载"
+            note = f"原书口径，使用倾覆临界反力 {Rc1/1000:.2f} kN 下的倾角，可能高估允许横倾角"
+        self.beta1, self.beta2 = beta1, beta2
         if not valid2:
             L.add("3-29", "超载分支不适用", "检查剩余反力",
-                  f"RA={((mg-Rb2-Rc2)/1000):.3f} kN，RB={Rb2/1000:.3f} kN",
-                  note="存在负反力，超载角只作诊断，不参与最小值。另查纵坡边界。",level="warn",block="横向稳定性")
-        ak = min(ak1, ak2) if valid2 else ak1
-        main = "倾覆" if ak == ak1 else "悬架超载"
+                  "，".join(f"R{key}={force/1000:.3f} kN" for key,force in reactions.items()),
+                  note="存在负反力，超载角只作诊断，不参与最小值。另查纵坡边界。", level="warn", block="横向稳定性")
         L.add("3-30", "挂车允许横坡角 αk", "取有效分支最小值",
               f"min({math.degrees(ak1):.2f}, {math.degrees(ak2):.2f})" if valid2 else f"αk1 = {math.degrees(ak1):.2f}°",
               round(math.degrees(ak), 2), "°", block="横向稳定性",note=f"{main}控制")
-        strict = p.get("switches", {}).get("beta1_mode") == "严格口径"
-        generic = None
-        if strict:
-            generic = self._generic_lateral(Fw, Hw, Fj)
-            ak1 = math.radians(generic['ak1_deg'])
-            ak2 = math.radians(generic['ak2_deg'])
-            ak = math.radians(generic['ak_deg'])
-            beta1 = math.radians(generic['beta1_deg'])
-            beta2 = math.radians(generic['beta2_deg'])
-            psi1 = math.radians(generic['psi1_deg'])
-            psi2 = math.radians(generic['psi2_deg'])
-            main = generic['main_mode']
-            valid2 = min(generic['branches']['overload']['reactions'].values()) >= -1e-6
-            self.beta1, self.beta2 = beta1, beta2
-            self.psi1, self.ak1, self.psi2, self.ak2 = psi1, ak1, psi2, ak2
-            # Keep the visible calculation record consistent with the strict result.
-            for step in L.steps:
-                if step.title == '倾覆失稳允许道路横坡角 αk1':
-                    step.value = round(math.degrees(ak1), 2)
-                    step.substituted = f"严格口径迭代：αk1 = {math.degrees(ak1):.4f}°"
-                    step.note = f"β1、β2 按允许横坡 αk1 下实际两侧反力差迭代求解；{generic['mode']}"
-                elif step.title == '悬架超载失效允许道路横坡角 αk2':
-                    step.value = round(math.degrees(ak2), 2)
-                    step.substituted = f"严格口径迭代：αk2 = {math.degrees(ak2):.4f}°"
-                    step.note = f"β1、β2 按允许横坡 αk2 下实际两侧反力差迭代求解；{generic['mode']}"
-                elif step.title == '挂车允许横坡角 αk':
-                    step.value = round(math.degrees(ak), 2)
-                    step.note = f"{main}控制（严格口径）"
-            L.add("3-25/3-29", "严格口径：β1、β2 与允许横坡联立迭代",
-                  "αk = (ψcrit − β0)/k − β1(R(αk)) − β2(R(αk))；ψ = αk + β1 + β2 + β0",
-                  f"倾覆分支 αk1={math.degrees(ak1):.4f}°（迭代 {generic['branches']['overturn']['iterations']} 次，残差 {generic['branches']['overturn']['residual_deg']:.2e}°）；"
-                  f"超载分支 αk2={math.degrees(ak2):.4f}°（迭代 {generic['branches']['overload']['iterations']} 次，残差 {generic['branches']['overload']['residual_deg']:.2e}°）",
-                  round(math.degrees(ak), 4), "°", block="横向稳定性",
-                  note="β1、β2 不再取倾覆临界反力，而按允许横坡下两侧实际反力差/位移差求解。",
-                  level="info")
-            note = (f"严格口径：{main}控制，β1、β2 按允许横坡下实际两侧反力差迭代求解；"
-                    f"β1={math.degrees(beta1):.4f}°，β2={math.degrees(beta2):.4f}°")
-        else:
-            note = f"原书口径，使用倾覆临界反力 {Rc1/1000:.2f} kN 下的倾角，可能高估允许横倾角"
         psik = ak + beta1 + beta2
         self.R["lateral_overload_valid"] = valid2
         self.R.update(psik_beta1_deg=math.degrees(beta1),psik_beta2_deg=math.degrees(beta2))
@@ -510,26 +495,24 @@ class StabilitySolver:
 
         # ---------- 校核 ----------
         alpha = math.atan(abs(U.pct2tan(p["tan_alpha_pct"])))
-        ok = alpha <= ak
+        actual = generic['actual'] if strict else self._actual_tilt(Fw, Hw, Fj)
+        within = LAT.within_limit(alpha, ak)
+        ok = within and 'psi_deg' in actual
         given, allowed = math.degrees(alpha), math.degrees(ak)
-        if not ok and f"{given:.2f}" == f"{allowed:.2f}":
+        if not within and f"{given:.2f}" == f"{allowed:.2f}":
             if given > allowed:
                 comparison = f"{given!r}° > {allowed!r}°"
             else:
                 comparison = f"{given:.2f}° / {allowed:.2f}°（给定角 / 允许角）"
         else:
-            comparison = f"{given:.2f}° {'≤' if ok else '>'} {allowed:.2f}°"
+            comparison = f"{given:.2f}° {'≤' if within else '>'} {allowed:.2f}°"
         L.add("3-30", "道路横坡校核", "|α| ≤ αk（左右对称，按最不利幅值）",
               comparison,
               None, "", block="校核与评价",
-              note="合格" if ok else "不合格：道路横坡超过允许横坡，应进行横坡校正",
+              note="合格" if ok else ("不合格：道路横坡超过允许横坡" if not within else actual['state']),
               level="ok" if ok else "danger")
 
         self.ak, self.psik, self.alpha = ak, psik, alpha
-        if generic is None:
-            actual = self._actual_tilt(Fw, Hw, Fj, main)
-        else:
-            actual = generic['actual']
         calibration = CAL.calibration_summary(p)
         self.R.update({
             "ak1_deg": math.degrees(ak1), "ak2_deg": math.degrees(ak2),
@@ -564,70 +547,30 @@ class StabilitySolver:
                 self._w(message)
         if actual.get('state', '').startswith('未求得'):
             self._w(f"给定横坡下的实际车板倾角{actual['state']}")
-        L.add("—", "给定横坡下的实际车板倾角",
-              "ψ实际 = α + β1(α) + β2(α) + β0；β1、β2 按给定横坡下两侧实际反力差求解",
-              (f"α={actual.get('alpha_deg', math.degrees(alpha)):+.3f}°，"
-               f"β1={actual.get('beta1_deg', float('nan')):+.3f}°，"
-               f"β2={actual.get('beta2_deg', float('nan')):+.3f}°，"
-               f"β0={math.degrees(self.beta0):+.3f}°"
-               if actual.get('psi_deg') is not None else actual.get('state', '未求得')),
-              round(actual['psi_deg'], 4) if actual.get('psi_deg') is not None else None, "°",
-              block="横向稳定性",
-              note=(f"实际车板倾角（不含 β0 等效项）{actual['deck_tilt_deg']:+.4f}°；"
-                    f"迭代 {actual.get('iterations','—')} 次，残差 {actual.get('residual_deg',0):.2e}°"
-                    if actual.get('deck_tilt_deg') is not None else actual.get('state','')),
-              level="info" if actual.get('psi_deg') is not None else "warn")
+        LAT.log_actual_tilt(L, actual, '横向稳定性')
 
     # =================================================================
     # 通用三角形横坡分级
     # =================================================================
-    def _generic_lateral(self, Fw, Hw, Fj):
-        p = self.p
+    def _triangle(self):
         points = {'A': self.A, 'B': self.B, 'C': self.C}
         counts = {'A': 2 * self.n1, 'B': self.n2, 'C': self.n2}
-        right = 'C' if self.C[1] >= self.B[1] else 'B'
-        left = 'B' if right == 'C' else 'C'
-        side = LAT.side_from_triangle(points, counts, right, left)
-        front_single = self.mode == MODE_3P_FRONT
-        kc = float(p.get('kc', 1.0))
-        cap = self.n2 * kc * float(p['Nmax_kN']) / 2.0 * 1000.0
-        limits = {'B': cap, 'C': cap}
-        beta0 = LAT.compute_beta0(p, side.b_eff_m, self.H)
-        return LAT.compute_grading(
-            p, points, counts, side, self.mg, self.H, self.xg, self.yg,
-            Fw, Hw, Fj, beta0=beta0, front_single=front_single,
-            overload_limits=limits)
+        right, left = ('C','B') if self.C[1] >= self.B[1] else ('B','C')
+        return points, counts, LAT.side_from_triangle(points, counts, right, left)
 
-    def _actual_tilt(self, Fw, Hw, Fj, main):
-        p = self.p
-        points = {'A': self.A, 'B': self.B, 'C': self.C}
-        counts = {'A': 2 * self.n1, 'B': self.n2, 'C': self.n2}
-        right = 'C' if self.C[1] >= self.B[1] else 'B'
-        left = 'B' if right == 'C' else 'C'
-        side = LAT.side_from_triangle(points, counts, right, left)
-        # Actual road longitudinal slope and braking load for the given condition.
-        gamma_tan = -float(p.get('tan_gamma_pct', 0.0)) / 100.0
+    def _generic_lateral(self, Fw, Hw, Fj):
+        points, counts, side = self._triangle()
+        cap = self.n2 * self.p['kc'] * self.p['Nmax_kN'] * 500
+        return LAT.compute_grading(
+            self.p, points, counts, side, self.mg, self.H, self.xg, self.yg,
+            Fw, Hw, Fj, beta0=self.beta0, front_single=self.mode == MODE_3P_FRONT,
+            overload_limits={'B': cap, 'C': cap})
+
+    def _actual_tilt(self, Fw, Hw, Fj):
+        points, _, side = self._triangle()
         rfn = LAT.triangle_reactions_fn(points, self.mg, self.H, self.xg, self.yg,
-                                        gamma_tan, Fj, Fw, Hw)
-        alpha_given = math.atan(float(p.get('tan_alpha_pct', 0.0)) / 100.0)
-        notes = []
-        def warn(message):
-            if message not in notes:
-                notes.append(message)
-        try:
-            reactions, b1, b2, total, iterations, residual = LAT.solve_actual_state(
-                alpha_given, rfn, lambda r: LAT.beta_from_reactions(r, side, p, warn=warn),
-                self.beta0)
-            return {
-                'alpha_deg': math.degrees(alpha_given),
-                'beta1_deg': math.degrees(b1), 'beta2_deg': math.degrees(b2),
-                'psi_deg': math.degrees(total), 'deck_tilt_deg': math.degrees(total - self.beta0),
-                'reactions_kN': {key: value / 1000.0 for key, value in reactions.items()},
-                'iterations': iterations, 'residual_deg': math.degrees(residual),
-                'notes': notes, 'state': '已按给定横坡迭代求解',
-            }
-        except ValueError as exc:
-            return {'alpha_deg': math.degrees(alpha_given), 'state': f'未求得：{exc}'}
+                                        -self.p['tan_gamma_pct']/100, Fj, Fw, Hw)
+        return LAT.actual_tilt(self.p, rfn, side, self.beta0, self._w)
 
     def _beta1_quiet(self, Rc_N):
         p = self.p

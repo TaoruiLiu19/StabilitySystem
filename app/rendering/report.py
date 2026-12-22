@@ -226,6 +226,19 @@ def build_report(params, out, drawings, *, route_figures=()):
     for advice in R['assessment']['advice']:
         _p(doc,advice,10)
     _project_sources(doc, case)
+    basis = R.get('calculation_basis')
+    if basis:
+        _h(doc, '计算版本与参数来源', 12)
+        _p(doc, f"求解器 {basis['solver_version']} · {basis['layout']} · "
+                f"横坡分级 {professional_text(basis['beta1_mode'])} · 评价边界 {professional_text(basis['eval_boundary'])}", 10)
+        values = {**basis['parameters'], 'beta1_mode': basis['beta1_mode'], 'eval_boundary': basis['eval_boundary']}
+        _p(doc, '本次系数　' + '，'.join(f'{k}={values[k]:g}' for k in ('k1','k2','kc')), 10)
+        if basis.get('original_k1') is not None:
+            _p(doc, f"原模型 k1={basis['original_k1']:g}，本次按 k1={values['k1']:g} 复算。", 10)
+        if basis['defaults']:
+            _p(doc, '采用缺省值　' + '，'.join(f'{k}={values[k]}' for k in basis['defaults']), 10)
+        if basis['curves']:
+            _p(doc, '实测曲线替代　' + '，'.join(f'{k} → {v}' for k,v in basis['curves'].items()), 10)
 
     if 'hydraulic' in R:
         _hydraulic_report(doc, params, out, drawings, route_figures)
@@ -258,7 +271,7 @@ def build_report(params, out, drawings, *, route_figures=()):
         ["一点轴数 n1", str(params["n1"]), "两点轴数 n2", str(params["n2"])],
         ["允许最大轴载 Nmax", f"{params['Nmax_kN']} kN",
          "单悬架轮胎数 q", str(int(params["q_tyre"]))],
-        ["轮胎斜率 Kp", f"{params['Kp_mm_per_kN']} mm/kN",
+        ["轮胎斜率 Kp", "采用实测曲线" if params['calibration'].get('tyre_curve') else f"{params['Kp_mm_per_kN']} mm/kN",
          "储能器", "开启" if params["acc_on"] else "关闭"],
         ["制动力矩 Mj", f"{params['Mj_kNm']} kN·m",
          "附着系数 μ", str(params["mu_road"])],
@@ -286,6 +299,7 @@ def build_report(params, out, drawings, *, route_figures=()):
 
     # 五、计算结果汇总
     _h(doc, "五、计算结果汇总")
+    tilt_basis = "允许状态" if R.get('lateral_beta_mode') == '严格口径' else "倾覆临界"
     _table(doc, [
         ["组合重心距稳定面高 H", f"{R['H_mm']:.1f} mm", "式(3-2)"],
         ["稳定线 ME", f"{R['ME_mm']:.1f} mm", "式(3-3)"],
@@ -293,8 +307,8 @@ def build_report(params, out, drawings, *, route_figures=()):
         ["制动惯性力 Fj", f"{R['Fj_kN']:.2f} kN", "式(3-16)"],
         ["侧向风力 Fw", f"{R['Fw_kN']:.2f} kN", "式(3-15)"],
         ["装载误差角 β0", f"{R['beta0_deg']:.2f}°", "式(3-21)"],
-        ["倾覆临界轮胎角 β1", f"{R['beta1_deg']:.2f}°", "式(3-12)"],
-        ["倾覆临界储能器角 β2", f"{R['beta2_deg']:.2f}°", "式(3-14)"],
+        [tilt_basis + "轮胎角 β1", f"{R['beta1_deg']:.2f}°", "式(3-12)"],
+        [tilt_basis + "储能器角 β2", f"{R['beta2_deg']:.2f}°", "式(3-14)"],
         ["倾覆允许横坡 αk1", f"{R['ak1_deg']:.2f}°", "式(3-25)"],
         ["超载允许横坡 αk2", f"{R['ak2_deg']:.2f}°" if R['lateral_overload_valid'] else "剩余反力为负，未采用", "式(3-29)"],
         ["允许横坡 αk", f"{R['ak_deg']:.2f}°", "式(3-30)"],
@@ -346,6 +360,11 @@ def _hydraulic_report(doc, params, out, drawings, route_figures):
         ['组合重心高出稳定面', f"{h['height_m']:.3f} m"],
         ['单悬架额定载荷', _rating_text(h)],
     ], header=['项目','输入或换算结果'])
+    grading = h.get('stability')
+    if grading and grading.get('directional_limits'):
+        limits = grading['directional_limits']
+        _p(doc, f"允许横坡　左侧 {limits['左']['ak_deg']:.4f}°，右侧 {limits['右']['ak_deg']:.4f}°。"
+                f"{grading['slope_direction_basis']}。", 10)
     _h(doc, '二、悬架编点')
     _table(doc, [[str(i), *('停用' if c=='-' else c for c in row)] for i,row in enumerate(layout.grid,1)],
            header=['从前端起轴线', *(f'纵列 {i}' for i in range(1,h['columns']+1))])

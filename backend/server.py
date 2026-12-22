@@ -4,6 +4,7 @@ import mimetypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+from config import K1
 from app.comparison import compare_models
 from app.paths import resource_root
 from app.route_table import parse_route_table, route_table_template
@@ -62,7 +63,10 @@ class Handler(BaseHTTPRequestHandler):
         if path not in files:
             self.send_error(404); return
         file = FRONTEND / files[path]
-        self.send_data(200, file.read_bytes(), (mimetypes.guess_type(file.name)[0] or 'text/plain') + '; charset=utf-8')
+        data = file.read_bytes()
+        if path == '/':
+            data = data.replace(b'__K1__', f'{K1:g}'.encode('ascii'))
+        self.send_data(200, data, (mimetypes.guess_type(file.name)[0] or 'text/plain') + '; charset=utf-8')
 
     def do_POST(self):
         from app.core.beam import convert_support_coordinates

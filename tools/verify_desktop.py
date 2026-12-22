@@ -133,6 +133,19 @@ class DesktopAcceptance:
             self.click(selector)
             self.wait_js(f"!!document.querySelector('[data-field={key}]')", f'清单未定位到 {key}')
 
+    @staticmethod
+    def cross_slope_reference(lesson_name):
+        from app.training import read_lessons
+        lesson = read_lessons(ROOT / 'examples')[lesson_name]
+        return next(row for row in lesson['checks'] if row['path'] == ['ak_deg'])
+
+    def check_cross_slope(self, lesson_name):
+        check = self.cross_slope_reference(lesson_name)
+        expected = f"{check['value']:.{check['digits']}f} {check['unit']}"
+        self.wait_js("!document.querySelector('#results-page').hidden && "
+                     "document.querySelector('#result [data-result-key=ak_deg] strong')?.textContent"
+                     f"==={json.dumps(expected)}", f"{lesson_name} 允许横坡与练习基准 {expected} 不一致")
+
     def check(self):
         import ezdxf
         from backend.review_archive import verify_review_archive
@@ -148,6 +161,10 @@ class DesktopAcceptance:
         self.check_issue('case_name')
         require(js("document.activeElement.id==='field-case_name'"),'清单未定位到项目名称')
         self.load_lesson('平板挂车 · 两点在前')
+        self.click('[data-page="7"]')
+        self.wait_js("document.querySelector('#field-k1')?.readOnly && document.querySelector('#field-k1').value==='3'", '倾覆系数未固定为 3')
+        self.click('[data-page="0"]')
+        self.wait_js("!!document.querySelector('#field-case_revision')", '未返回工程信息页')
         print('通过 · 免登录启动、空白录入拦截与算例载入', flush=True)
 
         if not js("document.querySelector('.case-documents').open"):
@@ -172,15 +189,18 @@ class DesktopAcceptance:
         self.click('#save')
         path = self.saved('.stab_model')
         data = json.loads(path.read_text(encoding='utf-8-sig'))
+        require(data['k1']==3,'保存的模型未采用 k1=3')
         require(data['training_case']=='例3-1_平板挂车_两点在前','验收模型缺少正确的案例标识')
         require(data['case_revision']=='QA-031 R1' and data['case_vehicle_source']=='练习车辆限值表 QA-01',
                 '保存的模型缺少方案版本或车辆资料出处')
         require(data['trailer_outline_enabled'] is True and float(data['trailer_outline_width_m'])==3.2,
                 '保存的模型缺少实测外廓尺寸')
         self.click('#calculate')
-        self.wait_js("!document.querySelector('#results-page').hidden && "
-                     "document.querySelector('#result').textContent.includes('4.22')",
-                     '结果页缺少算例的允许横坡')
+        self.check_cross_slope(data['training_case'])
+        self.click('#result-tab-process')
+        from config import SOLVER_VERSION
+        self.wait_js("document.querySelector('[data-calculation-basis]')?.textContent.includes("
+                     f"{json.dumps(SOLVER_VERSION)})", '计算过程缺少求解器版本')
         self.click('#result-tab-drawings')
         self.wait_js("!document.querySelector('#drawing-card').hidden && "
                      "document.querySelector('#drawing-image').naturalWidth>0",'编点图预览未生成')
@@ -202,9 +222,7 @@ class DesktopAcceptance:
         self.click('#open-model')
         self.wait_js("!document.querySelector('#input-page').hidden", '保存的工程无法通过桌面重新打开')
         self.click('#calculate')
-        self.wait_js("!document.querySelector('#results-page').hidden && "
-                     "document.querySelector('#result').textContent.includes('4.22')",
-                     '重新打开后未能复现算例结果')
+        self.check_cross_slope(data['training_case'])
         print('通过 · 保存、打开及重算', flush=True)
 
         self.load_lesson('三纵列 · 三回路')
@@ -228,16 +246,22 @@ class DesktopAcceptance:
 
         self.load_lesson('例 3-3 措施后 · 两点在前')
         self.click('#calculate')
-        self.wait_js("!document.querySelector('#results-page').hidden && "
-                     "document.querySelector('#practice-result-values').textContent.includes('1.04')",
-                     '未打开措施后方案的结果')
+        current = '例3-3措施后_两点在前_关闭储能器'
+        self.check_cross_slope(current)
         self.click('#result-tab-compare')
         self.model_path = ROOT/'examples'/'例3-3初算_一点在前_储能器开启.stab_model'
         original = self.model_path.read_bytes()
         project_status = js("document.querySelector('#project-file-status').textContent")
         self.click('#comparison-choose')
-        self.wait_js("document.querySelector('[data-comparison-metric=allowable_cross] td:last-child')?.textContent==='+2.48'",
+        after = self.cross_slope_reference(current)
+        before = self.cross_slope_reference(self.model_path.stem)
+        delta = after['value'] - before['value']
+        # Lesson values are rounded separately. The UI subtracts full precision.
+        tolerance = sum(.5 * 10**-row['digits'] for row in (after, before)) + 1e-9
+        self.wait_js("!!document.querySelector('[data-comparison-metric=allowable_cross] td:last-child')",
                      '方案对比未显示允许横坡的变化量')
+        shown = js("document.querySelector('[data-comparison-metric=allowable_cross] td:last-child').textContent")
+        require(abs(float(shown)-delta) <= tolerance, '允许横坡变化量与两份练习基准不符')
         require(js("[...document.querySelectorAll('[data-comparison-metric=cross_check] td')].slice(0,2)"
                    ".every(cell=>cell.textContent==='不满足')"), '方案对比没有分别保留横坡判定')
         require(js("document.querySelector('#project-file-status').textContent")==project_status,
@@ -245,7 +269,7 @@ class DesktopAcceptance:
         self.click('#comparison-export')
         with self.saved('-方案对比.csv').open(encoding='utf-8-sig',newline='') as handle:
             comparison = next(row for row in csv.reader(handle) if len(row)>7 and row[1]=='允许横坡角')
-        require(abs(float(comparison[7])-2.48)<.02 and self.model_path.read_bytes()==original,
+        require(abs(float(comparison[7])-delta)<=tolerance and self.model_path.read_bytes()==original,
                 '对比表存在计算偏差，或改变了基准文件')
         print('通过 · 选择基准、比较教材算例、保存对比表', flush=True)
 

@@ -15,38 +15,25 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / 'dist' / '稳行绿色版'
 EXE_NAME = '稳行稳定性工作台.exe'
 
-# Top-level python sources and packages that must be importable at runtime.
-PY_FILES = ['config.py', 'desktop.py']
-PY_PACKAGES = ['app', 'backend']
-# Static assets resolved relative to the resource root (see app/paths.py).
-ASSET_DIRS = ['frontend', 'examples', 'docs']
-# Files that must exist after assembly (relative to the green folder).
-CRITICAL = [
-    EXE_NAME,
-    'resources/config.py',
-    'resources/app/paths.py',
-    'resources/app/service.py',
-    'resources/backend/server.py',
-    'resources/frontend/index.html',
-    'resources/frontend/app.js',
-    'resources/frontend/docs.js',
-    'resources/frontend/style.css',
-]
-
-
-def ignore_pycache(directory, names):
-    return {n for n in names if n in ('__pycache__', '.pytest_cache', 'preview', 'output')
-            or n.endswith('.pyc')}
+# Keep the same source set as backend.review_archive._engine_digest.
+def runtime_files():
+    for name in ('config.py', 'app/service.py', 'examples/lessons.json',
+                 'frontend/index.html', 'frontend/app.js', 'frontend/docs.js', 'frontend/style.css'):
+        yield Path(name)
+    for pattern in ('app/core/*.py', 'examples/*.stab_model', 'docs/images/fig*.png'):
+        for source in sorted(ROOT.glob(pattern)):
+            yield source.relative_to(ROOT)
 
 
 def clean():
@@ -58,25 +45,19 @@ def clean():
 
 def run_pyinstaller() -> int:
     print('[2/3] PyInstaller onedir 构建…')
-    cmd = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean',
-           '--distpath', str(DIST.parent), '--workpath', str(ROOT / 'build'),
-           str(ROOT / 'StabilitySystem.spec')]
-    print('      ' + ' '.join(cmd))
-    return subprocess.run(cmd, cwd=ROOT).returncode
+    with TemporaryDirectory(prefix='wenxing-build-') as work:
+        cmd = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean',
+               '--distpath', str(DIST.parent), '--workpath', work,
+               str(ROOT / 'StabilitySystem.spec')]
+        return subprocess.run(cmd, cwd=ROOT).returncode
 
 
 def assemble_resources():
     print('[3/3] 组装 resources/（源码 + 静态资源）…')
     res = DIST / 'resources'
-    res.mkdir(parents=True, exist_ok=True)
-    for name in PY_FILES:
-        shutil.copy2(ROOT / name, res / name)
-    for pkg in PY_PACKAGES:
-        shutil.copytree(ROOT / pkg, res / pkg, ignore=ignore_pycache, dirs_exist_ok=True)
-    for folder in ASSET_DIRS:
-        src = ROOT / folder
-        if src.is_dir():
-            shutil.copytree(src, res / folder, ignore=ignore_pycache, dirs_exist_ok=True)
+    for path in runtime_files():
+        (res / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / path, res / path)
     # A small README placed at the top level of the green folder.
     readme = DIST / '使用说明.txt'
     readme.write_text(
@@ -99,7 +80,8 @@ def assemble_resources():
 
 def verify() -> bool:
     print('校验绿色目录完整性…')
-    missing = [p for p in CRITICAL if not (DIST / p).is_file()]
+    required = [DIST / EXE_NAME, *(DIST / 'resources' / p for p in runtime_files())]
+    missing = [p for p in required if not p.is_file()]
     internal = DIST / '_internal'
     ok = True
     if missing:
@@ -116,6 +98,9 @@ def verify() -> bool:
     if len(models) < 1:
         ok = False
         print('  无内置算例')
+    if ok:
+        print('  运行打包程序自检，复算算例并导出和核验复核包…', flush=True)
+        ok = subprocess.run([str(DIST / EXE_NAME), '--self-test'], cwd=DIST, timeout=180).returncode == 0
     print('  校验结果:', '通过' if ok else '失败')
     return ok
 
@@ -142,7 +127,12 @@ def main() -> int:
     assemble_resources()
     if not verify():
         return 1
-    print(f'\n完成：{DIST}')
+    target = DIST.with_suffix('.zip')
+    with ZipFile(target, 'w', ZIP_DEFLATED, compresslevel=9) as archive:
+        for path in sorted(DIST.rglob('*')):
+            if path.is_file():
+                archive.write(path, path.relative_to(DIST.parent))
+    print(f'\n完成：{DIST}，压缩包 {target.stat().st_size/2**20:.2f} MiB')
     return 0
 
 

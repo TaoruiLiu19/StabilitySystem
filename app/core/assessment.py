@@ -79,7 +79,7 @@ def assessment(p, r, warnings):
                 detail += f"；低侧 {low['slope_low_side']}"
             if heavy:
                 detail += f"，承载最大回路 {heavy}"
-            add('lateral', '横坡附加倾斜分级', detail, bool(st.get('lateral_ok')))
+            add('lateral', '横坡附加倾斜分级', detail, bool(st.get('lateral_ok')) and actual.get('psi_deg') is not None)
         for case in h['failure_cases']:
             state = case['state']
             ok_state = state in ('剩余三点静载满足', '剩余回路静载满足')
@@ -101,7 +101,10 @@ def assessment(p, r, warnings):
         cross = f"给定 {p['tan_alpha_pct']:+.2f}%（{angle:+.2f}°），允许 {r['ak_deg']:.2f}°"
         if p['tan_alpha_pct']<0:
             cross = f"给定 {p['tan_alpha_pct']:g}%，按幅值 {angle:.2f}°，允许 {r['ak_deg']:.2f}°"
-        add('cross','给定横坡',cross,r['lateral_ok'])
+        actual = r.get('actual_lateral') or {}
+        if actual.get('psi_deg') is None:
+            cross += ' · ' + actual.get('state', '实际倾角未求得')
+        add('cross','给定横坡',cross,r['lateral_ok'] and actual.get('psi_deg') is not None)
         units = r['initial_unit_kN']
         add('initial','水平单悬架静载','车货合计 · '+'，'.join(f'{k} {v:.2f}' for k,v in units.items())+
             f" kN，限值 {r['initial_limit_kN']:g} kN",r['initial_ok'])

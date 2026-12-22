@@ -12,6 +12,7 @@ function professionalText(value: unknown): string {
  for(const [previous,current] of [["风力作用高度超过教材查表范围，估算沿用最高档，请复核输入风力。","侧风作用点高度超出历史参考系数表范围。估算沿用表内最高一档，请另行核实设计侧风。"],["两方案的支承求解方法或教材计算口径不同，结果分别列示。","两方案的支承求解方法或计算口径不同，结果分别列示。"],["按教材风级估算","按风级系数估算"],["教材标准三点","标准三点支承"],["教材稳定性等级","参考横向稳定性等级"],["教材几何稳定角","参考方法几何稳定角"],["教材塌点校核","参考方法塌点校核"],["教材线性模型","参考线性模型"],["教材横向分级","参考方法的横向分级"],["教材横向指标","参考方法的横向分级指标"],["教材分级下限","参考方法的横向分级下限"],["教材计算口径","参考计算口径"],["原书口径","历史参考口径"],["原书表","参考资料表"],["教材表","参考资料表"],["原程序","历史软件"],["旧软件","历史软件"],["原书","参考资料"],["教材","参考资料"]])display=display.split(previous).join(current);
  return display;
 }
+const FIXED_K1=Number(document.documentElement.dataset.k1);
 const fields: Group[] = [
  {title:'工程信息',desc:'填写项目名称和编制信息。',fields:[['case_name','项目名称','text'],['case_section','运输路段','text'],['case_date','编制日期','date'],['case_author','编制人','text']]},
  {title:'货物参数',desc:'按货物资料填写尺寸、质量和重心。',fields:[['m1_t','货物质量','t'],['cargo_L','货物长度','m'],['cargo_W','货物宽度','m'],['cargo_H','货物高度 / 直径','m'],['hg_m','货物重心高出车板','m','从车板上表面到货物重心的垂直距离'],['shape','货物截面形状','select',['矩形（箱体、变压器等）','圆形截面（化工反应器、油罐等）']]]},
@@ -172,7 +173,7 @@ const legacyProjectKeys=['case_name','case_section','case_date','case_author','m
 function todayISO(): string { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
 // 新建模型只预置"结构性"选项，工程数值一律留空，避免误用示例数值直接计算。
 function blankModel(): Model {
-  return {format: MODEL_FORMAT, schema_version: MODEL_VERSION, case_date: todayISO(),
+  return {format: MODEL_FORMAT, schema_version: MODEL_VERSION, case_date: todayISO(), k1: FIXED_K1,
     column_count: '2纵列', mode: '三点·一点在前两点在后', shape: '矩形（箱体、变压器等）',
     manual: false, beam_enabled: false, acc_on: false,
     beta1_mode: '严格口径', eval_boundary: '原书口径'};
@@ -181,6 +182,9 @@ function blankModel(): Model {
 // 读入模型后补齐结构性默认值：旧模型可能没有 manual / beam_enabled / acc_on 等键。
 function normalizeModel(input: Model): Model {
   const m: Model = {...input};
+  if(String(m.k1??'').trim()==='')m.k1=FIXED_K1;
+  if(!['string','number'].includes(typeof m.k1)||!Number.isFinite(Number(m.k1))||Number(m.k1)<1)
+    throw new Error('原模型的 k1 无效，请检查模型文件。');
  for(const key of ['manual','beam_enabled','acc_on','collapse_enabled','route_loads_enabled','trailer_outline_enabled']) if(typeof m[key]!=='boolean') m[key]=m[key]==='true';
  if(!m.route_wind_mode)m.route_wind_mode=windMethods[0];
   if(!m.column_count) m.column_count='2纵列';
@@ -538,7 +542,7 @@ function adhesionReferenceHTML(): string {
   +`<p>参考值不是规范限值：正式校核应取项目实测或经核定的路面资料，并核对轮胎规格、磨损和干湿状态。未实测时留空（当前工况）或填「-」（路段表），软件只显示附着需求并列为待核。</p></details>`;
 }
 function fieldHTML([key,label,type,extra,help]: Field): string {
-  const readOnly=!explicitLayout()&&(key==='n2'||key==='yg_mm');
+  const readOnly=key==='k1'||(!explicitLayout()&&(key==='n2'||key==='yg_mm'));
   let value=model[key]??(key==='column_count'?'2纵列':key==='beam_enabled'?false:'');
   if(readOnly&&key==='n2')extra='由总轴数减一点组轴数。';
   if(readOnly&&key==='yg_mm'){
@@ -553,9 +557,12 @@ function fieldHTML([key,label,type,extra,help]: Field): string {
   if(type==='route-section-list')return routeSectionsHTML(label);
   if(type==='beam-zones')return beamZonesHTML(label);
   if(!explicitLayout()&&['tan_alpha_pct','tan_gamma_pct'].includes(key))extra='标准三点按双向最不利幅值核对，正负同值。';
-  if(key==='k1')extra='输入不小于 1 的安全系数；倾覆安全系数按原大件系统 [n] 取 3。';
+  if(key==='k1'){
+   extra=(Number(value)===FIXED_K1?'':'原模型 k1='+value+'，')+'计算和保存均固定采用 '+FIXED_K1+'。';
+   value=FIXED_K1;
+  }
   if(key==='k2')extra='输入不小于 1 的安全系数。';
-  if(key==='beta1_mode')help='严格口径按控制横坡下的反力差与变形差迭代。历史参考口径沿用临界反力取值，仅供对照；可在「轮胎与储能器」中录入实测曲线。';
+  if(key==='beta1_mode')help='严格口径按允许状态的两侧位移差计算，并反算复核平衡解。历史参考口径沿用临界反力取值，仅供对照；可在「轮胎与储能器」中录入实测曲线。';
   if(key==='yg_mm' && explicitLayout())extra='以两侧最外纵列中心的中线为零，向右为正。';
   if(key==='mu_road'||key==='route_adhesion')extra='按实际路面和干湿/冰雪状态填写；正式校核取实测或经核定的资料。未实测可留空（或填「-」），软件只显示附着需求并列为待核。';
   let input=type==='select'?`<select id="field-${key}" data-key="${key}">${!(extra as string[]).includes(String(value))?'<option value="">请选择</option>':''}${(extra as string[]).map(v=>`<option value="${esc(v)}" ${String(v)===String(value)?'selected':''}>${esc(professionalText(v))}</option>`).join('')}</select>`:type==='bool'?`<select id="field-${key}" data-key="${key}">${typeof value!=='boolean'?'<option value="">请选择</option>':''}<option value="true" ${value===true?'selected':''}>启用</option><option value="false" ${value!==true?'selected':''}>关闭</option></select>`:`<input id="field-${key}" data-key="${key}" type="${type==='text'||type==='date'?type:'number'}" ${type!=='text'&&type!=='date'?'step="any"':''} value="${esc(value)}" ${readOnly?'readonly':''}>`;
@@ -1461,7 +1468,7 @@ function checkOpenedProject(data:any):Model {
  return data;
 }
 async function saveModel(saveAs=false):Promise<boolean>{
- const snapshot={...calculationInput(structuredClone(model)),format:MODEL_FORMAT,schema_version:MODEL_VERSION,saved_at:new Date().toISOString()};
+ const snapshot={...calculationInput(structuredClone(model)),k1:FIXED_K1,format:MODEL_FORMAT,schema_version:MODEL_VERSION,saved_at:new Date().toISOString()};
  if(axleCountPending)alignLayoutRows(snapshot);
  const api=desktopProjects(), observed=editVersion;
  if(!api){
@@ -1472,7 +1479,7 @@ async function saveModel(saveAs=false):Promise<boolean>{
  const file=await api.save_project(snapshot,saveAs);
  if(!file)return false;
  projectLocation=file;
- if(observed===editVersion)changed=false;
+ if(observed===editVersion){model.k1=FIXED_K1;changed=false;}
  paintProjectState();
  if(!changed)await clearActiveRecovery();
  return !changed;
@@ -1761,7 +1768,7 @@ function openResultPanel(panel: ResultPanel, drawing?: DrawingSelection & {kind:
  if(panel==='drawings')requestAnimationFrame(fitDrawingArea);
  if(panel==='drawings'&&(firstVisit||drawing))void showDrawing(drawing?.kind??'support',resultModel,drawingToken,drawing);
  if(panel==='engineering'&&firstVisit)renderEngineering(resultModel,revision,result.results.structural);
- if(panel==='process'&&firstVisit)renderProcess(result.steps);
+ if(panel==='process'&&firstVisit)renderProcess(result.steps,result.results.calculation_basis);
  window.scrollTo(0,0);
  activeTab.focus({preventScroll:true});
 }
@@ -1775,150 +1782,6 @@ $('#result-tabs').addEventListener('keydown',(event:KeyboardEvent)=>{
  const index=offset?(current+offset+tabs.length)%tabs.length:event.key==='Home'?0:tabs.length-1;
  openResultPanel(tabs[index].dataset.resultTab as ResultPanel);
 });
-type ComparisonReference={name:string;model:Model};
-type ComparisonValue=number|string|null;
-type ComparisonRow={key:string;label:string;unit:string;digits:number;baseline:ComparisonValue;current:ComparisonValue;
- baseline_note:string;current_note:string;delta:number|null};
-type ComparisonResult={baseline_name:string;current_name:string;notices:string[];groups:{title:string;rows:ComparisonRow[]}[]};
-const comparisonChoose=document.querySelector<HTMLButtonElement>('#comparison-choose')!;
-const comparisonExample=document.querySelector<HTMLSelectElement>('#comparison-example')!;
-const comparisonFile=document.querySelector<HTMLInputElement>('#comparison-file')!;
-const comparisonExport=document.querySelector<HTMLButtonElement>('#comparison-export')!;
-const comparisonContent=document.querySelector<HTMLElement>('#comparison-content')!;
-const comparisonStatus=document.querySelector<HTMLElement>('#comparison-status')!;
-let comparisonRequest=0;
-let comparisonResult:ComparisonResult|null=null;
-let comparisonLabels={baseline:'',current:''};
-
-function setComparisonStatus(message='',error=false){
- comparisonStatus.textContent=message;
- comparisonStatus.classList.toggle('error',error);
-}
-function setComparisonBusy(busy:boolean){
- comparisonChoose.disabled=comparisonExample.disabled=comparisonExport.disabled=busy;
-}
-function clearComparison(){
- comparisonRequest++;
- comparisonResult=null;
- comparisonContent.replaceChildren();
- comparisonExample.value='';
- comparisonExport.hidden=true;
- setComparisonBusy(false);
- setComparisonStatus();
-}
-function comparisonRating(value:ComparisonValue):ComparisonValue{
- return value==='不满足'?'不合格':value==='待核'?'待核定':value==='满足'?'合格':value;
-}
-function comparisonLabel(row:ComparisonRow){
- return row.key==='failed'?'不合格项目':row.key==='pending'?'待核定项目':row.label;
-}
-function formatComparison(value:ComparisonValue,digits:number,signed=false){
- if(value===null)return '—';
- if(typeof value==='string')return esc(professionalText(value));
- const rounded=Number(value.toFixed(digits));
- return (signed&&rounded>0?'+':'')+rounded.toFixed(digits);
-}
-function exampleProjectName(value:string):string{
- return value==='教材例4-1 · 四托架与纵梁加强'?'算例 4-1 · 四托架与纵梁加强':value;
-}
-function comparisonPracticeTitle(input:Model):string {
- return examples.find(example=>example.name===input.training_case)?.lesson?.title||'';
-}
-function renderComparison(data:ComparisonResult,labels:{baseline:string;current:string}){
- const plan=(side:'baseline'|'current',heading:string)=>{
-  const name=side==='baseline'?data.baseline_name:data.current_name;
-  const label=labels[side];
-  return `<div><small>${heading}</small><strong>${esc(name)}</strong>${label&&label!==name?`<small>${esc(label)}</small>`:''}</div>`;
- };
- const groups=data.groups.map(group=>{
-  const rows=group.rows.map(row=>{
-   const cell=(side:'baseline'|'current')=>{
-    const value=row[side];
-    const fail=value==='不满足'||value==='支承范围外'||value==='超过额定载荷'||value==='回路卸载并超载';
-    return `<td${fail?' class="comparison-failure"':''}>${formatComparison(row.key==='verdict'?comparisonRating(value):value,row.digits)}${row[`${side}_note`]?`<small class="comparison-cell-note">${esc(row[`${side}_note`])}</small>`:''}</td>`;
-   };
-   return `<tr data-comparison-metric="${esc(row.key)}"><th scope="row">${esc(comparisonLabel(row))}${row.unit?` / ${esc(row.unit)}`:''}</th>${cell('baseline')}${cell('current')}<td>${formatComparison(row.delta,row.digits,true)}</td></tr>`;
-  });
-  return `<div class="comparison-table-wrap"><table class="comparison-table"><caption>${esc(group.title)}</caption><thead><tr><th scope="col">项目</th><th scope="col">基准</th><th scope="col">当前</th><th scope="col">变化</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
- });
- comparisonContent.innerHTML=`<div class="comparison-plans">${plan('baseline','基准方案')}${plan('current','当前方案')}</div>
-  <p class="comparison-explanation">变化量为当前值减基准值，百分数之差按百分点读取。横线表示该项无有效结果或无可比差值。</p>
-  ${data.notices.map(message=>`<p class="comparison-notice">${esc(message)}</p>`).join('')}${groups.join('')}`;
-}
-async function chooseComparison(load:()=>Promise<ComparisonReference|null>){
- if(!resultModel||comparisonChoose.disabled)return;
- const snapshot=resultModel, calculation=revision, request=++comparisonRequest;
- const active=()=>request===comparisonRequest&&revision===calculation;
- const source=comparisonPracticeTitle(snapshot)||projectLocation?.name||'';
- const label=[source,changed?'含未保存修改':''].filter(Boolean).join(' · ');
- setComparisonBusy(true);
- setComparisonStatus();
- try{
-  const reference=await load();
-  if(!reference||!active())return;
-  setComparisonStatus('正在复算基准方案…');
-  const response=await fetch('/api/compare',{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({baseline:reference.model,current:snapshot})});
-  const data=await response.json();
-  if(!active())return;
-  if(!response.ok)throw Error(friendlyError(data.error||'无法比较这两份方案。'));
-  const displayName=(name:string,input:Model)=>name==='示例'?comparisonPracticeTitle(input)||name:name;
-  comparisonResult={...data,baseline_name:displayName(data.baseline_name,reference.model),
-   current_name:displayName(data.current_name,snapshot)};
-  comparisonLabels={baseline:reference.name,current:label};
-  renderComparison(comparisonResult,comparisonLabels);
-  comparisonExport.hidden=false;
-  setComparisonStatus();
- }catch(error){
-  if(active())setComparisonStatus(error instanceof TypeError?'无法连接计算服务，请重试。':String(error.message||error),true);
- }finally{
-  if(active())setComparisonBusy(false);
- }
-}
-comparisonChoose.onclick=()=>{
- const api=desktopProjects();
- if(!api?.choose_reference_model){comparisonFile.click();return}
- void chooseComparison(async()=>{
-  const selected=await api.choose_reference_model();
-  if(selected&&'error' in selected)throw Error(selected.error);
-  return selected as ComparisonReference|null;
- });
-};
-comparisonFile.onchange=()=>{
- const file=comparisonFile.files?.[0];
- comparisonFile.value='';
- if(file)void chooseComparison(async()=>({name:file.name,model:JSON.parse((await file.text()).replace(/^\ufeff/,''))}));
-};
-comparisonExample.onchange=()=>{
- const example=examples.find(item=>item.name===comparisonExample.value);
- comparisonExample.value='';
- if(example)void chooseComparison(async()=>({name:example.lesson?.title||example.name,model:example.model}));
-};
-comparisonExport.onclick=async()=>{
- if(!comparisonResult||comparisonExport.disabled)return;
- const compared=comparisonResult, request=comparisonRequest;
- const csvValue=(value:ComparisonValue)=>{
-  if(value===null)return '';
-  if(typeof value==='number')return String(value);
-  const literal=/^[\s\u0000-\u001f]*[=+\-@＝＋－＠]/.test(value)||/^[\t\r\n]/.test(value)?"'"+value:value;
-  return '"'+literal.replace(/"/g,'""')+'"';
- };
- const rows:ComparisonValue[][]=[['基准方案',compared.baseline_name,comparisonLabels.baseline],
-  ['当前方案',compared.current_name,comparisonLabels.current],['变化量为当前值减基准值，百分数之差按百分点读取。'],
-  ...compared.notices.map(message=>[message]),['分组','项目','单位','基准','基准工况','当前','当前工况','变化']];
- for(const group of compared.groups)for(const row of group.rows)
-  rows.push([group.title,comparisonLabel(row),row.unit,row.key==='verdict'?comparisonRating(row.baseline):row.baseline,row.baseline_note,row.key==='verdict'?comparisonRating(row.current):row.current,row.current_note,row.delta]);
- setComparisonBusy(true);
- try{
-  const blob=new Blob(['\ufeff',rows.map(row=>row.map(csvValue).join(',')).join('\r\n')+'\r\n'],{type:'text/csv;charset=utf-8'});
-  const status=await saveExport(blob,projectFileStem(resultModel)+'-方案对比.csv');
-  if(request===comparisonRequest)setComparisonStatus(status);
- }catch(error){
-  if(request===comparisonRequest)setComparisonStatus('导出失败，'+String(error.message||error),true);
- }finally{
-  if(request===comparisonRequest)setComparisonBusy(false);
- }
-};
 async function run(){
  const button=$('#calculate');
  if(button.disabled)return;
@@ -1986,7 +1849,7 @@ function showResult(){
  renderPracticeResult(r);
  if(r.hydraulic){showHydraulicResult(r);return}
  const state=assessmentStyle(r.assessment.state);
- let metric=(label,key,unit)=>`<div class="metric">${label}<strong>${typeof r[key]==='number'?r[key].toFixed(2):'—'} ${unit}</strong></div>`;setVerdict(r.assessment);$('#result').innerHTML=`${assessmentHTML(r.assessment)}<div class="result-level ${state}"><small>稳定性评价</small><br><strong>${esc(r.level==='不足'?'稳定性不足':(r.level||'—')+' 级')}</strong><p>${esc(professionalText(r.level_desc))}</p></div>${r.lateral_ok===false?'<div class="warnings"><strong>当前道路横坡未满足计算条件，请检查运输条件并复核方案。</strong></div>':''}<div class="metrics">${metric('允许横坡','ak_deg','°')}${metric('允许横倾角','psik_deg','°')}${metric('给定横坡下实际ψ','actual_psi_deg','°')}${metric('β1','beta1_deg','°')}${metric('β2','beta2_deg','°')}${metric('组合重心高度','H_mm','mm')}${metric('几何稳定角','phi_deg','°')}${metric('塌点临界重心高度','Hp_mm','mm')}${metric('塌点后倾斜角','theta_deg','°')}</div>${r.beta_calibration_note?`<p class="axle-load-note">横坡倾角标定：${esc(professionalText(r.beta_calibration_note))}（口径：${esc(professionalText(r.lateral_beta_mode||'—'))}）</p>`:''}${r.actual_lateral?`<p class="axle-load-note">给定横坡下：α=${r.actual_lateral.alpha_deg?.toFixed(3)??'—'}°，β1=${r.actual_lateral.beta1_deg?.toFixed(3)??'—'}°，β2=${r.actual_lateral.beta2_deg?.toFixed(3)??'—'}°，ψ实际=${r.actual_lateral.psi_deg?.toFixed(3)??'—'}°，实际车板倾角（不含β0）=${r.actual_lateral.deck_tilt_deg?.toFixed(3)??'—'}°</p>`:''}<div class="collapse-result ${r.collapse_ok===true?'ok':'warn'}"><strong>塌点校核：${r.collapse_ok===true?'满足':r.collapse_ok===false?'不满足':'无法判定'}</strong><span>按 C 回路外端第 ${r.collapse_axle} 轴右侧限位假设计算。</span></div>${result.warnings.length?`<div class="warnings"><strong>计算提示</strong><ul>${result.warnings.map(w=>`<li>${esc(friendlyError(w).replace(/β1/g,'轮胎变形角').replace(/β2/g,'储能器倾斜角'))}</li>`).join('')}</ul></div>`:''}${beamOverview(r.structural)}<div class="result-advice">${(r.level_advice||[]).length?`<strong>控制建议</strong><ul>${r.level_advice.map(a=>`<li>${esc(professionalText(a))}</li>`).join('')}</ul>`:''}</div><div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`;$('#export-result').onclick=saveCalculationData;document.querySelectorAll<HTMLButtonElement>('#result [data-export]').forEach(b=>b.onclick=()=>exportFile(b))}
+ let metric=(label,key,unit)=>`<div class="metric" data-result-key="${esc(key)}">${label}<strong>${typeof r[key]==='number'?r[key].toFixed(2):'—'} ${unit}</strong></div>`;setVerdict(r.assessment);$('#result').innerHTML=`${assessmentHTML(r.assessment)}<div class="result-level ${state}"><small>稳定性评价</small><br><strong>${esc(r.level==='不足'?'稳定性不足':(r.level||'—')+' 级')}</strong><p>${esc(professionalText(r.level_desc))}</p></div>${r.lateral_ok===false?'<div class="warnings"><strong>当前道路横坡未满足计算条件，请检查运输条件并复核方案。</strong></div>':''}<div class="metrics">${metric('允许横坡','ak_deg','°')}${metric('允许横倾角','psik_deg','°')}${metric('给定横坡下实际ψ','actual_psi_deg','°')}${metric('β1','beta1_deg','°')}${metric('β2','beta2_deg','°')}${metric('组合重心高度','H_mm','mm')}${metric('几何稳定角','phi_deg','°')}${metric('塌点临界重心高度','Hp_mm','mm')}${metric('塌点后倾斜角','theta_deg','°')}</div>${r.beta_calibration_note?`<p class="axle-load-note">横坡倾角标定：${esc(professionalText(r.beta_calibration_note))}（口径：${esc(professionalText(r.lateral_beta_mode||'—'))}）</p>`:''}${r.actual_lateral?`<p class="axle-load-note">给定横坡下：α=${r.actual_lateral.alpha_deg?.toFixed(3)??'—'}°，β1=${r.actual_lateral.beta1_deg?.toFixed(3)??'—'}°，β2=${r.actual_lateral.beta2_deg?.toFixed(3)??'—'}°，ψ实际=${r.actual_lateral.psi_deg?.toFixed(3)??'—'}°，实际车板倾角（不含β0）=${r.actual_lateral.deck_tilt_deg?.toFixed(3)??'—'}°</p>`:''}<div class="collapse-result ${r.collapse_ok===true?'ok':'warn'}"><strong>塌点校核：${r.collapse_ok===true?'满足':r.collapse_ok===false?'不满足':'无法判定'}</strong><span>按 C 回路外端第 ${r.collapse_axle} 轴右侧限位假设计算。</span></div>${result.warnings.length?`<div class="warnings"><strong>计算提示</strong><ul>${result.warnings.map(w=>`<li>${esc(friendlyError(w).replace(/β1/g,'轮胎变形角').replace(/β2/g,'储能器倾斜角'))}</li>`).join('')}</ul></div>`:''}${beamOverview(r.structural)}<div class="result-advice">${(r.level_advice||[]).length?`<strong>控制建议</strong><ul>${r.level_advice.map(a=>`<li>${esc(professionalText(a))}</li>`).join('')}</ul>`:''}</div><div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`;$('#export-result').onclick=saveCalculationData;document.querySelectorAll<HTMLButtonElement>('#result [data-export]').forEach(b=>b.onclick=()=>exportFile(b))}
 function supportTable(supports: any[]): string {
  if(!supports?.length)return '';
  return `<div class="support-table"><table><caption>货物托架反力</caption><thead><tr><th scope="col">托架</th><th scope="col">距前端 / m</th><th scope="col">反力 / kN</th><th scope="col">间隙 / mm</th><th scope="col">状态</th></tr></thead><tbody>${supports.map((s,i)=>`<tr><th scope="row">${i+1}</th><td>${s.x_m.toFixed(3)}</td><td>${s.force_kN.toFixed(2)}</td><td>${s.gap_mm.toFixed(3)}</td><td>${s.force_kN>1e-6?'承载':s.gap_mm>1e-6?'脱空':'零载'}</td></tr>`).join('')}</tbody></table></div>`;
@@ -2001,6 +1864,8 @@ function hydraulicStabilityPanel(h:any): string {
  const low=g.low_side||{};
  const side=g.side||{};
  const fmt=(v:any,n=2)=>typeof v==='number'?v.toFixed(n):'—';
+ const limits=g.directional_limits;
+ const directions=limits?['左','右'].map(key=>key+'坡 '+fmt(limits[key].ak_deg,4)+'°').join('，')+'。'+esc(g.slope_direction_basis):'';
  const psiActual=typeof a.psi_deg==='number'?`${a.psi_deg.toFixed(3)}°`:(a.state||'未求得');
  const loaded=(low.loaded_circuits||[]).map((x:any)=>`${esc(x.group)} ${fmt(x.force_kN,1)} kN（${(x.share*100).toFixed(1)}%）`).join('、');
  const cal=(g.calibration&&g.calibration.notes||[]).join('；');
@@ -2015,9 +1880,10 @@ function hydraulicStabilityPanel(h:any): string {
    <div class="metric">给定横坡下实际 ψ实际<strong>${psiActual}</strong></div>
    <div class="metric">实际车板倾角（不含β0）<strong>${typeof a.deck_tilt_deg==='number'?a.deck_tilt_deg.toFixed(3)+'°':'—'}</strong></div>
    <div class="metric">β1 / β2<strong>${fmt(g.beta1_deg)}° / ${fmt(g.beta2_deg)}°</strong></div>
-   <div class="metric">β0 装载误差角<strong>${fmt(g.beta0_deg)}°</strong></div>
+   <div class="metric">实际 β0 装载误差角<strong>${fmt(a.beta0_deg)}°</strong></div>
   </div>
-  <p class="axle-load-note">等效左右受力点：左 ${esc(JSON.stringify(side.left_point_m||[]))} m（${fmt(side.left_count,0)} 架），右 ${esc(JSON.stringify(side.right_point_m||[]))} m（${fmt(side.right_count,0)} 架），等效 b=${fmt(side.b_eff_mm,1)} mm；${esc(g.slope_direction_basis||'')}</p>
+  <p class="axle-load-note">${directions}</p>
+  <p class="axle-load-note">等效左右受力点：左 ${esc(JSON.stringify(side.left_point_m||[]))} m（${fmt(side.left_count,0)} 架），右 ${esc(JSON.stringify(side.right_point_m||[]))} m（${fmt(side.right_count,0)} 架），等效 b=${fmt(side.b_eff_mm,1)} mm</p>
   ${g.triangle_points_m?`<p class="axle-load-note">回路合力点 / 支承三角形：${Object.entries(g.triangle_points_m).map(([k,p]:any)=>`${esc(k)}(${Number(p[0]).toFixed(3)}, ${Number(p[1]).toFixed(3)}) m`).join('；')}</p>`:''}
   <p class="axle-load-note">几何低侧：${esc(low.slope_low_side||'—')}；实际重载侧：${esc(low.acting_low_side||'—')}；承载最大回路：${esc(low.heaviest_circuit||'—')}${loaded?`；反力排序：${loaded}`:''}</p>
   <p class="axle-load-note">${esc(low.rule||'')}</p>
@@ -2532,11 +2398,6 @@ function clearDrawings(){
   $('#process-card').hidden=true;
   $('#process-content').replaceChildren();
   $('#drawing-export-status').textContent='';
-}
-function renderProcess(steps: any[]){
-  const groups: Record<string, any[]> = {};
-  for(const step of steps){const name=step.block || '其他'; (groups[name] ||= []).push(step)}
-  $('#process-content').innerHTML=Object.entries(groups).map(([name,items],i)=>`<details class="process-group" ${i===0?'open':''}><summary>${esc(professionalText(name))} <span>（${items.length} 项）</span></summary><div class="process-list">${items.map(s=>`<div class="process-step"><strong>${esc(professionalText(plainTitle(s.title)))}</strong>${s.formula?`<div class="process-row"><span>计算公式</span><span>${esc(professionalText(s.formula))}</span></div>`:''}${s.substituted?`<div class="process-row"><span>数值代入</span><span>${esc(professionalText(s.substituted))}</span></div>`:''}${s.value!==null?`<div class="process-row value"><span>计算结果</span><span>${esc(s.value)} ${esc(s.unit)}</span></div>`:''}${s.note?`<div class="process-row"><span>说明</span><span>${esc(professionalText(s.note))}</span></div>`:''}</div>`).join('')}</div></details>`).join('');
 }
 function resetView(){drawingScale=1;drawingX=0;drawingY=0;applyView()}
 function applyView(){ $('#drawing-image').style.transform=`translate(${drawingX}px,${drawingY}px) scale(${drawingScale})` }

@@ -153,6 +153,8 @@ def verify_review_archive(path):
         # Compare JSON representations so ordered coordinate tuples from the solver match archived arrays.
         differences = [label for key, label in sections.items() if
                        json.dumps(recalculated[key], sort_keys=True) != json.dumps(archived.get(key), sort_keys=True)]
+        if 'calculation_basis' in manifest and manifest['calculation_basis'] != recalculated['results']['calculation_basis']:
+            differences.append('计算版本与参数来源')
         if manifest.get('project') != params['case']:
             differences.append('项目资料')
         output.update(replay='different' if differences else 'match', differences=differences)
@@ -201,6 +203,7 @@ def export_review_archive(model, params, out, render):
         'project': params['case'],
         'exported_at_utc': datetime.now(timezone.utc).isoformat(timespec='seconds'),
         'engine_sha256': _engine_digest(),
+        'calculation_basis': out['results']['calculation_basis'],
         'files': {name: {'bytes': len(data), 'sha256': sha256(data).hexdigest()} for name, data in files.items()},
     }
     result = BytesIO()

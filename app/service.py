@@ -10,9 +10,15 @@ from app.core.route_sections import parse_route_sections
 from app.core.suspension_rating import parse_suspension_ratings
 from app.core import calibration as CAL
 from app.project_file import check_project
-from config import TABLE_3_2_MU_S, TABLE_3_4_WIND, TERRAIN_DESC
+from config import APP_VERSION, SOLVER_VERSION, K1, TABLE_3_2_MU_S, TABLE_3_4_WIND, TERRAIN_DESC
 
-NUMBERS = 'm1_t cargo_L cargo_W cargo_H hg_m m2_t d_m H2_m H0_m a_m b_m Nmax_kN D_mm hyd_c hyd_lambda dmin_m s_tyre_m q_tyre Kp_mm_per_kN tyre_rated_kN p0_MPa V0_L i_acc Mj_kNm mu_road r_m tan_gamma_pct tan_alpha_pct eps_pct k1 k2 kc xg_mm yg_mm'.split()
+NUMBERS = 'm1_t cargo_L cargo_W cargo_H hg_m m2_t d_m H2_m H0_m a_m b_m Nmax_kN dmin_m s_tyre_m Mj_kNm mu_road r_m tan_gamma_pct tan_alpha_pct xg_mm yg_mm'.split()
+# Standard layouts require these values. Explicit layouts also accept old files
+# without grading inputs and record exactly which defaults were used.
+GRADING_DEFAULTS = {'eps_pct': 20.0, 'k1': K1, 'k2': 1.0, 'kc': 1.15,
+                    'q_tyre': 4, 'Kp_mm_per_kN': 1.25, 'tyre_rated_kN': 45.0}
+SWITCH_DEFAULTS = {'beta1_mode': '严格口径', 'eval_boundary': '原书口径'}
+ACCUMULATOR_FIELDS = ('p0_MPa', 'V0_L', 'D_mm', 'hyd_c', 'hyd_lambda', 'i_acc')
 INTEGERS = 'n n1 n2'.split()
 NONPOSITIVE_ALLOWED = set('H0_m hyd_c s_tyre_m tan_gamma_pct tan_alpha_pct eps_pct xg_mm yg_mm'.split())
 STANDARD_MODES = ('三点·一点在前两点在后', '三点·两点在前一点在后')
@@ -100,22 +106,81 @@ def _trailer_outline(model, axles, pitch, track):
     return outline
 
 
+def _wind_level(raw):
+    try:
+        level = float(str(raw).strip().removesuffix('级'))
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError('风力等级无效') from None
+    if level not in TABLE_3_4_WIND:
+        raise ValueError('风力等级不在支持范围内')
+    return int(level)
+
+
+def _grading_parameters(model, *, explicit):
+    enabled = model.get('acc_on', False if explicit else None)
+    if not isinstance(enabled, bool):
+        raise ValueError('储能器开关 acc_on 必须为布尔值')
+    switches = {key: model.get(key, default) for key, default in SWITCH_DEFAULTS.items()}
+    if any(value not in ('原书口径', '严格口径') for value in switches.values()):
+        raise ValueError('计算口径无效')
+    p = dict(acc_on=enabled, switches=switches, calibration=CAL.parse_calibration(model))
+    defaults = [key for key in (*SWITCH_DEFAULTS, 'acc_on') if key not in model]
+    for key in (*GRADING_DEFAULTS, *(ACCUMULATOR_FIELDS if enabled else ())):
+        raw = model.get(key)
+        if raw in (None, ''):
+            if key in CURVE_REPLACES and _has_curve(model, CURVE_REPLACES[key][0]):
+                p[key] = CURVE_REPLACES[key][1]
+                continue
+            if key == 'k1' or (explicit and key in GRADING_DEFAULTS):
+                raw = GRADING_DEFAULTS[key]
+                defaults.append(key)
+        try:
+            if isinstance(raw, bool):
+                raise ValueError
+            value = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f'{key}：请填写有效数字') from None
+        invalid_sign = value < 0 if key == 'eps_pct' else value <= 0 and key != 'hyd_c'
+        if not math.isfinite(value) or invalid_sign:
+            raise ValueError(f'{key}：数值无效')
+        if key in ('k1', 'k2') and value < 1:
+            raise ValueError('倾覆安全系数和悬架超载安全系数不得小于 1')
+        if key == 'k1' and value != K1:
+            p['original_k1'] = value
+            value = K1
+        if key in ('q_tyre', 'i_acc'):
+            if not value.is_integer():
+                raise ValueError(f'{key}：必须为正整数')
+            value = int(value)
+        p[key] = value
+    p['defaulted_keys'] = defaults
+    return p
+
+
+def _calculation_basis(p):
+    values = {key: p[key] for key in (*GRADING_DEFAULTS, 'acc_on', *ACCUMULATOR_FIELDS) if key in p}
+    # Omit scalar placeholders when the solver uses a measured curve instead.
+    curves = {key: curve for key, (curve, _) in CURVE_REPLACES.items()
+              if key in values and p['calibration'].get(curve)}
+    for key in curves:
+        del values[key]
+    return dict(app_version=APP_VERSION, solver_version=SOLVER_VERSION,
+                layout='逐悬架' if 'hydraulic_layout' in p else '标准三点',
+                **p['switches'], parameters=values, defaults=p['defaulted_keys'], curves=curves,
+                original_k1=p.get('original_k1'))
+
+
 def parse_model(model):
     columns = _explicit_columns(model)
     if columns is not None:
         return parse_hydraulic_model(model, columns)
-    p = {}
+    p = _grading_parameters(model, explicit=False)
     for key in NUMBERS + INTEGERS:
-        if model.get('acc_on') is False and key in ('D_mm','hyd_c','hyd_lambda','p0_MPa','V0_L','i_acc'):
-            continue
         try:
             if isinstance(model[key],bool):
                 raise ValueError
             value = float(model[key])
-        except (KeyError, TypeError, ValueError):
-            if key in CURVE_REPLACES and _has_curve(model, CURVE_REPLACES[key][0]):
-                p[key] = CURVE_REPLACES[key][1]
-                continue
+        except (KeyError, TypeError, ValueError, OverflowError):
             raise ValueError(f'{key}: 请填写有效数字') from None
         if not math.isfinite(value) or (key not in NONPOSITIVE_ALLOWED and value <= 0):
             raise ValueError(f'{key}: 数值必须有限且符合正数要求')
@@ -124,13 +189,9 @@ def parse_model(model):
         p[key] = int(value) if key in INTEGERS else value
     if p['n1'] + p['n2'] != p['n']:
         raise ValueError('编点轴数 n1 + n2 必须等于总轴数 n')
-    if min(p['k1'],p['k2']) < 1:
-        raise ValueError('倾覆安全系数和悬架超载安全系数不得小于 1')
     if p['yg_mm'] != 0:
         raise ValueError('当前计算模型未计入横向重心偏移，yg 必须为 0')
-    if any(not p[k].is_integer() for k in ('q_tyre', 'i_acc') if k in p):
-        raise ValueError('单悬架轮胎数和共用储能器悬架数必须为整数')
-    for key in ('mode', 'shape', 'terrain', 'acc_on'):
+    for key in ('mode', 'shape', 'terrain'):
         if key not in model:
             raise ValueError(f'{key}: 缺少参数')
         p[key] = model[key]
@@ -138,25 +199,16 @@ def parse_model(model):
         raise ValueError('目前仅支持两种三点支承；四点支承与长货车组尚未完成验证')
     if p['shape'] not in TABLE_3_2_MU_S or p['terrain'] not in TERRAIN_DESC:
         raise ValueError('货物截面形状或地面粗糙度类别无效')
-    if not isinstance(p['acc_on'], bool) or not isinstance(model.get('manual', False), bool):
-        raise ValueError('储能器和手工编点必须为布尔值')
+    if not isinstance(model.get('manual', False), bool):
+        raise ValueError('手工编点必须为布尔值')
     if p['H0_m'] < 0 or p['s_tyre_m'] < 0 or p['eps_pct'] < 0:
         raise ValueError('稳定面高度、轮胎下沉量和装载误差不能为负数')
     if (p['m1_t'] * (p['d_m'] + p['hg_m']) + p['m2_t'] * p['H2_m']) / (p['m1_t'] + p['m2_t']) <= p['H0_m']:
         raise ValueError('组合重心必须高于稳定面，请检查高度参数')
-    try:
-        p['wind_level'] = int(str(model['wind_level']).replace('级', ''))
-    except (KeyError, ValueError, TypeError):
-        raise ValueError('风力等级无效') from None
-    if p['wind_level'] not in TABLE_3_4_WIND:
-        raise ValueError('风力等级不在支持范围内')
+    p['wind_level'] = _wind_level(model.get('wind_level'))
     p['manual_points'] = _manual_support_points(model, p['b_m']) if model.get('manual') else None
-    p['switches'] = {'beta1_mode': model.get('beta1_mode', '严格口径'), 'eval_boundary': model.get('eval_boundary', '原书口径')}
-    if any(v not in ('原书口径', '严格口径') for v in p['switches'].values()):
-        raise ValueError('计算口径无效')
     p['trailer_outline_mm'] = _trailer_outline(model, p['n'], p['a_m'], p['b_m'])
     p['case'] = _case_metadata(model)
-    p['calibration'] = CAL.parse_calibration(model)
     return p
 
 def _hydraulic_number(model, key, label):
@@ -275,67 +327,18 @@ def parse_hydraulic_model(model, columns):
     p['mechanical_stops'] = parse_mechanical_stops(model,p['hydraulic_layout'])
     p['route_loads'] = parse_route_loads(model, p['H0_m'])
     p['route_sections'] = parse_route_sections(model,p['route_loads'],p['H0_m'])
-    # Optional stability-grading parameters for explicit layouts.  Old models
-    # without these fields retain textbook-common defaults so they still run.
-    defaults = {'eps_pct': 20.0, 'k1': 3.0, 'k2': 1.0, 'kc': 1.15}
-    for key, fallback in defaults.items():
-        raw = model.get(key, fallback)
-        try:
-            if isinstance(raw, bool) or raw is None or raw == '':
-                raise ValueError
-            value = float(raw)
-        except (TypeError, ValueError):
-            raise ValueError(f'{key}：请填写有效数字') from None
-        if not math.isfinite(value) or value < 0 or (key in ('k1','k2') and value < 1):
-            raise ValueError(f'{key}：数值无效')
-        p[key] = value
-    beta_mode = model.get('beta1_mode', '严格口径')
-    eval_mode = model.get('eval_boundary', '原书口径')
-    if beta_mode not in ('原书口径', '严格口径') or eval_mode not in ('原书口径', '严格口径'):
-        raise ValueError('计算口径无效')
-    p['switches'] = {'beta1_mode': beta_mode, 'eval_boundary': eval_mode}
-    p['calibration'] = CAL.parse_calibration(model)
-    # Tyre/accumulator characteristics used by beta1/beta2 in grading.
-    p.setdefault('q_tyre', 4)
-    p.setdefault('Kp_mm_per_kN', 1.25)
-    p.setdefault('tyre_rated_kN', 45.0)
-    p['acc_on'] = bool(model.get('acc_on', False))
-    if p['acc_on']:
-        needed = {'p0_MPa': '气囊初内压', 'V0_L': '储能器容积', 'D_mm': '液压缸柱塞直径',
-                  'hyd_c': '油压常数项', 'hyd_lambda': '油压系数', 'i_acc': '共用储能器悬架数'}
-        for key, label in needed.items():
-            raw = model.get(key)
-            if raw is None or raw == '' or isinstance(raw, bool):
-                if key in CURVE_REPLACES and _has_curve(model, CURVE_REPLACES[key][0]):
-                    p[key] = CURVE_REPLACES[key][1]
-                    continue
-                raise ValueError(f'{label}：启用储能器参与横坡分级时请填写')
-            try:
-                value = float(raw)
-            except (TypeError, ValueError):
-                raise ValueError(f'{label}：请填写有效数字') from None
-            if not math.isfinite(value) or (key != 'hyd_c' and value <= 0):
-                raise ValueError(f'{label}：请填写有效数值')
-            p[key] = int(value) if key == 'i_acc' else value
-    # Optional environment inputs for explicit grading.
-    for key in ('q_tyre', 'Kp_mm_per_kN', 'tyre_rated_kN'):
-        if model.get(key) not in (None, ''):
-            raw = model[key]
-            try:
-                if isinstance(raw, bool): raise ValueError
-                value = float(raw)
-            except (TypeError, ValueError):
-                raise ValueError(f'{key}：请填写有效数字') from None
-            if not math.isfinite(value) or value <= 0:
-                raise ValueError(f'{key}：须为正数')
-            p[key] = int(value) if key == 'q_tyre' else value
-    optional_text = ('shape',)
-    for key in optional_text:
-        if isinstance(model.get(key), str) and model[key].strip():
-            p[key] = model[key].strip()
+    p.update(_grading_parameters(model, explicit=True))
+    if model.get('wind_level') not in (None, ''):
+        p['wind_level'] = _wind_level(model['wind_level'])
+    for key, choices in (('shape', TABLE_3_2_MU_S), ('terrain', TERRAIN_DESC)):
+        raw = model.get(key)
+        if raw not in (None, ''):
+            if not isinstance(raw, str) or raw.strip() not in choices:
+                raise ValueError('货物截面形状或地面粗糙度类别无效')
+            p[key] = raw.strip()
     optional_numbers = {
         'cargo_L': '货物长度', 'cargo_W': '货物宽度', 'cargo_H': '货物高度',
-        'wind_level': '风力等级', 'Mj_kNm': '车轮制动力矩', 'r_m': '车轮动力半径',
+        'Mj_kNm': '车轮制动力矩', 'r_m': '车轮动力半径',
         'mu_road': '道路附着系数',
     }
     for key, label in optional_numbers.items():
@@ -344,14 +347,12 @@ def parse_hydraulic_model(model, columns):
             continue
         try:
             if isinstance(raw, bool): raise ValueError
-            value = float(str(raw).replace('级', '')) if key == 'wind_level' else float(raw)
+            value = float(raw)
         except (TypeError, ValueError):
             raise ValueError(f'{label}：请填写有效数字') from None
         if not math.isfinite(value) or value <= 0:
             raise ValueError(f'{label}：须为正数')
-        p[key] = int(value) if key == 'wind_level' else value
-    if isinstance(model.get('terrain'), str) and model['terrain'].strip():
-        p['terrain'] = model['terrain'].strip()
+        p[key] = value
     p['_grading_enabled'] = True
     p['case'] = _case_metadata(model)
     return p
@@ -368,7 +369,10 @@ def calculate_raw(model):
         out['results']['structural'] = calculate_beam(p, model, out['steps'])
     from app.core.assessment import assessment
     r = out['results']
+    r['calculation_basis'] = _calculation_basis(p)
     r['assessment'] = assessment(p,r,out['warns'])
+    if 'original_k1' in p:
+        out['warns'].append(f"原模型 k1={p['original_k1']:g}，本次统一按 k1={K1:g} 复算。")
     if 'level' in r:
         r['level_advice'] = r['assessment']['advice']
     return p, out
