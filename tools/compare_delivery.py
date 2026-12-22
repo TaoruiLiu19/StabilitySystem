@@ -49,16 +49,32 @@ def _tags(data):
     lines = data.splitlines()
     # Retain every section, including units, layers, blocks, text and dimensions.
     variable = b''
+    entity = section = handle = key = b''
+    metadata_handles = set()
     for i in range(0, len(lines), 2):
         code, value = int(lines[i]), lines[i+1]
         if code == 9:
             variable = value
         elif code == 0:
             variable = b''
+            entity, handle, key = value, b'', b''
+            if entity == b'ENDSEC':
+                section = b''
+        elif entity == b'SECTION' and code == 2:
+            section = value
+        elif section == b'OBJECTS':
+            if entity == b'DICTIONARY':
+                if code == 3:
+                    key = value
+                elif code in (350, 360) and key in (b'CREATED_BY_EZDXF', b'WRITTEN_BY_EZDXF'):
+                    metadata_handles.add(value)
+            elif entity == b'DICTIONARYVAR' and code == 5:
+                handle = value
         if variable in (b'$TDCREATE', b'$TDUCREATE', b'$TDUPDATE', b'$TDUUPDATE',
                         b'$FINGERPRINTGUID', b'$VERSIONGUID') and code != 9:
             value = b'METADATA'
-        if code == 1 and re.fullmatch(rb'\d+\.\d+\.\d+ @ \d{4}-\d\d-\d\dT[\d:.+Z-]+', value):
+        if (code == 1 and handle in metadata_handles
+                and re.fullmatch(rb'\d+\.\d+\.\d+ @ \d{4}-\d\d-\d\dT[\d:.+Z-]+', value)):
             value = value.split(b' @ ')[0]
         yield code, value
 
