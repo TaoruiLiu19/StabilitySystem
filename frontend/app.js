@@ -1206,10 +1206,7 @@ function normalizeModel(input) {
         m.circuit_count = '6回路';
         m.explicit_layout = true;
     }
-    if (!m.mode)
-        m.mode = '三点·一点在前两点在后';
-    if (!m.shape)
-        m.shape = '矩形（箱体、变压器等）';
+    // Only blankModel supplies initial choices. An imported shape can enable wind loading.
     syncDerivedStandard(m);
     return m;
 }
@@ -1397,6 +1394,8 @@ function fieldProblem(field) {
     }
     if (type === 'bool')
         return typeof value === 'boolean' ? '' : '请选择';
+    if (key === 'shape' && explicitLayout() && (value == null || value === ''))
+        return '';
     if (type === 'select') {
         return field[3].includes(String(value)) ? '' : '请选择';
     }

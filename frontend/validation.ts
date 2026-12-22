@@ -116,6 +116,7 @@ function fieldProblem(field: Field): string {
    }
  }
  if(type==='bool') return typeof value==='boolean'?'':'请选择';
+ if(key==='shape'&&explicitLayout()&&(value==null||value===''))return '';
  if(type==='select'){return (field[3] as string[]).includes(String(value))?'':'请选择'}
  if(type==='text'||type==='date') return String(value??'').trim()||!isRequired(field)?'':'请填写';
  if(value===undefined||value===null||String(value).trim()==='') return isRequired(field)?'请填写':'';

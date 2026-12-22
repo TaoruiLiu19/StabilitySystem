@@ -226,6 +226,39 @@ class BrowserInputs(unittest.TestCase):
         self.assertEqual(self.page.evaluate('editor.model.case_name'), 'Legacy draft')
         self.assertTrue(self.page.evaluate('editor.changed'))
 
+    def test_review_roundtrip_matches_solver(self):
+        from backend.export import render
+        from backend.review_archive import verify_review_archive
+        self.connect_files()
+        complete = dict(load('三纵列_三回路'), terrain='A', wind_level='8级',
+                        cargo_L='20', cargo_H='6', cargo_W='4')
+        for missing in ('shape','wind_level','terrain','cargo_L','cargo_H'):
+            with self.subTest(missing=missing):
+                model = {k:v for k,v in complete.items() if k!=missing}
+                expected = calculate(model)
+                if missing=='shape':
+                    archive = self.a.parent/'original.zip'
+                    archive.write_bytes(render(model,'review_zip'))
+                    review = verify_review_archive(archive)
+                    self.assertEqual(review['replay'],'match')
+                    self.page.evaluate("""r=>{
+                        window.pywebview.api.verify_review=async()=>r;openReviewVerify()
+                    }""", review)
+                    self.page.click('#review-verify-choose')
+                    self.page.click('#review-verify-open')
+                    self.page.wait_for_function('!editor.projectBusy')
+                else:
+                    self.page.evaluate('m=>displayProject(m,null)',model)
+                actual, sent, saved = self.page.evaluate("""async ()=>{
+                    await run();
+                    return [editor.result?.results,editor.resultModel,ProjectSnapshots.forSave(editor.model,false)]
+                }""")
+                self.assertIsNotNone(actual)
+                self.assertEqual(actual['ak_deg'],expected['results']['ak_deg'])
+                self.assertEqual(actual['assessment']['state'],expected['results']['assessment']['state'])
+                self.assertEqual(calculate(sent),expected)
+                self.assertEqual(calculate(saved),expected)
+
     def test_invalid_values(self):
         for key, value in [('k1', []), ('k1', '  '), ('k1', '0x2'), ('k1', False),
                            ('acc_on', 1), ('beam_enabled', 1), ('manual', 'false'),

@@ -99,8 +99,7 @@ function normalizeModel(input: Model): Model {
   if(!m.circuit_count)m.circuit_count=m.twin_trailer_enabled?'6回路':'3回路';
   if(['3','4','6'].includes(String(m.circuit_count)))m.circuit_count=m.circuit_count+'回路';
   if(m.twin_trailer_enabled){m.column_count='4纵列';m.circuit_count='6回路';m.explicit_layout=true;}
-  if(!m.mode) m.mode='三点·一点在前两点在后';
-  if(!m.shape) m.shape='矩形（箱体、变压器等）';
+  // Only blankModel supplies initial choices. An imported shape can enable wind loading.
   syncDerivedStandard(m);
   return m;
 }
