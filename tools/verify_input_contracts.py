@@ -394,6 +394,48 @@ class BrowserInputs(unittest.TestCase):
                 self.assertEqual(reopened['k1'],3)
                 self.assertEqual(calculate(reopened),calculate(dict(raw,k1=3)))
 
+    def test_compound_fields_show_effective_numbers(self):
+        for text in ('+200','200.',' 200 ','２００','2_00'):
+            with self.subTest(text=text):
+                raw = dict(load('三纵列_三回路'),suspension_limit_kN=80,
+                           circuit_suspension_limits_kN={g:text for g in 'ABC'})
+                self.assert_compound_input(raw,{'[data-circuit-rating]':['200']*3})
+        stops = load('四纵列_分位置')
+        stops['circuit_springs']['A'].update(stiffness_kN_mm='+20',rest_offset_mm='2.')
+        stops['collapse_stop_properties'][0].update(limit_kN=' 25 ',stiffness_kN_mm='+24')
+        stops['collapse_stop_grid'][0][1]='１３６'
+        self.assert_compound_input(stops,{
+            '[data-spring="A"]':['20','2'],
+            '[data-stop-property-row="0"][data-stop-property-key="limit_kN"]':['25'],
+            '[data-stop-property-row="0"][data-stop-property-key="stiffness_kN_mm"]':['24'],
+            '[data-stop-station="0"][data-column="1"]':['136']})
+        beam = load('四托架_两段')
+        beam['beam_reinforcements'][0].update(start_m='+7',end_m='14.',added_ei_kNm2='1_102_900')
+        self.assert_compound_input(beam,{'[data-beam-zone="0"]':['7','14','1102900']})
+        route = load('三纵列_多路段')
+        route['route_sections'][1]['cross_pct']='５'
+        self.assert_compound_input(route,{'#route-1-cross_pct':['5']})
+
+    def assert_compound_input(self, raw, expected):
+        result = calculate(raw)
+        values, sent, saved = self.page.evaluate("""async ([m,selectors])=>{
+            displayProject(m,null);
+            const values={};
+            for(const i of availablePages()){
+                openInputPage(i);
+                for(const s of selectors){
+                    const nodes=[...document.querySelectorAll(s)];
+                    if(nodes.length)values[s]=nodes.map(el=>el.value);
+                }
+            }
+            await run();
+            return [values,editor.resultModel,prepareProject(ProjectSnapshots.forSave(editor.model,false))];
+        }""",[raw,list(expected)])
+        self.assertEqual(values,expected)
+        self.assertIsNotNone(sent)
+        self.assertEqual(calculate(sent),result)
+        self.assertEqual(calculate(saved),calculate(dict(raw,k1=3)))
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive

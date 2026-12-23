@@ -85,14 +85,33 @@ function importedDecimal(value:unknown):string|number|undefined{
   return decimal.replace(/^\+/,'').replace(/\.(?=e|$)/i,'');
 }
 
-// Only scalar number inputs need HTML number syntax. Keep identifiers, dates,
-// curve text and compound table values in their original representation.
+// Only transform declared numeric cells. Preserve names, curve text, inherited
+// values and application-specific markers such as "-" in the stop grid.
 const nonNumericControls=new Set(['text','date','bool','select','grid','stop-grid','stop-properties',
  'springs','circuit-ratings','route-section-list','beam-zones']);
 const scalarFields=fields.flatMap(group=>group.fields.filter(([, ,type])=>!nonNumericControls.has(type)));
-function prepareScalarFields(m:Model){
- for(const [key] of scalarFields){
-  if(typeof m[key]==='string')m[key]=importedDecimal(m[key])??m[key];
+function prepareCells(row:Model,keys:string[]){
+ if(!row||typeof row!=='object')return;
+ for(const key of keys){
+  if(typeof row[key]==='string')row[key]=importedDecimal(row[key])??row[key];
+ }
+}
+function prepareNumericFields(m:Model){
+ prepareCells(m,scalarFields.map(([key])=>key));
+ prepareCells(m,['beam_reinforcement_front_m','beam_reinforcement_rear_m','beam_reinforcement_ei']);
+ prepareCells(m.circuit_suspension_limits_kN,[...'ABCDEF']);
+ for(const group of 'ABCDEF')prepareCells(m.circuit_springs?.[group],['stiffness_kN_mm','rest_offset_mm']);
+ if(Array.isArray(m.collapse_stop_grid)){
+  for(const row of m.collapse_stop_grid)if(Array.isArray(row))prepareCells(row,Object.keys(row));
+ }
+ if(Array.isArray(m.collapse_stop_properties)){
+  for(const row of m.collapse_stop_properties)prepareCells(row,['limit_kN','stiffness_kN_mm']);
+ }
+ if(Array.isArray(m.beam_reinforcements)){
+  for(const row of m.beam_reinforcements)prepareCells(row,beamZoneFields.map(([key])=>key));
+ }
+ if(Array.isArray(m.route_sections)){
+  for(const row of m.route_sections)prepareCells(row,routeSectionFields.map(([key])=>key));
  }
  for(const key of ['wind_level','route_wind_level']){
   const value=m[key];
@@ -105,8 +124,8 @@ function prepareScalarFields(m:Model){
 }
 
 function normalizeModel(input: Model): Model {
-  const m: Model = {...input};
-  prepareScalarFields(m);
+  const m: Model = structuredClone(input);
+  prepareNumericFields(m);
   // Leave missing values on the wire so the solver records their source.
   if(m.k1!=null && m.k1!==''){
     const decimal=importedDecimal(m.k1);
