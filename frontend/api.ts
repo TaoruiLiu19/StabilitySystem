@@ -7,7 +7,10 @@ namespace WorkbenchApi {
     if(value&&typeof value==='object')Object.values(value).forEach(checkNumbers);
   }
   export async function readProject(file:File):Promise<Model> {
-    const text=await file.text();
+    const bytes=await file.arrayBuffer();
+    let text:string;
+    try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}
+    catch{throw Error('文件无法读取为 UTF-8 JSON 模型')}
     const model=JSON.parse(text);
     checkNumbers(model);
     // Parse the validated JSON a second time only if a strict count is numeric.

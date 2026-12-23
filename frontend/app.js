@@ -11,7 +11,14 @@ var WorkbenchApi;
     }
     WorkbenchApi.checkNumbers = checkNumbers;
     async function readProject(file) {
-        const text = await file.text();
+        const bytes = await file.arrayBuffer();
+        let text;
+        try {
+            text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        }
+        catch {
+            throw Error('文件无法读取为 UTF-8 JSON 模型');
+        }
         const model = JSON.parse(text);
         checkNumbers(model);
         // Parse the validated JSON a second time only if a strict count is numeric.

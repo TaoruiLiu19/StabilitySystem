@@ -189,6 +189,19 @@ class BrowserInputs(unittest.TestCase):
             self.assertEqual(calculate(saved),calculate(dict(raw,k1=3,circuit_suspension_limits_kN={})))
 
 
+    def test_invalid_utf8(self):
+        from app.project_file import decode_project
+        self.connect_files()
+        data=json.dumps(dict(load('例3-1'),case_name='BROKEN')).encode()
+        bad=data.replace(b'BROKEN',b'a\xffb')
+        with self.assertRaises(ValueError):
+            decode_project(bad)
+        for payload,expected in [(bad,'A'),(b'\xef\xbb\xbf'+data,'BROKEN')]:
+            self.page.set_input_files('#file',dict(name='model.json',mimeType='application/json',buffer=payload))
+            self.page.wait_for_function('!editor.projectBusy')
+            self.assertEqual(self.page.evaluate('editor.model.case_name'),expected)
+
+
     def connect_files(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
