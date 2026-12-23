@@ -532,6 +532,27 @@ class BrowserInputs(unittest.TestCase):
         self.assertEqual(self.page.evaluate('editor.model.case_name'),'large',
                          self.page.locator('#project-file-status').inner_text())
 
+    def test_comparison_file_numeric_tokens(self):
+        self.page.evaluate("async m=>{displayProject(m,null);await run()}",load('例3-1'))
+        self.assertTrue(self.page.evaluate("!!editor.resultModel"))
+        for legacy in (False,True):
+            # Exercise the fallback for browsers without JSON.parse source context.
+            if legacy:
+                self.page.evaluate("""()=>{const parse=JSON.parse;
+                  JSON.parse=(s,fn)=>fn?parse(s,function(k,v){return fn.call(this,k,v)}):parse(s)}""")
+            for source in ('2','2.0','2e0'):
+                res=self.page.evaluate("""async s=>{
+                  const file=new File(['{"case_name":"old","column_count":'+s+'}'],'old.json');
+                  try{return (await WorkbenchApi.readProject(file)).case_name}
+                  catch(e){return e.message}
+                }""",source)
+                self.assertEqual(res,'old' if source=='2' else '悬架纵列数须为 2、3 或 4')
+            self.page.evaluate('setComparisonStatus()')
+            payload=b'{"column_count":2,"circuit_count":3.0}'
+            self.page.set_input_files('#comparison-file',dict(name='bad.json',mimeType='application/json',buffer=payload))
+            self.page.wait_for_function("document.querySelector('#comparison-status').textContent.includes('回路数须为')")
+            self.assertEqual(self.page.evaluate('editor.changed'),False)
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive
