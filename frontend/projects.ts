@@ -39,6 +39,7 @@ function scheduleRecovery(){
    const draft=recoverySnapshot();
    const response=await api.write_recovery(draft.model,draft.page,draft.source_name);
    if(response?.error)throw Error(response.error);
+   sessionStorage.removeItem(reloadDraftKey);
   },'无法保存自动草稿，请手动保存模型。');
  },500);
 }
@@ -53,6 +54,7 @@ function clearActiveRecovery(){
  return queueRecovery(async()=>{
   const response=await api.clear_recovery();
   if(response?.error)throw Error(response.error);
+  sessionStorage.removeItem(reloadDraftKey);
  },'无法清理上次的自动草稿。');
 }
 function checkOpenedProject(data:Model):Model {

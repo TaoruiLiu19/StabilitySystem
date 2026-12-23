@@ -212,6 +212,46 @@ class DesktopAcceptance:
         self.wait_js('!editor.projectBusy && !editor.changed','验收工程未清空')
         print('通过 · WebView2 关闭期间继续编辑会取消关闭并保存草稿',flush=True)
 
+    def check_failed_handoff(self):
+        from tools.verify_delivery import require
+        js = self.window.evaluate_js
+        drafts = self.folder/'recovery'
+        self.fill('#field-case_name','safe copy')
+        self.wait_for(lambda:any(json.loads(p.read_bytes())['model']['case_name']=='safe copy'
+                                 for p in drafts.glob('*.json')), '原始草稿未落盘')
+        original, = drafts.glob('*.json')
+        before = original.read_bytes()
+        with patch.object(self.api._recovery,'checkpoint',side_effect=PermissionError('handoff failed')) as fail:
+            js("""window.beforeFailure=true;
+                const field=document.querySelector('#field-case_name');
+                field.value='latest edit';field.dispatchEvent(new Event('input',{bubbles:true}));
+                setTimeout(()=>location.reload(),0);true""")
+            self.wait_for(lambda:fail.called,'没有触发移交故障')
+            self.wait_js("!window.beforeFailure && !!window.pywebview?.api && bridgeConnected && "
+                         "!!document.querySelector('#project-file-status').textContent",'移交异常没有反馈')
+        require(js("editor.changed && editor.model.case_name==='latest edit' && !editor.projectLocation"),
+                '移交写入失败后最新输入没有作为未保存工程接管')
+        with patch.object(self.api,'_answer_close') as decision:
+            self.api._on_closing()
+            self.wait_js('projectDialog.open','未提示保存最新修改')
+            self.click('#project-unsaved button[value=keep]')
+            self.wait_for(lambda:decision.called,'没有收到取消关闭回执')
+            decision.assert_called_once_with(False)
+        self.api._answer_close(False)
+        require(original.read_bytes()==before,'移交失败破坏旧草稿')
+        self.click('#save')
+        self.wait_js('!editor.changed && !editor.projectBusy','移交失败后的手动保存未完成')
+        require(self.model_path and json.loads(self.model_path.read_bytes())['case_name']=='latest edit',
+                '最新工程没有保存')
+        require(original.read_bytes()==before and js('!sessionStorage.getItem(reloadDraftKey)'),
+                '保存后旧稿丢失或存在重复暂存')
+        self.api._recovery.discard(original.stem)
+        self.click('#new-model')
+        self.wait_js('!editor.projectBusy && !editor.projectLocation','未解除移交测试绑定')
+        self.model_path = None
+        self.files.clear()
+        print('通过 · WebView2 移交失败保留旧稿，最新编辑可取消关闭并另存',flush=True)
+
     def check_dirty_reload(self):
         from tools.verify_delivery import require
         js = self.window.evaluate_js
@@ -279,6 +319,7 @@ class DesktopAcceptance:
         self.check_dirty_reload()
         self.check_close_edit()
         self.check_restore_lifecycle()
+        self.check_failed_handoff()
         if '--reload-only' in sys.argv:
             return
         self.click('#next')

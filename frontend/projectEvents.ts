@@ -96,12 +96,21 @@ const reloadDraftKey='wenxing.pending-reload';
  return allowed;
 };
 async function attachDocument(api:ProjectBridge){
- // The old document cannot await a bridge promise during unload. Only retire
- // its recovery owner once the native bridge has persisted the last edits.
  const pending=sessionStorage.getItem(reloadDraftKey);
  if(!pending)return api.project_ui_ready();
- await api.project_ui_ready(JSON.parse(pending));
- sessionStorage.removeItem(reloadDraftKey);
+ const draft=JSON.parse(pending);
+ await editor.projectAction(async()=>{
+  document.body.inert=true;
+  try{
+   await api.project_ui_ready(draft);
+   sessionStorage.removeItem(reloadDraftKey);
+  }catch{
+   // This is the previous editor snapshot, possibly still incomplete.
+   // Keep the handoff until a checkpoint, explicit save or discard succeeds.
+   installProject(checkOpenedProject(draft.model),null,draft,true);
+   paintProjectState('草稿移交失败，已保留最新修改，请另存工程。',true);
+  }finally{document.body.inert=false}
+ });
 }
 function connectProjectBridge(){
  const api=desktopProjects();

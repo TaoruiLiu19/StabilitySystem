@@ -2831,6 +2831,7 @@ function scheduleRecovery() {
             const response = await api.write_recovery(draft.model, draft.page, draft.source_name);
             if (response?.error)
                 throw Error(response.error);
+            sessionStorage.removeItem(reloadDraftKey);
         }, '无法保存自动草稿，请手动保存模型。');
     }, 500);
 }
@@ -2847,6 +2848,7 @@ function clearActiveRecovery() {
         const response = await api.clear_recovery();
         if (response?.error)
             throw Error(response.error);
+        sessionStorage.removeItem(reloadDraftKey);
     }, '无法清理上次的自动草稿。');
 }
 function checkOpenedProject(data) {
@@ -3265,13 +3267,26 @@ window.requestProjectClose = async (nativeClose = false) => {
     return allowed;
 };
 async function attachDocument(api) {
-    // The old document cannot await a bridge promise during unload. Only retire
-    // its recovery owner once the native bridge has persisted the last edits.
     const pending = sessionStorage.getItem(reloadDraftKey);
     if (!pending)
         return api.project_ui_ready();
-    await api.project_ui_ready(JSON.parse(pending));
-    sessionStorage.removeItem(reloadDraftKey);
+    const draft = JSON.parse(pending);
+    await editor.projectAction(async () => {
+        document.body.inert = true;
+        try {
+            await api.project_ui_ready(draft);
+            sessionStorage.removeItem(reloadDraftKey);
+        }
+        catch {
+            // This is the previous editor snapshot, possibly still incomplete.
+            // Keep the handoff until a checkpoint, explicit save or discard succeeds.
+            installProject(checkOpenedProject(draft.model), null, draft, true);
+            paintProjectState('草稿移交失败，已保留最新修改，请另存工程。', true);
+        }
+        finally {
+            document.body.inert = false;
+        }
+    });
 }
 function connectProjectBridge() {
     const api = desktopProjects();
