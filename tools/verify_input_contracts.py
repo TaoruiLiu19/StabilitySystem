@@ -36,6 +36,33 @@ class BrowserInputs(unittest.TestCase):
         self.page.goto(self.origin)
         self.page.locator('#field-case_name').wait_for()
 
+    def test_integer_activation(self):
+        wind = dict(load('三纵列_坡面'),route_loads_enabled=False,route_wind_mode='按教材风级估算',
+                    route_wind_level=6.0,route_wind_area_m2=50,
+                    route_wind_shape=load('例3-1')['shape'],route_wind_terrain='A')
+        stop = dict(load('四纵列_分位置'),collapse_enabled=False)
+        stop['collapse_stop_properties'][0]['axle'] = 1.0
+        self.connect_files()
+        active = dict(wind,route_loads_enabled=True,explicit_layout=False,
+                      column_count='2纵列',circuit_count=' 4回路')
+        self.b.write_text(json.dumps(active),encoding='utf8')
+        self.page.set_input_files('#file',self.b)
+        self.page.wait_for_function('!editor.projectBusy')
+        self.assertEqual(self.page.evaluate('editor.model.case_name'),'A')
+        for raw,key in [(wind,'route_loads_enabled'),(stop,'collapse_enabled')]:
+            calculate(raw)
+            browser = self.page.evaluate("""async s=>prepareProject(await WorkbenchApi.readProject(
+                new File([s],'test.json')))""",json.dumps(raw))
+            with self.assertRaises(ValueError):
+                calculate(dict(browser,**{key:True}))
+            self.open_fixture(raw)
+            self.edit_choice(key,'true')
+            saved = self.save_reopen()
+            with self.assertRaises(ValueError):
+                calculate(saved)
+            self.assertFalse(self.page.evaluate('async()=>{await run();return !!editor.resultModel}'))
+
+
     def connect_files(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)

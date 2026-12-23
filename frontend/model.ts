@@ -195,7 +195,7 @@ function normalizeModel(input: Model): Model {
 // ---- 各页可自由编辑；开始计算前集中校验。 ----
 function standardInput(input:Model):boolean{
  return !input.explicit_layout&&!input.twin_trailer_enabled&&String(input.column_count??'2').replace('纵列','')==='2'
-  && !['4','6'].includes(String(input.circuit_count??'3').replace('回路',''));
+  && !['4','6'].includes(trimDecimal(String(input.circuit_count??'3').replace(/回路$/,'')));
 }
 function syncDerivedStandard(input:Model){
  if(!standardInput(input))return;

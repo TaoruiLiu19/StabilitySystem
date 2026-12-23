@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 from uuid import uuid4
 
-from .project_file import check_coefficient, check_editable_project, staged_file
+from .project_file import check_coefficient, check_editable_project, editor_model, staged_file
 
 
 def recovery_folder():
@@ -91,7 +91,7 @@ class ProjectRecovery:
             raise ValueError('无法读取这份工程草稿') from None
         if not isinstance(record,dict) or record.get('version')!=1:
             raise ValueError('此草稿由其他版本生成，请用对应版本打开')
-        check_editable_project(record.get('model'))
+        record['model'] = editor_model(record.get('model'))
         page, source = record.get('page'), record.get('source_name')
         try:
             saved_at = datetime.fromisoformat(record['saved_at'])

@@ -103,11 +103,11 @@ class Handler(BaseHTTPRequestHandler):
             limit = 2*MAX_REQUEST_BYTES+80 if target.path in ('/api/compare','/api/measure') else MAX_REQUEST_BYTES
             if not 0 < length <= limit: raise ValueError('请求大小无效')
             if target.path == '/api/read-project':
-                from app.project_file import check_editable_project, decode_project
+                from app.project_file import editor_model, decode_project
                 if target.query:
                     raise ValueError('模型导入地址无效')
                 opened = decode_project(self.rfile.read(length))
-                check_editable_project(opened)
+                opened = editor_model(opened)
                 self.json_response(200, opened)
                 return
             model = json.loads(self.rfile.read(length))

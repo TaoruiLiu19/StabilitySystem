@@ -21,18 +21,23 @@ var WorkbenchApi;
                 return;
             tokens ?? (tokens = JSON.parse(text.replace(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, token => token.startsWith('"') ? token : '"' + token + '"')));
             const source = index === undefined ? tokens : tokens.collapse_stop_properties[index];
-            if (/[.eE]/.test(source[key]))
-                throw Error(message);
+            if (/[.eE]/.test(source[key])) {
+                if (message)
+                    throw Error(message);
+                // An inactive count must remain invalid when the user enables it later.
+                row[key] = source[key];
+            }
         }
         checkInteger(model, 'column_count', '悬架纵列数须为 2、3 或 4');
         checkInteger(model, 'circuit_count', '液压回路数须为 3、4 或 6');
-        if (model && !standardInput(model)) {
-            if (model.route_loads_enabled && model.route_wind_mode === windMethods[2])
-                checkInteger(model, 'route_wind_level', '坡面侧风的风力等级须为整数');
-            if (model.collapse_enabled && Array.isArray(model.collapse_stop_properties))
+        if (model) {
+            const explicit = !standardInput(model);
+            const wind = explicit && model.route_loads_enabled && model.route_wind_mode === windMethods[2];
+            checkInteger(model, 'route_wind_level', wind ? '坡面侧风的风力等级须为整数' : '');
+            if (Array.isArray(model.collapse_stop_properties))
                 for (const [i, row] of model.collapse_stop_properties.entries())
                     for (const key of ['axle', 'column'])
-                        checkInteger(row, key, '分位置限位参数须选择整数轴线和纵列', i);
+                        checkInteger(row, key, explicit && model.collapse_enabled ? '分位置限位参数须选择整数轴线和纵列' : '', i);
         }
         return model;
     }
@@ -1348,7 +1353,7 @@ function normalizeModel(input) {
 // ---- 各页可自由编辑；开始计算前集中校验。 ----
 function standardInput(input) {
     return !input.explicit_layout && !input.twin_trailer_enabled && String(input.column_count ?? '2').replace('纵列', '') === '2'
-        && !['4', '6'].includes(String(input.circuit_count ?? '3').replace('回路', ''));
+        && !['4', '6'].includes(trimDecimal(String(input.circuit_count ?? '3').replace(/回路$/, '')));
 }
 function syncDerivedStandard(input) {
     if (!standardInput(input))

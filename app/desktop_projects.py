@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .paths import resource_root
-from .project_file import ProjectFile, ProjectFileConflict, check_editable_project, destination_digest, staged_file
+from .project_file import ProjectFile, ProjectFileConflict, check_editable_project, editor_model, destination_digest, staged_file
 from .project_recovery import ProjectRecovery
 from .library import Library
 
@@ -119,8 +119,7 @@ class DesktopProjects:
                 return None
             try:
                 candidate = ProjectFile()
-                model = candidate.open(location)
-                check_editable_project(model)
+                model = editor_model(candidate.open(location))
             except OSError as exc:
                 raise ValueError('无法读取模型文件，请检查文件是否存在及读取权限。') from exc
             path = candidate.bound_path()
@@ -169,8 +168,7 @@ class DesktopProjects:
                 return None
             reference = ProjectFile()
             try:
-                model = reference.open(location)
-                check_editable_project(model)
+                model = editor_model(reference.open(location))
             except OSError:
                 return {'error':'无法读取基准模型，请检查文件是否存在及读取权限。'}
             except ValueError as error:

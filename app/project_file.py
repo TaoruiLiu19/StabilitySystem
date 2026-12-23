@@ -116,6 +116,20 @@ def check_editable_project(model):
                 raise ValueError('分位置限位参数须选择整数轴线和纵列')
 
 
+def editor_model(model):
+    """Only bridge copies need text for inactive decimal tokens, never solver inputs."""
+    check_editable_project(model)
+    result = model.copy()
+    if isinstance(result.get('route_wind_level'),float):
+        result['route_wind_level'] = str(result['route_wind_level'])
+    rows = model.get('collapse_stop_properties')
+    if isinstance(rows,list):
+        result['collapse_stop_properties'] = [
+            {k:str(v) if k in ('axle','column') and isinstance(v,float) else v
+             for k,v in row.items()} if isinstance(row,dict) else row for row in rows]
+    return result
+
+
 def check_coefficient(model):
     raw = model.get('k1')
     if raw in (None, ''):
