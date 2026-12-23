@@ -96,7 +96,9 @@ const reloadDraftKey='wenxing.pending-reload';
  return allowed;
 };
 async function attachDocument(api:ProjectBridge){
- const pending=sessionStorage.getItem(reloadDraftKey);
+ let pending:string|null=null;
+ try{pending=sessionStorage.getItem(reloadDraftKey)}
+ catch{paintProjectState('重载暂存不可用，请在刷新前保存工程。',true)}
  // The desktop browsing context survives reloads, including when storage is disabled.
  const sequence=Number(/^wenxing:(\d+)$/.exec(window.name)?.[1]||0)+1;
  window.name='wenxing:'+sequence;
@@ -112,7 +114,7 @@ async function attachDocument(api:ProjectBridge){
   try{
    const reply=await api.project_ui_ready(draft,...recoveryPage);
    if(reply?.error)return; // A newer document owns this handoff.
-   sessionStorage.removeItem(reloadDraftKey);
+   forgetReloadDraft();
   }catch{
    // This is the previous editor snapshot, possibly still incomplete.
    // Keep the handoff until a checkpoint, explicit save or discard succeeds.

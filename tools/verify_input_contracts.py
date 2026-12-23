@@ -63,6 +63,28 @@ class BrowserInputs(unittest.TestCase):
             self.assertFalse(self.page.evaluate('async()=>{await run();return !!editor.resultModel}'))
 
 
+    def test_storage_unavailable(self):
+        self.connect_files()
+        self.page.expose_function('ready',self.api.project_ui_ready)
+        failure = self.page.evaluate("""async()=>{
+          const api=window.pywebview.api;
+          api.project_ui_ready=window.ready;
+          Storage.prototype.getItem=Storage.prototype.removeItem=Storage.prototype.setItem=()=>{
+            throw new DOMException('denied','SecurityError')};
+          try{await attachDocument(api);return ''}catch(e){return e.name}
+        }""")
+        self.assertEqual(failure,'')
+        self.page.fill('#field-case_name','dirty')
+        self.assertTrue(self.api._ready)
+        self.api._request_close = lambda:None
+        self.assertFalse(self.api._on_closing())
+        self.page.wait_for_function('recoveryTimer===undefined')
+        self.page.evaluate('recoveryWork')
+        path, = (self.a.parent/'drafts').glob('*.json')
+        self.assertEqual(json.loads(path.read_bytes())['model']['case_name'],'dirty')
+        self.assertNotIn('无法保存',self.page.locator('#project-file-status').inner_text())
+
+
     def connect_files(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)

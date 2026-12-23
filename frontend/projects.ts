@@ -31,6 +31,10 @@ function recoverySnapshot(){
  WorkbenchApi.checkNumbers(model);
  return {model,page,source_name:editor.projectLocation?.name||recoverySource};
 }
+function forgetReloadDraft(){
+ try{sessionStorage.removeItem(reloadDraftKey)}
+ catch{paintProjectState('无法清理重载暂存，请在刷新前保存工程。',true)}
+}
 function scheduleRecovery(){
  if(!editor.changed||recoveryTimer!==undefined||typeof desktopProjects()?.write_recovery!=='function')return;
  recoveryTimer=window.setTimeout(()=>{
@@ -41,7 +45,7 @@ function scheduleRecovery(){
    const draft=recoverySnapshot();
    const response=await api.write_recovery(draft.model,draft.page,draft.source_name,...recoveryPage);
    if(response?.error)throw Error(response.error);
-   sessionStorage.removeItem(reloadDraftKey);
+   forgetReloadDraft();
   },'无法保存自动草稿，请手动保存模型。');
  },500);
 }
@@ -56,7 +60,7 @@ function clearActiveRecovery(){
  return queueRecovery(async()=>{
   const response=await api.clear_recovery(...recoveryPage);
   if(response?.error)throw Error(response.error);
-  sessionStorage.removeItem(reloadDraftKey);
+  forgetReloadDraft();
  },'无法清理上次的自动草稿。');
 }
 function checkOpenedProject(data:Model):Model {

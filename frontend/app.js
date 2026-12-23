@@ -2911,6 +2911,14 @@ function recoverySnapshot() {
     WorkbenchApi.checkNumbers(model);
     return { model, page, source_name: editor.projectLocation?.name || recoverySource };
 }
+function forgetReloadDraft() {
+    try {
+        sessionStorage.removeItem(reloadDraftKey);
+    }
+    catch {
+        paintProjectState('无法清理重载暂存，请在刷新前保存工程。', true);
+    }
+}
 function scheduleRecovery() {
     if (!editor.changed || recoveryTimer !== undefined || typeof desktopProjects()?.write_recovery !== 'function')
         return;
@@ -2924,7 +2932,7 @@ function scheduleRecovery() {
             const response = await api.write_recovery(draft.model, draft.page, draft.source_name, ...recoveryPage);
             if (response?.error)
                 throw Error(response.error);
-            sessionStorage.removeItem(reloadDraftKey);
+            forgetReloadDraft();
         }, '无法保存自动草稿，请手动保存模型。');
     }, 500);
 }
@@ -2941,7 +2949,7 @@ function clearActiveRecovery() {
         const response = await api.clear_recovery(...recoveryPage);
         if (response?.error)
             throw Error(response.error);
-        sessionStorage.removeItem(reloadDraftKey);
+        forgetReloadDraft();
     }, '无法清理上次的自动草稿。');
 }
 function checkOpenedProject(data) {
@@ -3361,7 +3369,13 @@ window.requestProjectClose = async (nativeClose = false) => {
     return allowed;
 };
 async function attachDocument(api) {
-    const pending = sessionStorage.getItem(reloadDraftKey);
+    let pending = null;
+    try {
+        pending = sessionStorage.getItem(reloadDraftKey);
+    }
+    catch {
+        paintProjectState('重载暂存不可用，请在刷新前保存工程。', true);
+    }
     // The desktop browsing context survives reloads, including when storage is disabled.
     const sequence = Number(/^wenxing:(\d+)$/.exec(window.name)?.[1] || 0) + 1;
     window.name = 'wenxing:' + sequence;
@@ -3379,7 +3393,7 @@ async function attachDocument(api) {
             const reply = await api.project_ui_ready(draft, ...recoveryPage);
             if (reply?.error)
                 return; // A newer document owns this handoff.
-            sessionStorage.removeItem(reloadDraftKey);
+            forgetReloadDraft();
         }
         catch {
             // This is the previous editor snapshot, possibly still incomplete.
