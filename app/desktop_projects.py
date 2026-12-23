@@ -49,6 +49,7 @@ class DesktopProjects:
         self._files = Lock()
         self._recovery = ProjectRecovery(recovery_directory)
         self._page_id = None
+        self._page_sequence = 0
         self._recovery_files = Lock()
         self._library = Library(self._recovery.directory / 'Library')
         self._close_state = Lock()
@@ -325,6 +326,13 @@ class DesktopProjects:
     def project_ui_ready(self, pending=None, page_id=None):
         self._check_origin()
         with self._files, self._recovery_files:
+            # The JS bridge can dispatch initializations out of order. Once
+            # sequenced, never let an older or unsequenced page take ownership.
+            match = re.fullmatch(r'([1-9][0-9]{0,15}):.+',page_id or '')
+            sequence = int(match[1]) if match else 0
+            if self._page_sequence and sequence <= self._page_sequence:
+                return {'error':'工作台已重载，旧页面的初始化已取消。'}
+            self._page_sequence = sequence
             self._page_id = page_id
             self._unbind()
             if self._ready or pending is not None:

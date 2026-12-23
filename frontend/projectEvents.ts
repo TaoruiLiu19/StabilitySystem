@@ -97,13 +97,21 @@ const reloadDraftKey='wenxing.pending-reload';
 };
 async function attachDocument(api:ProjectBridge){
  const pending=sessionStorage.getItem(reloadDraftKey);
- recoveryPage=[crypto.randomUUID()];
- if(!pending)return api.project_ui_ready(null,...recoveryPage);
+ // The desktop browsing context survives reloads, including when storage is disabled.
+ const sequence=Number(/^wenxing:(\d+)$/.exec(window.name)?.[1]||0)+1;
+ window.name='wenxing:'+sequence;
+ recoveryPage=[sequence+':'+crypto.randomUUID()];
+ if(!pending){
+  const reply=await api.project_ui_ready(null,...recoveryPage);
+  if(reply?.error)throw Error(reply.error);
+  return;
+ }
  const draft=JSON.parse(pending);
  await editor.projectAction(async()=>{
   document.body.inert=true;
   try{
-   await api.project_ui_ready(draft,...recoveryPage);
+   const reply=await api.project_ui_ready(draft,...recoveryPage);
+   if(reply?.error)return; // A newer document owns this handoff.
    sessionStorage.removeItem(reloadDraftKey);
   }catch{
    // This is the previous editor snapshot, possibly still incomplete.

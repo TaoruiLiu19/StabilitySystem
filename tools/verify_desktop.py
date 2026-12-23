@@ -287,6 +287,8 @@ class DesktopAcceptance:
         require('error' in self.api.write_recovery({'case_name':'older'},0,'',previous_page),
                 '接受了重载前的延迟写入')
         require('error' in self.api.clear_recovery(previous_page),'接受了重载前的延迟清理')
+        require('error' in self.api.project_ui_ready(None,previous_page),'旧页面重新取得草稿控制权')
+        require(self.api._page_id == js('recoveryPage[0]'),'迟到初始化改变了页面归属')
         require(before == {p.name:p.read_bytes() for p in drafts.glob('*.json')},'延迟请求改变了移交草稿')
         self.click('#recovery-restore')
         self.wait_js("!editor.projectBusy && editor.changed && editor.model.case_name==='newest'",

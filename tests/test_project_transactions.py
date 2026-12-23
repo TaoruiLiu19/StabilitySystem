@@ -120,6 +120,42 @@ class ProjectTransactions(unittest.TestCase):
                         previous.close()
                         api._release_recovery()
 
+    def test_ready_arriving_out_of_order(self):
+        from threading import Event, Thread, current_thread
+        api = self.api
+        origin = api._window.get_current_url
+        paused, resume = Event(), Event()
+        def url():
+            if current_thread() is old:
+                paused.set()
+                if not resume.wait(10):
+                    raise TimeoutError
+            return origin()
+        api.project_ui_ready(None,'1:A')
+        api._window.get_current_url = url
+        draft = dict(model={'case_name':'first'},page=0,source_name='')
+        responses = []
+        old = Thread(target=lambda:responses.append(api.project_ui_ready(draft,'2:B')))
+        old.start()
+        try:
+            self.assertTrue(paused.wait(5))
+            api.project_ui_ready(draft,'3:C')
+            key = api.list_recovery()[0]['id']
+            api.restore_recovery(key,page_id='3:C')
+            self.selected = self.a
+            api.open_project()
+            api.write_recovery({'case_name':'latest'},0,'','3:C')
+        finally:
+            resume.set()
+            old.join(5)
+        path, = (self.root/'drafts').glob('*.json')
+        self.assertEqual(json.loads(path.read_bytes())['model']['case_name'],'latest')
+        self.assertEqual(api._project.path,self.a)
+        self.assertIn('error',responses[0])
+        self.assertIsNone(api.write_recovery({'case_name':'next'},0,'','3:C'))
+        self.assertEqual(json.loads(path.read_bytes())['model']['case_name'],'next')
+        self.assertIn('error',api.project_ui_ready(draft,'2:B'))
+
     def test_previous_page_arriving_after_handoff(self):
         self.api.project_ui_ready(None,'old')
         self.api.project_ui_ready(None,'new')
