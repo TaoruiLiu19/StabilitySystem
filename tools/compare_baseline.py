@@ -207,8 +207,10 @@ def expected_hashes():
 
 def example_changes(base, candidate, examples):
     """Check the shipped inputs separately from the shared solver fixtures."""
-    for name, model in examples.items():
-        filename = name+'.stab_model'
+    fixtures = [(name,name+'.stab_model',model,'$.example') for name,model in examples.items()]
+    lessons = json.loads((base/'examples'/'lessons.json').read_text(encoding='utf-8-sig'))
+    fixtures.append(('lessons','lessons.json',lessons,'$.lesson'))
+    for name, filename, model, prefix in fixtures:
         original = (base/'examples'/filename).read_text(encoding='utf-8')
         try:
             text = (candidate/'examples'/filename).read_text(encoding='utf-8')
@@ -216,15 +218,15 @@ def example_changes(base, candidate, examples):
                 continue
             raw = json.loads(text.removeprefix('\ufeff'))
         except (OSError, ValueError, RecursionError) as exc:
-            yield dict(model=name, path='$.example', old=filename, new={'error':str(exc)})
+            yield dict(model=name, path=prefix, old=filename, new={'error':str(exc)})
             continue
         changed = False
-        for path, before, after in differences(model, raw, '$.example'):
+        for path, before, after in differences(model, raw, prefix):
             changed = True
             yield dict(model=name, path=path, old=before, new=after)
         if not changed:
             # Also catch key reordering or duplicate keys. read_text handles CRLF.
-            yield dict(model=name, path='$.example.text_sha256',
+            yield dict(model=name, path=prefix+'.text_sha256',
                        old=sha256(original.encode()).hexdigest(), new=sha256(text.encode()).hexdigest())
 
 

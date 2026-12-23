@@ -33,6 +33,28 @@ class DifferentialContracts(unittest.TestCase):
             self.assertEqual(changes[case.stem,'$.example.m1_t']['new'],'999')
             self.assertIn((broken.stem,'$.example'),changes)
 
+    def test_lesson_metadata_checked_even_for_single_case(self):
+        from shutil import copytree
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = copytree(cb.ROOT/'examples',root/'examples')
+            file = folder/'lessons.json'
+            lessons = json.loads(file.read_text(encoding='utf-8-sig'))
+            name = next(n for n in lessons if '例3-1' not in n)
+            lessons[name]['preview']['reason'] = 'changed'
+            case = next(folder.glob('例3-1*.stab_model'))
+            rows = cb.run(cb.ROOT,{case.stem:load('例3-1')})
+            for data,path in [(json.dumps(lessons),f'$.lesson.{name}.preview.reason'),
+                              ('{','$.lesson'),(None,'$.lesson')]:
+                with self.subTest(path=path):
+                    if data is None:
+                        file.unlink()
+                    else:
+                        file.write_text(data,encoding='utf8')
+                    with patch.object(cb,'run',side_effect=[cb.WorkerRows(ref=rows[case.stem]),rows,rows]):
+                        report = cb.compare(cb.ROOT,root,'例3-1',cb.BASE)
+                    self.assertIn(path,[d['path'] for d in report['differences']])
+
     def test_worker_joins_server_before_interpreter_exit(self):
         for payload in ('{}', 'invalid'):
             with self.subTest(payload=payload), patch.object(cb, 'ThreadingHTTPServer') as factory, \
