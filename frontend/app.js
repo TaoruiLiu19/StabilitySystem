@@ -2527,6 +2527,11 @@ function bindFormEvents(editor) {
             }
             next[key] = ['manual', 'acc_on', 'beam_enabled', 'explicit_layout', 'collapse_enabled', 'route_loads_enabled', 'trailer_outline_enabled', 'twin_trailer_enabled'].includes(key) ? e.target.value === 'true' : valueText;
             if (key === 'twin_trailer_enabled' && next[key] === true) {
+                // On an explicit mode change use the three visible, valid spacings.
+                // Opening a contradictory saved twin model still goes through the solver check.
+                const gaps = columnGaps(next.column_gaps_m);
+                if (gaps.length === 3 && gaps.every(v => Number.isFinite(v) && v > 0))
+                    twinGapKeys.forEach((name, i) => next[name] = gaps[i]);
                 Object.assign(next, twinLayout);
                 next.explicit_layout = true;
                 if (!next.hydraulic_interconnects)

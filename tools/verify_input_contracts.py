@@ -85,6 +85,21 @@ class BrowserInputs(unittest.TestCase):
         self.assertNotIn('无法保存',self.page.locator('#project-file-status').inner_text())
 
 
+    def test_twin_reactivation(self):
+        self.connect_files()
+        raw = load('横向拼车')
+        self.open_fixture(raw)
+        self.edit_choice('twin_trailer_enabled','false')
+        self.page.evaluate('openInputPage(2)')
+        self.page.fill('#field-column_gaps_m','1.9，0.6，1.8')
+        self.edit_choice('twin_trailer_enabled','true')
+        saved = self.save_reopen()
+        self.assertEqual(float(saved['twin_left_track_m']),1.9)
+        self.assertEqual(calculate(saved),calculate(dict(raw,twin_left_track_m=1.9,
+                         column_gaps_m='1.9，0.6，1.8',k1=3)))
+        self.assertTrue(self.page.evaluate('async()=>{await run();return !!editor.resultModel}'))
+
+
     def connect_files(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
