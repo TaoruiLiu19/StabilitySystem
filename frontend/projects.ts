@@ -28,6 +28,7 @@ function queueRecovery(work:()=>Promise<void>,failure:string){
 function recoverySnapshot(){
  const model={...structuredClone(editor.model),format:MODEL_FORMAT,schema_version:MODEL_VERSION};
  if(editor.axleCountPending)alignLayoutRows(model);
+ WorkbenchApi.checkNumbers(model);
  return {model,page,source_name:editor.projectLocation?.name||recoverySource};
 }
 function scheduleRecovery(){
@@ -72,6 +73,7 @@ namespace ProjectSnapshots {
     const snapshot={...calculationInput(structuredClone(input)), k1:FIXED_K1,
       format:MODEL_FORMAT, schema_version:MODEL_VERSION, saved_at:new Date().toISOString()};
     if(pending) alignLayoutRows(snapshot);
+    WorkbenchApi.checkNumbers(snapshot);
     return snapshot;
   }
 }

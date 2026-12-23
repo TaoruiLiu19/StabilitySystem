@@ -1,4 +1,9 @@
 namespace WorkbenchApi {
+  // JSON.stringify silently turns Infinity and NaN into null (inheritance).
+  export function checkNumbers(value:unknown):void {
+    if(typeof value==='number'&&!Number.isFinite(value))throw Error('模型中存在超出范围的数值');
+    if(value&&typeof value==='object')Object.values(value).forEach(checkNumbers);
+  }
   export async function readProject(file:File):Promise<Model> {
     // Read editable files locally, including files larger than a calculation
     // request. Capture the spelling of numbers whose JSON type matters.
@@ -26,6 +31,7 @@ namespace WorkbenchApi {
         for(const row of model.collapse_stop_properties)
           for(const key of ['axle','column'])checkInteger(row,key,'分位置限位参数须选择整数轴线和纵列');
     }
+    checkNumbers(model);
     if(!needsDecoder)return model;
     // Older browsers lack JSON.parse source context.
     const response=await fetch('/api/read-project',{method:'POST',body:file});

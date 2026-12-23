@@ -1,5 +1,13 @@
 var WorkbenchApi;
 (function (WorkbenchApi) {
+    // JSON.stringify silently turns Infinity and NaN into null (inheritance).
+    function checkNumbers(value) {
+        if (typeof value === 'number' && !Number.isFinite(value))
+            throw Error('模型中存在超出范围的数值');
+        if (value && typeof value === 'object')
+            Object.values(value).forEach(checkNumbers);
+    }
+    WorkbenchApi.checkNumbers = checkNumbers;
     async function readProject(file) {
         // Read editable files locally, including files larger than a calculation
         // request. Capture the spelling of numbers whose JSON type matters.
@@ -32,6 +40,7 @@ var WorkbenchApi;
                     for (const key of ['axle', 'column'])
                         checkInteger(row, key, '分位置限位参数须选择整数轴线和纵列');
         }
+        checkNumbers(model);
         if (!needsDecoder)
             return model;
         // Older browsers lack JSON.parse source context.
@@ -2870,6 +2879,7 @@ function recoverySnapshot() {
     const model = { ...structuredClone(editor.model), format: MODEL_FORMAT, schema_version: MODEL_VERSION };
     if (editor.axleCountPending)
         alignLayoutRows(model);
+    WorkbenchApi.checkNumbers(model);
     return { model, page, source_name: editor.projectLocation?.name || recoverySource };
 }
 function scheduleRecovery() {
@@ -2926,6 +2936,7 @@ var ProjectSnapshots;
             format: MODEL_FORMAT, schema_version: MODEL_VERSION, saved_at: new Date().toISOString() };
         if (pending)
             alignLayoutRows(snapshot);
+        WorkbenchApi.checkNumbers(snapshot);
         return snapshot;
     }
     ProjectSnapshots.forSave = forSave;

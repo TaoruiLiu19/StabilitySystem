@@ -611,6 +611,20 @@ class BrowserInputs(unittest.TestCase):
         self.page.evaluate('run()')
         self.assertIsNotNone(self.page.evaluate('editor.resultModel'))
 
+    def test_nonfinite_numbers_cannot_turn_into_inheritance(self):
+        self.connect_files()
+        for raw in [dict(load('三纵列_三回路'),circuit_suspension_limits_kN={'A':'overflow'}),
+                    dict(load('例3-1'),legacy=[{'value':'overflow'}])]:
+            with self.subTest(name=raw['case_name']):
+                data=json.dumps(raw).replace('"overflow"','1e400').encode()
+                self.page.set_input_files('#file',dict(name='bad.json',mimeType='application/json',buffer=data))
+                self.page.wait_for_function('!editor.projectBusy')
+                self.assertEqual(self.page.evaluate('editor.model.case_name'),'A')
+        self.assertTrue(self.page.evaluate("""()=>{
+            try{ProjectSnapshots.forSave({...editor.model,extra:[-Infinity]},false);return false}
+            catch(e){return true}
+        }"""))
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive
