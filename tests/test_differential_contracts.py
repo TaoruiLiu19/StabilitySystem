@@ -77,6 +77,9 @@ class DifferentialContracts(unittest.TestCase):
                 else:
                     self.assertEqual(result['exit'],0,result['stderr'])
                     self.assertTrue(result['body'])
+                    if key in ('convert-supports','import-route-table'):
+                        self.assertEqual(result['body']['k1'],3)
+                        self.assertIs(type(result['body']['k1']),float)
 
     def test_worker_joins_server_before_interpreter_exit(self):
         for payload in ('{}', 'invalid'):

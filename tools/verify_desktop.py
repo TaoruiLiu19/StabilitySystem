@@ -266,6 +266,7 @@ class DesktopAcceptance:
         from tools.verify_delivery import require
         js = self.window.evaluate_js
         self.fill('#field-case_name','first')
+        previous_page = js('recoveryPage[0]')
         drafts = self.folder/'recovery'
         self.wait_for(lambda:any(json.loads(p.read_bytes())['model']['case_name']=='first'
                                  for p in drafts.glob('*.json')), '没有生成初始草稿')
@@ -280,6 +281,13 @@ class DesktopAcceptance:
                      "recoveryDialog.open && !recoveryLoading", '重载后没有可恢复的草稿')
         require(js("recoveryItems.length===1 && recoveryItems[0].title==='newest'"),
                 '重载丢失最后一次编辑或留下重复草稿')
+        require(previous_page and js('recoveryPage[0]') != previous_page, '重载后未更换页面标识')
+        before = {p.name:p.read_bytes() for p in drafts.glob('*.json')}
+        # Deliver two requests from the original page after the new page owns the bridge.
+        require('error' in self.api.write_recovery({'case_name':'older'},0,'',previous_page),
+                '接受了重载前的延迟写入')
+        require('error' in self.api.clear_recovery(previous_page),'接受了重载前的延迟清理')
+        require(before == {p.name:p.read_bytes() for p in drafts.glob('*.json')},'延迟请求改变了移交草稿')
         self.click('#recovery-restore')
         self.wait_js("!editor.projectBusy && editor.changed && editor.model.case_name==='newest'",
                      '未恢复重载前最后一次编辑')
