@@ -676,6 +676,23 @@ class BrowserInputs(unittest.TestCase):
                 if key!='shape':
                     self.assertEqual(sent[key],model[key])
 
+    def test_large_legacy_browser_file_preserves_number_tokens(self):
+        self.page.evaluate("""()=>{const parse=JSON.parse;
+            JSON.parse=(s,fn)=>fn?parse(s,function(k,v){return fn.call(this,k,v)}):parse(s)}""")
+        note='"column_count": 2e0, "axle":1.0, ' + '大'*40000
+        for token in ('2','2.0','2e0'):
+            with self.subTest(token=token):
+                raw=json.dumps(dict(load('例3-1'),column_count='TOKEN',note=note),
+                               ensure_ascii=False).replace('"TOKEN"',token)
+                result=self.page.evaluate("""async text=>{
+                    try{return (await WorkbenchApi.readProject(new File([text],'old.json'))).note}
+                    catch(e){return e.message}
+                }""",raw)
+                if token=='2':
+                    self.assertTrue(result==note,result[:30])
+                else:
+                    self.assertIn('悬架纵列数须为',result[:30])
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive

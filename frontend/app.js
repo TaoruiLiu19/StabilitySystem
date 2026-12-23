@@ -9,25 +9,19 @@ var WorkbenchApi;
     }
     WorkbenchApi.checkNumbers = checkNumbers;
     async function readProject(file) {
-        // Read editable files locally, including files larger than a calculation
-        // request. Capture the spelling of numbers whose JSON type matters.
-        const counts = new WeakMap();
-        const model = JSON.parse(await file.text(), function (key, value, context) {
-            if (typeof value === 'number' && ['column_count', 'circuit_count', 'route_wind_level', 'axle', 'column'].includes(key)) {
-                if (!counts.has(this))
-                    counts.set(this, new Map());
-                counts.get(this).set(key, context?.source);
-            }
-            return value;
-        });
-        let needsDecoder = false;
-        function checkInteger(row, key, message) {
-            if (!counts.get(row)?.has(key))
+        const text = await file.text();
+        const model = JSON.parse(text);
+        checkNumbers(model);
+        // Parse the validated JSON a second time only if a strict count is numeric.
+        // Skip quoted strings (including escapes) and quote each number verbatim.
+        // This works without reviver context and keeps large files local.
+        let tokens;
+        function checkInteger(row, key, message, index) {
+            if (typeof row?.[key] !== 'number')
                 return;
-            const source = counts.get(row).get(key);
-            if (source === undefined)
-                needsDecoder = true;
-            else if (/[.eE]/.test(source))
+            tokens ?? (tokens = JSON.parse(text.replace(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, token => token.startsWith('"') ? token : '"' + token + '"')));
+            const source = index === undefined ? tokens : tokens.collapse_stop_properties[index];
+            if (/[.eE]/.test(source[key]))
                 throw Error(message);
         }
         checkInteger(model, 'column_count', '悬架纵列数须为 2、3 或 4');
@@ -36,19 +30,11 @@ var WorkbenchApi;
             if (model.route_loads_enabled && model.route_wind_mode === windMethods[2])
                 checkInteger(model, 'route_wind_level', '坡面侧风的风力等级须为整数');
             if (model.collapse_enabled && Array.isArray(model.collapse_stop_properties))
-                for (const row of model.collapse_stop_properties)
+                for (const [i, row] of model.collapse_stop_properties.entries())
                     for (const key of ['axle', 'column'])
-                        checkInteger(row, key, '分位置限位参数须选择整数轴线和纵列');
+                        checkInteger(row, key, '分位置限位参数须选择整数轴线和纵列', i);
         }
-        checkNumbers(model);
-        if (!needsDecoder)
-            return model;
-        // Older browsers lack JSON.parse source context.
-        const response = await fetch('/api/read-project', { method: 'POST', body: file });
-        const data = await response.json();
-        if (!response.ok)
-            throw Error(data.error);
-        return data;
+        return model;
     }
     WorkbenchApi.readProject = readProject;
     function post(path, payload) {
