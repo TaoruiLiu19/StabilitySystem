@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .paths import resource_root
-from .project_file import ProjectFile, destination_digest, staged_file
+from .project_file import ProjectFile, ProjectFileConflict, destination_digest, staged_file
 from .project_recovery import ProjectRecovery
 from .library import Library
 
@@ -203,9 +203,14 @@ class DesktopProjects:
                     selected_digest = destination_digest(candidate, selected_since=started if chosen.suffix else None)
                 except OSError as exc:
                     raise ValueError('无法核对目标文件，请检查文件权限。') from exc
-                if not chosen.suffix and selected_digest is not None and not self._active_window().create_confirmation_dialog(
-                        '替换已有模型',f'是否覆盖 {candidate.name}？'):
-                    return None
+                # A staged file can predate the picker yet appear after the user
+                # chose an empty path. Bind consent to the revision just read.
+                if selected_digest is not None and (not chosen.suffix or candidate.resolve()!=self._project.path):
+                    confirm = getattr(self._active_window(),'create_confirmation_dialog',None)
+                    if not callable(confirm):
+                        raise ProjectFileConflict('目标文件已存在，无法确认覆盖，请另存为新的文件名。')
+                    if not confirm('替换已有模型',f'目标文件已存在，是否覆盖 {candidate.name}？'):
+                        return None
             self._check_origin()
             try:
                 self._folder = str(self._project.save(model,location,selected_digest=selected_digest).parent)

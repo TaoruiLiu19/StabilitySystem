@@ -64,7 +64,66 @@ def _save_as(path, label, barrier, results):
         results.put((label,'saved'))
 
 
+def _staggered_save(path, label, staged, chosen, published, results):
+    from types import SimpleNamespace
+    from app.desktop_projects import DesktopProjects
+    from time import sleep
+    origin = 'http://127.0.0.1:8001'
+    api = DesktopProjects(origin, 1, 2, path.parent/label)
+    replace = os.replace
+
+    def wait(event):
+        if not event.wait(15):
+            raise TimeoutError('save handshake timed out')
+
+    def choose(*args, **kwargs):
+        if path.exists():
+            raise AssertionError('target must be absent during both choices')
+        if label == 'B':
+            chosen.set()
+            wait(published)
+        return (str(path),)
+
+    def delayed_replace(src, dst):
+        if label == 'A':
+            staged.set()
+            wait(chosen)
+        return replace(src, dst)
+
+    api._window = SimpleNamespace(get_current_url=lambda:origin+'/', create_file_dialog=choose,
+                                  create_confirmation_dialog=lambda *args:False)
+    api.project_ui_ready()
+    if label == 'B':
+        wait(staged)
+        sleep(.15)  # temp file timestamp must predate the second dialog
+    try:
+        with patch('app.project_file.os.replace',delayed_replace):
+            saved = api.save_project({'case_name':label},True,None)
+        results.put((label,'saved' if saved else 'declined'))
+    except ProjectFileConflict:
+        results.put((label,'conflict'))
+    finally:
+        if label == 'A':
+            published.set()
+
+
 class ConcurrentSave(unittest.TestCase):
+    def test_staged_before_second_dialog_published_during_selection(self):
+        ctx = get_context('spawn')
+        sync = (ctx.Event(),ctx.Event(),ctx.Event(),ctx.Queue())
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'staggered.stab_model'
+            children = [ctx.Process(target=_staggered_save,args=(path,label,*sync)) for label in 'AB']
+            for child in children:
+                child.start()
+            for child in children:
+                child.join(35)
+                self.assertEqual(child.exitcode,0)
+            outcomes = dict(sync[-1].get(timeout=3) for _ in children)
+            self.assertEqual(outcomes['A'],'saved')
+            self.assertIn(outcomes['B'],('conflict','declined'))
+            self.assertEqual(json.loads(path.read_bytes())['case_name'],'A')
+
     def test_save_as_does_not_read_during_another_replace(self):
         from threading import Event, Thread
         from types import SimpleNamespace
