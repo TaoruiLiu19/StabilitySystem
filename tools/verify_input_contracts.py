@@ -165,6 +165,30 @@ class BrowserInputs(unittest.TestCase):
             self.page.click('#back-input')
 
 
+    def test_clear_incomplete_rating(self):
+        self.connect_files()
+        raw = dict(load('三纵列_三回路'),suspension_limit_kN=300,
+                   circuit_suspension_limits_kN={'A':'10'})
+        self.open_fixture(raw)
+        rating=self.page.locator('[data-circuit-rating="A"]')
+        for key in ('Backspace','Delete'):
+            self.page.evaluate('openInputPage(3)')
+            rating.evaluate("el=>{const details=el.closest('details');if(details)details.open=true}")
+            rating.click()
+            rating.press('Control+a')
+            rating.press_sequentially('1e')
+            self.save_reopen()
+            self.page.evaluate('openInputPage(3)')
+            self.assertIn('circuit_suspension_limits_kN',
+                          self.page.evaluate('collectInputIssues().map(i=>i.key)'))
+            rating.click()
+            rating.press('Control+a')
+            rating.press(key)
+            self.assertEqual(self.page.evaluate('editor.model.circuit_suspension_limits_kN.A'),'')
+            saved=self.save_reopen()
+            self.assertEqual(calculate(saved),calculate(dict(raw,k1=3,circuit_suspension_limits_kN={})))
+
+
     def connect_files(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)

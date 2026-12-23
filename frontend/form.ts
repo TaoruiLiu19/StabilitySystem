@@ -114,7 +114,17 @@ function render(){
     if(input.defaultValue!==incompleteNumber)continue;
     const fallback=input.placeholder;
     input.placeholder=incompleteNumber;
-    input.addEventListener('input',()=>{input.placeholder=fallback},{once:true});
+    // The sanitized control is already empty, so deletion emits no native input.
+    const clear=(event:KeyboardEvent)=>{
+      if(!['Backspace','Delete'].includes(event.key)||event.isComposing||input.value||input.validity.badInput)return;
+      event.preventDefault();
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+    };
+    input.addEventListener('keydown',clear);
+    input.addEventListener('input',()=>{
+      input.removeEventListener('keydown',clear);
+      input.placeholder=fallback;
+    },{once:true});
   }
 }
 function renderInputs(){
