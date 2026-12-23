@@ -130,7 +130,7 @@ def check_coefficient(model):
 
 def project_snapshot(model):
     """Normalize explicit saves only. Recovery and review records keep the input."""
-    check_editable_project(model)
+    check_project(model)
     check_coefficient(model)
     # Legacy callers also store standalone, unversioned project headers.
     if model.keys() <= {'case_name', 'case_section', 'case_date', 'case_author'}:
@@ -144,7 +144,7 @@ def decode_project(raw: bytes) -> dict:
         json.dumps(model,allow_nan=False)
     except (UnicodeDecodeError,ValueError,RecursionError):
         raise ValueError('文件无法读取为 UTF-8 JSON 模型') from None
-    check_editable_project(model)
+    check_project(model)
     check_coefficient(model)
     if model.get('format')!=MODEL_FORMAT and not _LEGACY_MODEL_KEYS.intersection(model):
         raise ValueError('请选择包含输入参数的稳行模型文件。')

@@ -144,6 +144,7 @@ class Library:
         if kind not in ('vehicle','project') or not isinstance(title,str) or not 1<=len(title.strip())<=100:
             raise ValueError('请填写 1 至 100 字的车型或工程名称')
         if kind=='project':
+            check_editable_project(model)
             data = project_snapshot(model)
         else:
             check_editable_project(model)
