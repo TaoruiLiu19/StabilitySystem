@@ -58,7 +58,7 @@ $('#recovery-list').onclick=event=>{
 };
 $('#recovery-discard').onclick=()=>projectAction(async()=>{
  if(!recoveryDialog.open||!selectedRecovery||recoveryLoading)return;
- const response=await desktopProjects()?.discard_recovery(selectedRecovery);
+ const response=await desktopProjects()?.discard_recovery(selectedRecovery,...recoveryPage);
  if(response&&'cancelled' in response)return;
  if(response&&'error' in response){showRecoveryStatus(response.error,true);return}
  await refreshRecovery();
@@ -91,7 +91,7 @@ $('#recovery-restore').onclick=()=>projectAction(async()=>{
    installProject(input,null,record);
    if(api.confirm_recovery){
     stopRecoveryTimer();
-    const response=await api.confirm_recovery(key,preview.digest);
+    const response=await api.confirm_recovery(key,preview.digest,...recoveryPage);
     if(response?.error)throw Error(response.error);
    }
   }finally{

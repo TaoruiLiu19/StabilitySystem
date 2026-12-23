@@ -48,6 +48,7 @@ class DesktopProjects:
         self._folder = ''
         self._files = Lock()
         self._recovery = ProjectRecovery(recovery_directory)
+        self._page_id = None
         self._recovery_files = Lock()
         self._library = Library(self._recovery.directory / 'Library')
         self._close_state = Lock()
@@ -260,9 +261,13 @@ class DesktopProjects:
         self._binding = self._pending_open = None
         self._project.clear()
 
-    def _recovery_operation(self, operation, *args):
+    def _recovery_operation(self, operation, *args, page_id=None):
         self._check_origin()
         with self._recovery_files:
+            # A call can wait in the bridge or in get_current_url during reload.
+            if (operation.__self__ is not self._recovery or
+                    (page_id is not None and page_id != self._page_id)):
+                return {'error':'工作台已重载，旧页面的草稿操作已取消。'}
             try:
                 return operation(*args)
             except ValueError as error:
@@ -270,11 +275,11 @@ class DesktopProjects:
             except OSError:
                 return {'error':'无法访问工程草稿，请检查当前用户的文件权限。'}
 
-    def write_recovery(self, model, page, source_name):
-        return self._recovery_operation(self._recovery.checkpoint,model,page,source_name)
+    def write_recovery(self, model, page, source_name, page_id=None):
+        return self._recovery_operation(self._recovery.checkpoint,model,page,source_name,page_id=page_id)
 
-    def clear_recovery(self):
-        return self._recovery_operation(self._recovery.clear)
+    def clear_recovery(self, page_id=None):
+        return self._recovery_operation(self._recovery.clear,page_id=page_id)
 
     def list_recovery(self):
         return self._recovery_operation(self._recovery.list)
@@ -282,39 +287,42 @@ class DesktopProjects:
     def preview_recovery(self, key):
         return self._recovery_operation(self._recovery.preview, key)
 
-    def restore_recovery(self, key, digest=None, defer=False):
+    def restore_recovery(self, key, digest=None, defer=False, page_id=None):
         # A lost read response must not turn the original into a disposable session draft.
         if defer:
             return self._recovery_operation(self._recovery.preview, key, digest)
-        return self._claim_recovery(key, digest)
+        return self._claim_recovery(key, digest, page_id)
 
-    def confirm_recovery(self, key, digest):
+    def confirm_recovery(self, key, digest, page_id=None):
         if not digest:
             raise ValueError('缺少草稿摘要')
-        record = self._claim_recovery(key, digest)
+        record = self._claim_recovery(key, digest, page_id)
         return record if 'error' in record else None
 
-    def _claim_recovery(self, key, digest):
+    def _claim_recovery(self, key, digest, page_id):
+        restore = self._recovery.restore
         self._check_origin()
         with self._files:
-            record = self._recovery_operation(self._recovery.restore, key, digest)
+            record = self._recovery_operation(restore, key, digest, page_id=page_id)
             if 'model' in record:
                 self._unbind()
             return record
 
-    def discard_recovery(self, key):
+    def discard_recovery(self, key, page_id=None):
+        discard = self._recovery.discard
         self._check_origin()
         if not self._active_window().create_confirmation_dialog('删除工程草稿','是否删除所选草稿？'):
             return {'cancelled':True}
-        return self._recovery_operation(self._recovery.discard,key)
+        return self._recovery_operation(discard,key,page_id=page_id)
 
     def _release_recovery(self):
         with self._recovery_files:
             self._recovery.close()
 
-    def project_ui_ready(self, pending=None):
+    def project_ui_ready(self, pending=None, page_id=None):
         self._check_origin()
         with self._files, self._recovery_files:
+            self._page_id = page_id
             self._unbind()
             if self._ready or pending is not None:
                 previous = self._recovery

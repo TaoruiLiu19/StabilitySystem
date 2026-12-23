@@ -2828,6 +2828,7 @@ function projectFileStem(input) {
     return (trainingModel(input) ? '练习-' : '') + name;
 }
 function download(name, data) { let a = document.createElement('a'); let url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 600000); }
+let recoveryPage = [];
 let recoveryWork = Promise.resolve(), recoveryTimer, recoverySource = '', bridgeConnected = false;
 const projectDialog = document.querySelector('#project-unsaved');
 const reviewVerifyDialog = document.querySelector('#review-verify');
@@ -2864,7 +2865,7 @@ function scheduleRecovery() {
             if (!editor.changed || !api)
                 return;
             const draft = recoverySnapshot();
-            const response = await api.write_recovery(draft.model, draft.page, draft.source_name);
+            const response = await api.write_recovery(draft.model, draft.page, draft.source_name, ...recoveryPage);
             if (response?.error)
                 throw Error(response.error);
             sessionStorage.removeItem(reloadDraftKey);
@@ -2881,7 +2882,7 @@ function clearActiveRecovery() {
     if (typeof api?.clear_recovery !== 'function')
         return recoveryWork;
     return queueRecovery(async () => {
-        const response = await api.clear_recovery();
+        const response = await api.clear_recovery(...recoveryPage);
         if (response?.error)
             throw Error(response.error);
         sessionStorage.removeItem(reloadDraftKey);
@@ -3114,7 +3115,7 @@ $('#recovery-list').onclick = event => {
 $('#recovery-discard').onclick = () => projectAction(async () => {
     if (!recoveryDialog.open || !selectedRecovery || recoveryLoading)
         return;
-    const response = await desktopProjects()?.discard_recovery(selectedRecovery);
+    const response = await desktopProjects()?.discard_recovery(selectedRecovery, ...recoveryPage);
     if (response && 'cancelled' in response)
         return;
     if (response && 'error' in response) {
@@ -3154,7 +3155,7 @@ $('#recovery-restore').onclick = () => projectAction(async () => {
             installProject(input, null, record);
             if (api.confirm_recovery) {
                 stopRecoveryTimer();
-                const response = await api.confirm_recovery(key, preview.digest);
+                const response = await api.confirm_recovery(key, preview.digest, ...recoveryPage);
                 if (response?.error)
                     throw Error(response.error);
             }
@@ -3304,13 +3305,14 @@ window.requestProjectClose = async (nativeClose = false) => {
 };
 async function attachDocument(api) {
     const pending = sessionStorage.getItem(reloadDraftKey);
+    recoveryPage = [crypto.randomUUID()];
     if (!pending)
-        return api.project_ui_ready();
+        return api.project_ui_ready(null, ...recoveryPage);
     const draft = JSON.parse(pending);
     await editor.projectAction(async () => {
         document.body.inert = true;
         try {
-            await api.project_ui_ready(draft);
+            await api.project_ui_ready(draft, ...recoveryPage);
             sessionStorage.removeItem(reloadDraftKey);
         }
         catch {

@@ -97,12 +97,13 @@ const reloadDraftKey='wenxing.pending-reload';
 };
 async function attachDocument(api:ProjectBridge){
  const pending=sessionStorage.getItem(reloadDraftKey);
- if(!pending)return api.project_ui_ready();
+ recoveryPage=[crypto.randomUUID()];
+ if(!pending)return api.project_ui_ready(null,...recoveryPage);
  const draft=JSON.parse(pending);
  await editor.projectAction(async()=>{
   document.body.inert=true;
   try{
-   await api.project_ui_ready(draft);
+   await api.project_ui_ready(draft,...recoveryPage);
    sessionStorage.removeItem(reloadDraftKey);
   }catch{
    // This is the previous editor snapshot, possibly still incomplete.

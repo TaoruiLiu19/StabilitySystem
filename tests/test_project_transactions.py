@@ -74,6 +74,60 @@ class ProjectTransactions(unittest.TestCase):
         self.assertEqual(self.b.read_bytes(),b'changed during confirmation')
         self.assertEqual(self.api._project.path,self.a)
 
+    def test_delayed_draft_operations_cannot_mutate_handoff(self):
+        from threading import Event, Thread, current_thread
+        from unittest.mock import patch
+        for fail in (False, True):
+            for op in ('write', 'clear'):
+                with self.subTest(fail=fail, op=op), TemporaryDirectory() as folder:
+                    root = Path(folder)
+                    origin = 'http://127.0.0.1:8010'
+                    api = DesktopProjects(origin,1,2,root)
+                    paused, resume = Event(), Event()
+                    def get_url():
+                        if current_thread() is old:
+                            paused.set()
+                            if not resume.wait(10):
+                                raise TimeoutError
+                        return origin+'/'
+                    results = []
+                    def delayed():
+                        results.append(api.write_recovery({'case_name':'older'},0,'')
+                                       if op=='write' else api.clear_recovery())
+                    old = Thread(target=delayed)
+                    api._window = SimpleNamespace(get_current_url=get_url)
+                    api.project_ui_ready()
+                    previous = api._recovery
+                    try:
+                        api.write_recovery({'case_name':'safe'},0,'')
+                        old.start()
+                        self.assertTrue(paused.wait(5))
+                        pending = dict(model={'case_name':'newest'},page=0,source_name='')
+                        if fail:
+                            with patch.object(previous,'checkpoint',side_effect=PermissionError), self.assertRaises(PermissionError):
+                                api.project_ui_ready(pending)
+                        else:
+                            api.project_ui_ready(pending)
+                        resume.set()
+                        old.join(5)
+                        self.assertEqual(len(results),1)
+                        self.assertEqual([json.loads(p.read_bytes())['model']['case_name']
+                                          for p in root.glob('*.json')],['safe' if fail else 'newest'])
+                        self.assertEqual(len(api.list_recovery()),1)
+                    finally:
+                        resume.set()
+                        old.join(5)
+                        previous.close()
+                        api._release_recovery()
+
+    def test_previous_page_arriving_after_handoff(self):
+        self.api.project_ui_ready(None,'old')
+        self.api.project_ui_ready(None,'new')
+        self.api.write_recovery({'case_name':'new'},0,'','new')
+        self.assertIn('error',self.api.write_recovery({'case_name':'old'},0,'','old'))
+        self.assertIn('error',self.api.clear_recovery('old'))
+        self.assertEqual(json.loads(next((self.root/'drafts').glob('*.json')).read_bytes())['model']['case_name'],'new')
+
     def test_ready_legacy_client_explicitly_selects_destination(self):
         self.api.project_ui_ready()
         self.selected = self.a

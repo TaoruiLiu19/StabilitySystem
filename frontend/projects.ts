@@ -4,6 +4,7 @@ function projectFileStem(input:Model|null):string {
 }
 function download(name,data){let a=document.createElement('a');let url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),600000)}
 
+let recoveryPage:[]|[string]=[];
 let recoveryWork=Promise.resolve(),recoveryTimer:number|undefined,recoverySource='',bridgeConnected=false;
 const projectDialog=document.querySelector<HTMLDialogElement>('#project-unsaved')!;
 const reviewVerifyDialog=document.querySelector<HTMLDialogElement>('#review-verify')!;
@@ -37,7 +38,7 @@ function scheduleRecovery(){
    const api=desktopProjects();
    if(!editor.changed||!api)return;
    const draft=recoverySnapshot();
-   const response=await api.write_recovery(draft.model,draft.page,draft.source_name);
+   const response=await api.write_recovery(draft.model,draft.page,draft.source_name,...recoveryPage);
    if(response?.error)throw Error(response.error);
    sessionStorage.removeItem(reloadDraftKey);
   },'无法保存自动草稿，请手动保存模型。');
@@ -52,7 +53,7 @@ function clearActiveRecovery(){
  const api=desktopProjects();
  if(typeof api?.clear_recovery!=='function')return recoveryWork;
  return queueRecovery(async()=>{
-  const response=await api.clear_recovery();
+  const response=await api.clear_recovery(...recoveryPage);
   if(response?.error)throw Error(response.error);
   sessionStorage.removeItem(reloadDraftKey);
  },'无法清理上次的自动草稿。');
