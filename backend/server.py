@@ -77,7 +77,7 @@ class Handler(BaseHTTPRequestHandler):
                         '/api/calculate-presentation': calculate_with_presentation, '/api/layout-preview': preview_hydraulic_layout,
                         '/api/manual-layout-check': check_manual_layout, '/api/beam-input-check': check_beam_input,
                         '/api/beam-support-conversion': convert_support_coordinates, '/api/compare': compare_models}
-        allowed = calculations.keys() | {'/api/route-table'} | {f'/api/export/{kind}' for kind in EXPORT_KINDS}
+        allowed = calculations.keys() | {'/api/route-table','/api/read-project'} | {f'/api/export/{kind}' for kind in EXPORT_KINDS}
         if target.path not in allowed:
             self.send_error(404); return
         host = self.headers.get('Host', '')
@@ -96,6 +96,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             limit = 2*MAX_REQUEST_BYTES+80 if target.path in ('/api/compare','/api/measure') else MAX_REQUEST_BYTES
             if not 0 < length <= limit: raise ValueError('请求大小无效')
+            if target.path == '/api/read-project':
+                from app.project_file import decode_project
+                if target.query:
+                    raise ValueError('模型导入地址无效')
+                self.json_response(200, decode_project(self.rfile.read(length)))
+                return
             model = json.loads(self.rfile.read(length))
             if not isinstance(model, dict): raise ValueError('模型必须是 JSON 对象')
             query = parse_qs(target.query, keep_blank_values=True, strict_parsing=True) if target.query else {}

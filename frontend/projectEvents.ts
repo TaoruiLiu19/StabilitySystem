@@ -71,7 +71,7 @@ $('#file').onchange=e=>{
  input.value='';
  if(!file)return;
  projectAction(async()=>{
-   const data=prepareProject(JSON.parse(await file.text()));
+   const data=prepareProject(await WorkbenchApi.readProject(file));
    if(await confirmProjectChange('打开其他模型'))await installCopy(data);
  });
 };

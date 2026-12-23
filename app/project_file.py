@@ -91,6 +91,12 @@ def check_project(model):
         raise ValueError('模型版本信息无效')
     if version>MODEL_VERSION:
         raise ValueError('此模型由更新版本保存，请升级软件后打开')
+    # JSON loses the distinction between 2 and 2.0 on the JavaScript bridge.
+    # Preserve the layout parser's string/integer contract before crossing it.
+    if isinstance(model.get('column_count'), float):
+        raise ValueError('悬架纵列数须为 2、3 或 4')
+    if isinstance(model.get('circuit_count'), float):
+        raise ValueError('液压回路数须为 3、4 或 6')
 
 
 def check_coefficient(model):

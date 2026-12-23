@@ -1,5 +1,14 @@
 var WorkbenchApi;
 (function (WorkbenchApi) {
+    async function readProject(file) {
+        // Preserve the original JSON numeric tokens until Python checks the layout.
+        const response = await fetch('/api/read-project', { method: 'POST', body: file });
+        const data = await response.json();
+        if (!response.ok)
+            throw Error(data.error);
+        return data;
+    }
+    WorkbenchApi.readProject = readProject;
     function post(path, payload) {
         return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     }
@@ -776,7 +785,7 @@ comparisonFile.onchange = () => {
     const file = comparisonFile.files?.[0];
     comparisonFile.value = '';
     if (file)
-        void chooseComparison(async () => ({ name: file.name, model: JSON.parse((await file.text()).replace(/^\ufeff/, '')) }));
+        void chooseComparison(async () => ({ name: file.name, model: await WorkbenchApi.readProject(file) }));
 };
 comparisonExample.onchange = () => {
     const example = examples.find(item => item.name === comparisonExample.value);
@@ -3247,7 +3256,7 @@ $('#file').onchange = e => {
     if (!file)
         return;
     projectAction(async () => {
-        const data = prepareProject(JSON.parse(await file.text()));
+        const data = prepareProject(await WorkbenchApi.readProject(file));
         if (await confirmProjectChange('打开其他模型'))
             await installCopy(data);
     });

@@ -489,6 +489,24 @@ class BrowserInputs(unittest.TestCase):
         self.assertEqual(calculate(self.save_reopen()),calculate(dict(raw,k1=3,route_loads_enabled=True,
                                                                       route_wind_mode='输入侧向合力')))
 
+    def test_float_layout_file_entries(self):
+        self.connect_files()
+        self.api._window.create_file_dialog=lambda *args,**kw:str(self.b)
+        for key,value in [('column_count',2.0),('circuit_count',3.0)]:
+            bad = dict(load('例3-1'),case_name='bad',**{key:value})
+            with self.assertRaises(ValueError):
+                calculate(bad)
+            self.b.write_text(json.dumps(bad),encoding='utf8')
+            for entry in ('desktop','browser'):
+                with self.subTest(key=key,entry=entry):
+                    if entry=='desktop':
+                        self.page.evaluate('openModel()')
+                    else:
+                        self.page.set_input_files('#file',self.b)
+                        self.page.wait_for_function('!editor.projectBusy')
+                    self.assertEqual(self.page.evaluate('editor.model.case_name'),'A')
+                    self.assertIn('数须为',self.page.locator('#project-file-status').inner_text())
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive

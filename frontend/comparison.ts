@@ -111,7 +111,7 @@ comparisonChoose.onclick=()=>{
 comparisonFile.onchange=()=>{
  const file=comparisonFile.files?.[0];
  comparisonFile.value='';
- if(file)void chooseComparison(async()=>({name:file.name,model:JSON.parse((await file.text()).replace(/^\ufeff/,''))}));
+ if(file)void chooseComparison(async()=>({name:file.name,model:await WorkbenchApi.readProject(file)}));
 };
 comparisonExample.onchange=()=>{
  const example=examples.find(item=>item.name===comparisonExample.value);
