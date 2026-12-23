@@ -524,6 +524,14 @@ class BrowserInputs(unittest.TestCase):
                 }""",model)
                 self.assertEqual(actual,expected)
 
+    def test_large_browser_project_remains_editable(self):
+        raw=dict(load('例3-1'),case_name='large')
+        data=json.dumps(raw).encode()+b' '*110000
+        self.page.set_input_files('#file',dict(name='large.json',mimeType='application/json',buffer=data))
+        self.page.wait_for_function('!editor.projectBusy')
+        self.assertEqual(self.page.evaluate('editor.model.case_name'),'large',
+                         self.page.locator('#project-file-status').inner_text())
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive
