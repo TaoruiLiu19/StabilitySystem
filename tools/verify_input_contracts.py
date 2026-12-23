@@ -473,6 +473,22 @@ class BrowserInputs(unittest.TestCase):
         self.edit_choice('circuit_count','4回路')
         self.assertEqual(self.save_reopen()['circuit_count'],'4回路')
 
+    def test_route_activation_save_reopen(self):
+        self.connect_files()
+        raw = load('三纵列_坡面')
+        self.open_fixture(dict(raw,route_loads_enabled=False,route_wind_mode=None))
+        self.edit_choice('route_loads_enabled','true')
+        pending = self.save_reopen()
+        self.assertTrue(pending['route_loads_enabled'])
+        with self.assertRaisesRegex(ValueError,'侧风'):
+            calculate(pending)
+        self.assertTrue(self.page.evaluate("""async()=>{await run()
+            openInputPage(fields.findIndex(g=>visibleFields(g).some(f=>f[0]==='route_wind_mode')))
+            return !editor.result && !document.querySelector('#field-route_wind_mode').value}"""))
+        self.edit_choice('route_wind_mode','输入侧向合力')
+        self.assertEqual(calculate(self.save_reopen()),calculate(dict(raw,k1=3,route_loads_enabled=True,
+                                                                      route_wind_mode='输入侧向合力')))
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive

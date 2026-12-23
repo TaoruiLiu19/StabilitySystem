@@ -1230,6 +1230,8 @@ function prepareNumericFields(m) {
             m[key] = Number(level) + '级';
     }
 }
+// A saved, incomplete selection must remain editable and fail calculation.
+const pendingWind = '待选择';
 const twinLayout = { column_count: '4纵列', circuit_count: '6回路' };
 function normalizeModel(input) {
     const m = structuredClone(input);
@@ -1288,7 +1290,7 @@ function normalizeModel(input) {
     }
     if (!('route_wind_mode' in m))
         m.route_wind_mode = windMethods[0];
-    else if (!standard && m.route_loads_enabled && !windMethods.includes(m.route_wind_mode))
+    else if (!standard && m.route_loads_enabled && m.route_wind_mode !== pendingWind && !windMethods.includes(m.route_wind_mode))
         throw Error('侧风取值方式无效');
     if (m.twin_trailer_enabled) {
         if (m.column_count !== twinLayout.column_count || m.circuit_count !== twinLayout.circuit_count)
@@ -2478,6 +2480,8 @@ function bindFormEvents(editor) {
                 document.querySelectorAll('[data-stop-station]').forEach(input => input.placeholder = e.target.value || '—');
         }
         syncDerivedStandard(next);
+        if (!standardInput(next) && next.route_loads_enabled && !windMethods.includes(next.route_wind_mode))
+            next.route_wind_mode = pendingWind;
         applyEdit(next);
         if (key === 'suspension_grid') {
             $('#suspension-counts').innerHTML = suspensionCountsHTML();

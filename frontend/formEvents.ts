@@ -133,6 +133,8 @@ $('#form').oninput=e=>{
   if(key==='collapse_gap_mm')document.querySelectorAll<HTMLInputElement>('[data-stop-station]').forEach(input=>input.placeholder=e.target.value||'—');
  }
  syncDerivedStandard(next);
+ if(!standardInput(next)&&next.route_loads_enabled&&!windMethods.includes(next.route_wind_mode))
+   next.route_wind_mode=pendingWind;
  applyEdit(next);
  if(key==='suspension_grid'){
   $('#suspension-counts').innerHTML=suspensionCountsHTML();

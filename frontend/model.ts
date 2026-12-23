@@ -123,6 +123,8 @@ function prepareNumericFields(m:Model){
  }
 }
 
+// A saved, incomplete selection must remain editable and fail calculation.
+const pendingWind='待选择';
 const twinLayout={column_count:'4纵列',circuit_count:'6回路'} as const;
 function normalizeModel(input: Model): Model {
   const m: Model = structuredClone(input);
@@ -173,7 +175,7 @@ function normalizeModel(input: Model): Model {
     else if(typeof m[key]!=='boolean')throw new Error((fieldNames[key]||key)+'必须为布尔值');
   }
   if(!('route_wind_mode' in m))m.route_wind_mode=windMethods[0];
-  else if(!standard&&m.route_loads_enabled&&!windMethods.includes(m.route_wind_mode))
+  else if(!standard&&m.route_loads_enabled&&m.route_wind_mode!==pendingWind&&!windMethods.includes(m.route_wind_mode))
     throw Error('侧风取值方式无效');
   if(m.twin_trailer_enabled){
     if(m.column_count!==twinLayout.column_count||m.circuit_count!==twinLayout.circuit_count)
