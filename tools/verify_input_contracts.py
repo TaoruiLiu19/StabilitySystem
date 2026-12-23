@@ -138,13 +138,20 @@ class BrowserInputs(unittest.TestCase):
         result = self.page.evaluate("""m=>{
           displayProject(m,null);
           let reads=0;
-          editor.model.suspension_grid=new Proxy(editor.model.suspension_grid,{
+          // WorkbenchSession freezes its input. Observe a temporary view instead.
+          const view={...editor.model,suspension_grid:new Proxy(editor.model.suspension_grid,{
             get(target,key){reads++;return target[key]}
-          });
-          const field=fields.flatMap(g=>g.fields).find(f=>f[0]==='collapse_stop_grid');
-          const error=fieldProblem(field);
-          return {reads,error};
+          })};
+          Object.defineProperty(editor,'model',{value:view,configurable:true});
+          try{
+            const field=fields.flatMap(g=>g.fields).find(f=>f[0]==='collapse_stop_grid');
+            const error=fieldProblem(field), invalidReads=reads;
+            view.n=view.suspension_grid.length;
+            fieldProblem(field);
+            return {reads:invalidReads,validReads:reads-invalidReads,error};
+          }finally{delete editor.model}
         }""",model)
+        self.assertGreater(result['validReads'],0)
         self.assertEqual(result['reads'],0)
         self.assertTrue(result['error'])
 
