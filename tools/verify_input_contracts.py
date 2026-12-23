@@ -693,6 +693,22 @@ class BrowserInputs(unittest.TestCase):
                 else:
                     self.assertIn('悬架纵列数须为',result[:30])
 
+    def test_all_examples_disk_roundtrip(self):
+        from tools.compare_baseline import expected_hashes
+        self.connect_files()
+        for name in expected_hashes():
+            with self.subTest(name=name):
+                raw=load(name)
+                self.open_fixture(raw)
+                saved=self.save_reopen()
+                self.assertEqual(saved['k1'],3)
+                expected=calculate(dict(raw,k1=3))
+                self.assertEqual(calculate(saved),expected)
+                sent=self.page.evaluate('async()=>{await run();return editor.resultModel}')
+                self.assertIsNotNone(sent)
+                self.assertEqual(calculate(sent),expected)
+                self.page.click('#back-input')
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive

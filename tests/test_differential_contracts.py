@@ -55,6 +55,29 @@ class DifferentialContracts(unittest.TestCase):
                         report = cb.compare(cb.ROOT,root,'例3-1',cb.BASE)
                     self.assertIn(path,[d['path'] for d in report['differences']])
 
+    def test_save_contract_never_exempts_calculations_or_changed_coefficients(self):
+        path='$.commands.convert-supports.body.k1'
+        missing={'missing':True}
+        self.assertTrue(cb.fixed_coefficient_save(path,missing,3.0))
+        for candidate in (2.0,3,True,None,'3'):
+            self.assertFalse(cb.fixed_coefficient_save(path,missing,candidate))
+        self.assertFalse(cb.fixed_coefficient_save(path,2.0,3.0))
+        self.assertFalse(cb.fixed_coefficient_save('$.output.results.k1',missing,3.0))
+
+    def test_reference_case_includes_real_cli_file_operations(self):
+        name=next(n for n in cb.expected_hashes() if '例3-1' in n)
+        row=cb.run(cb.ROOT,{name:load(name)})[name]
+        commands=row.get('commands',{})
+        self.assertEqual(set(commands),{'convert-supports','compare','compare-invalid','measure',
+                                        'import-route-table','export','verify-review'})
+        for key,result in commands.items():
+            with self.subTest(key=key):
+                if key in ('compare-invalid','verify-review'):
+                    self.assertNotEqual(result['exit'],0)
+                else:
+                    self.assertEqual(result['exit'],0,result['stderr'])
+                    self.assertTrue(result['body'])
+
     def test_worker_joins_server_before_interpreter_exit(self):
         for payload in ('{}', 'invalid'):
             with self.subTest(payload=payload), patch.object(cb, 'ThreadingHTTPServer') as factory, \

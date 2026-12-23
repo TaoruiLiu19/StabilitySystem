@@ -143,6 +143,43 @@ def local_server(handler):
             thread.join()
 
 
+def cli_file_operations(data):
+    """Exercise non-interactive file commands in each archive's own interpreter."""
+    rows = {}
+    with TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        standard = folder/'standard.json'
+        standard.write_bytes(data)
+        legacy = folder/'legacy.json'
+        legacy.write_text(json.dumps(dict(n=12,a_m=1.5,beam_cargo_xg_mm=0,column_count=2.0)),encoding='utf8')
+        route = next(Path('examples').glob('*三纵列_坡面*.stab_model'))
+        survey = folder/'survey.csv'
+        survey.write_text('路段名称,纵坡 / %,横坡 / %\n测试段,1,-2\n',encoding='utf-8-sig')
+        broken = folder/'broken.zip'
+        broken.write_bytes(b'not a review archive')
+
+        def capture(label, *args, output=None):
+            command = [sys.executable,'-B','-X','utf8','cli.py',label.removesuffix('-invalid'),*args]
+            if output:
+                command.extend(['-o',output])
+            proc = subprocess.run(command, capture_output=True, encoding='utf8',timeout=60)
+            body = proc.stdout
+            if output and output.is_file():
+                body = (json.loads(output.read_bytes()) if output.suffix=='.json'
+                        else output.read_bytes().decode('utf8'))
+            rows[label] = dict(exit=proc.returncode,stderr=proc.stderr,body=body)
+
+        capture('convert-supports',legacy,'--reference','center','--position-unit','m',
+                '--positions','1,-1',output=folder/'supports.json')
+        capture('compare',standard,standard,output=folder/'comparison.json')
+        capture('compare-invalid',legacy,standard)
+        capture('measure',standard)
+        capture('import-route-table',route,survey,'--mode','replace',output=folder/'route.json')
+        capture('export',folder/'route.json','--type','route_csv',output=folder/'route.csv')
+        capture('verify-review',broken,'--json')
+    return rows
+
+
 def worker():
     sys.path.insert(0, str(Path.cwd()))
     from app.service import calculate, calculate_raw
@@ -157,6 +194,8 @@ def worker():
                     row = invocation(calculate, json.loads(data))
                     row['raw'] = invocation(calculate_raw, json.loads(data), raw=True)
                 row['cli'], row['http'] = adapters(data, server.server_port)
+                if name.startswith('例3-1_'):
+                    row['commands'] = cli_file_operations(data)
                 line = json.dumps([name, row], allow_nan=False)
             except Exception as exc:
                 line = json.dumps([name, {'worker_error': {'message': repr(exc), 'exit': None}}])
@@ -234,6 +273,12 @@ def example_changes(base, candidate, examples):
                        old=sha256(original.encode()).hexdigest(), new=sha256(text.encode()).hexdigest())
 
 
+def fixed_coefficient_save(path, old, new):
+    """Only explicit file outputs gained a mandatory k1. Never exempt solver results."""
+    return (path in ('$.commands.convert-supports.body.k1','$.commands.import-route-table.body.k1')
+            and old == {'missing': True} and type(new) is float and new == 3.0)
+
+
 def compare(base, candidate, pattern, commit):
     examples = {p.stem: json.loads(p.read_text(encoding='utf-8-sig'))
                 for p in sorted((base/'examples').glob('*.stab_model'))}
@@ -250,6 +295,7 @@ def compare(base, candidate, pattern, commit):
     new = run(candidate, cases)
     hashes = {k: digest(old[k]['output']) for k in cases if k in examples and 'output' in old[k]}
     diffs = []
+    save_changes = []
     for label, rows in [('reference',ref), ('base',old), ('candidate',new)]:
         if rows.process_error:
             diffs.append(dict(model=label, path='$.worker_error',
@@ -272,10 +318,13 @@ def compare(base, candidate, pattern, commit):
                               old=old[name].get('worker_error'), new=new[name].get('worker_error')))
             continue
         for path, a, b in differences(old[name], new[name]):
+            if commit == BASE and fixed_coefficient_save(path,a,b):
+                save_changes.append(dict(model=name,path=path,old=a,new=b))
+                continue
             diffs.append(dict(model=name, path=path, old=a, new=b,
                               codes=[old[name]['cli']['exit'], new[name]['cli']['exit']],
                               http=[old[name]['http']['status'], new[name]['http']['status']]))
-    return dict(count=len(cases), hashes=hashes, differences=diffs)
+    return dict(count=len(cases), hashes=hashes, differences=diffs, save_changes=save_changes)
 
 
 def main():
@@ -296,6 +345,8 @@ def main():
         candidate = folder/'base' if args.candidate == '@base' else Path(args.candidate).resolve()
         report = compare(folder/'base', candidate, args.case, commit)
     report['base'] = commit
+    for item in report.get('save_changes',[]):
+        print('Explicit k1 on save:',item)
     if args.report:
         args.report.parent.mkdir(exist_ok=True, parents=True)
         args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
