@@ -54,7 +54,7 @@ $('#form').oninput=e=>{
  // Number controls report "" for both a deliberate clear and unfinished
  // exponent/sign input. Keep the latter invalid across renders and drafts.
  const valueText=e.target.validity?.badInput && key!=='n' && key!=='n1'
-   ?'数字未输入完整':e.target.value;
+   ?incompleteNumber:e.target.value;
  if(e.target.dataset.beamZone!==undefined){
   key='beam_reinforcements';
   const rows=[...beamZoneRows()], i=Number(e.target.dataset.beamZone);

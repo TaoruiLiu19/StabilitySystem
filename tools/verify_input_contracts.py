@@ -709,6 +709,25 @@ class BrowserInputs(unittest.TestCase):
                 self.assertEqual(calculate(sent),expected)
                 self.page.click('#back-input')
 
+    def test_invalid_rating_reopen_does_not_show_default(self):
+        self.connect_files()
+        self.open_fixture(dict(load('三纵列_三回路'),suspension_limit_kN=300,
+                               circuit_suspension_limits_kN={'A':'10'}))
+        p=self.page
+        p.evaluate('openInputPage(3)')
+        rating=p.locator('[data-circuit-rating="A"]')
+        rating.click()
+        rating.press('Control+a')
+        rating.press_sequentially('1e')
+        self.save_reopen()
+        p.evaluate('openInputPage(3)')
+        self.assertIn('未输入完整',rating.get_attribute('placeholder') or '')
+        p.click('#calculate')
+        self.assertFalse(p.evaluate('!!editor.resultModel'))
+        rating.fill('10')
+        p.evaluate('run()')
+        self.assertEqual(p.evaluate('editor.result.results.assessment.state'),'不满足')
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive

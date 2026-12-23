@@ -2311,7 +2311,20 @@ function renderOverview() {
     $('#page-error').hidden = true;
     updateSchematic();
 }
+const incompleteNumber = '数字未输入完整';
 function render() {
+    renderInputs();
+    // A number control sanitizes an invalid saved value to an empty display.
+    // Do not show an inherited rating while the field still needs correction.
+    for (const input of Array.from(document.querySelectorAll('#form input[type=number]'))) {
+        if (input.defaultValue !== incompleteNumber)
+            continue;
+        const fallback = input.placeholder;
+        input.placeholder = incompleteNumber;
+        input.addEventListener('input', () => { input.placeholder = fallback; }, { once: true });
+    }
+}
+function renderInputs() {
     showGuide(false);
     $('#input-page').dataset.page = overviewMode ? 'all' : String(page);
     $('#pick-vehicle').hidden = overviewMode || ![0, 2].includes(page);
@@ -2426,7 +2439,7 @@ function bindFormEvents(editor) {
         // Number controls report "" for both a deliberate clear and unfinished
         // exponent/sign input. Keep the latter invalid across renders and drafts.
         const valueText = e.target.validity?.badInput && key !== 'n' && key !== 'n1'
-            ? '数字未输入完整' : e.target.value;
+            ? incompleteNumber : e.target.value;
         if (e.target.dataset.beamZone !== undefined) {
             key = 'beam_reinforcements';
             const rows = [...beamZoneRows()], i = Number(e.target.dataset.beamZone);
