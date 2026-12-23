@@ -585,6 +585,32 @@ class BrowserInputs(unittest.TestCase):
                     p.evaluate('run()')
                     self.assertEqual(p.evaluate('editor.result.results.assessment.state'),'满足')
 
+    def test_strict_nested_integer_tokens(self):
+        wind=dict(load('三纵列_坡面'),route_wind_mode='按教材风级估算',route_wind_level=6.0,
+                  route_wind_area_m2=50,route_wind_shape=load('例3-1')['shape'],route_wind_terrain='A')
+        stop=load('四纵列_分位置')
+        self.connect_files()
+        self.api._window.create_file_dialog=lambda *args,**kw:str(self.b)
+        for key in ('route_wind_level','axle','column'):
+            current=wind if key=='route_wind_level' else json.loads(json.dumps(stop))
+            if current is not wind:
+                row=current['collapse_stop_properties'][0]
+                row[key]=float(row[key])
+            with self.assertRaises(ValueError):
+                calculate(current)
+            self.b.write_text(json.dumps(current),encoding='utf8')
+            for entry in ('desktop','browser'):
+                with self.subTest(key=key,entry=entry):
+                    if entry=='desktop':
+                        self.page.evaluate('openModel()')
+                    else:
+                        self.page.set_input_files('#file',self.b)
+                        self.page.wait_for_function('!editor.projectBusy')
+                    self.assertEqual(self.page.evaluate('editor.model.case_name'),'A')
+        self.open_fixture(dict(wind,route_wind_level=6,case_name='valid'))
+        self.page.evaluate('run()')
+        self.assertIsNotNone(self.page.evaluate('editor.resultModel'))
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive

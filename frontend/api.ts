@@ -1,20 +1,30 @@
 namespace WorkbenchApi {
   export async function readProject(file:File):Promise<Model> {
     // Read editable files locally, including files larger than a calculation
-    // request. Keep numeric tokens for the top-level layout counts only.
+    // request. Capture the spelling of numbers whose JSON type matters.
     const counts=new WeakMap<object,Map<string,string|undefined>>();
     const model=JSON.parse(await file.text(),function(key,value,context?:{source:string}){
-      if(typeof value==='number'&&(key==='column_count'||key==='circuit_count')){
+      if(typeof value==='number'&&['column_count','circuit_count','route_wind_level','axle','column'].includes(key)){
         if(!counts.has(this))counts.set(this,new Map());
         counts.get(this)!.set(key,context?.source);
       }
       return value;
     });
     let needsDecoder=false;
-    for(const [key,source] of counts.get(model)??[]){
+    function checkInteger(row:Model,key:string,message:string){
+      if(!counts.get(row)?.has(key))return;
+      const source=counts.get(row)!.get(key);
       if(source===undefined)needsDecoder=true;
-      else if(/[.eE]/.test(source))
-        throw Error(key==='column_count'?'悬架纵列数须为 2、3 或 4':'液压回路数须为 3、4 或 6');
+      else if(/[.eE]/.test(source))throw Error(message);
+    }
+    checkInteger(model,'column_count','悬架纵列数须为 2、3 或 4');
+    checkInteger(model,'circuit_count','液压回路数须为 3、4 或 6');
+    if(model&&!standardInput(model)){
+      if(model.route_loads_enabled&&model.route_wind_mode===windMethods[2])
+        checkInteger(model,'route_wind_level','坡面侧风的风力等级须为整数');
+      if(model.collapse_enabled&&Array.isArray(model.collapse_stop_properties))
+        for(const row of model.collapse_stop_properties)
+          for(const key of ['axle','column'])checkInteger(row,key,'分位置限位参数须选择整数轴线和纵列');
     }
     if(!needsDecoder)return model;
     // Older browsers lack JSON.parse source context.

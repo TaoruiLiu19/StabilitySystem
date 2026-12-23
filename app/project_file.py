@@ -102,6 +102,18 @@ def check_editable_project(model):
         raise ValueError('悬架纵列数须为 2、3 或 4')
     if isinstance(model.get('circuit_count'), float):
         raise ValueError('液压回路数须为 3、4 或 6')
+    explicit = (model.get('explicit_layout') or str(model.get('column_count',2)).removesuffix('纵列')!='2'
+                or str(model.get('circuit_count',3)).removesuffix('回路').strip()!='3')
+    if not explicit:
+        return
+    if (model.get('route_loads_enabled') and model.get('route_wind_mode')=='按教材风级估算'
+            and isinstance(model.get('route_wind_level'),float)):
+        raise ValueError('坡面侧风的风力等级须为整数')
+    rows = model.get('collapse_stop_properties')
+    if model.get('collapse_enabled') and isinstance(rows,list):
+        for row in rows:
+            if isinstance(row,dict) and any(isinstance(row.get(k),float) for k in ('axle','column')):
+                raise ValueError('分位置限位参数须选择整数轴线和纵列')
 
 
 def check_coefficient(model):
