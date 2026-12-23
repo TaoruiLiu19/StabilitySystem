@@ -4,6 +4,8 @@ var WorkbenchApi;
     function checkNumbers(value) {
         if (typeof value === 'number' && !Number.isFinite(value))
             throw Error('模型中存在超出范围的数值');
+        if (typeof value === 'number' && Number.isInteger(value) && !Number.isSafeInteger(value))
+            throw Error('模型中的数值超出编辑器安全整数范围，请将大整数标识保存为文本');
         if (value && typeof value === 'object')
             Object.values(value).forEach(checkNumbers);
     }

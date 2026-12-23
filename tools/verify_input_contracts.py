@@ -112,6 +112,27 @@ class BrowserInputs(unittest.TestCase):
             self.assertEqual(calculate(self.save_reopen()),calculate(dict(raw,n1=load('例3-1')['n1'],k1=3)))
 
 
+    def test_unsafe_extension_integer(self):
+        self.connect_files()
+        self.api._window.create_file_dialog=lambda *args,**kw:str(self.b)
+        for value in (9007199254740993,-9007199254740993):
+            raw = dict(load('例3-1'),case_name='unsafe',external=[{'record_id':value}])
+            original = json.dumps(raw).encode()
+            self.b.write_bytes(original)
+            for entry in ('desktop','browser'):
+                with self.subTest(entry=entry,value=value):
+                    if entry=='desktop':
+                        self.page.evaluate('openModel()')
+                    else:
+                        self.page.set_input_files('#file',self.b)
+                        self.page.wait_for_function('!editor.projectBusy')
+                    self.assertEqual(self.page.evaluate('editor.model.case_name'),'A')
+                    self.assertEqual(self.b.read_bytes(),original)
+        raw['external'][0]['record_id']=9007199254740991
+        self.open_fixture(raw)
+        self.assertEqual(self.save_reopen()['external'],raw['external'])
+
+
     def connect_files(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)

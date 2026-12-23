@@ -93,9 +93,22 @@ def check_project(model):
         raise ValueError('此模型由更新版本保存，请升级软件后打开')
 
 
+def _check_editor_precision(value):
+    # The JS bridge would silently round integer IDs before the editor sees them.
+    if isinstance(value,dict):
+        for item in value.values():
+            _check_editor_precision(item)
+    elif isinstance(value,list):
+        for item in value:
+            _check_editor_precision(item)
+    elif isinstance(value,(int,float)) and abs(value)>9007199254740991:
+        raise ValueError('模型中的数值超出编辑器安全整数范围，请将大整数标识保存为文本')
+
+
 def check_editable_project(model):
     """Validate files and records crossing into the editor, outside the solver."""
     check_project(model)
+    _check_editor_precision(model)
     # JSON loses the distinction between 2 and 2.0 on the JavaScript bridge.
     # Preserve the layout parser's string/integer contract before crossing it.
     if isinstance(model.get('column_count'), float):
