@@ -1230,6 +1230,7 @@ function prepareNumericFields(m) {
             m[key] = Number(level) + '级';
     }
 }
+const twinLayout = { column_count: '4纵列', circuit_count: '6回路' };
 function normalizeModel(input) {
     const m = structuredClone(input);
     prepareNumericFields(m);
@@ -1290,7 +1291,7 @@ function normalizeModel(input) {
     else if (!standard && m.route_loads_enabled && !windMethods.includes(m.route_wind_mode))
         throw Error('侧风取值方式无效');
     if (m.twin_trailer_enabled) {
-        if (m.column_count !== '4纵列' || m.circuit_count !== '6回路')
+        if (m.column_count !== twinLayout.column_count || m.circuit_count !== twinLayout.circuit_count)
             throw Error('横向拼车须采用 4 纵列、6 回路');
         m.explicit_layout = true;
     }
@@ -2445,10 +2446,16 @@ function bindFormEvents(editor) {
             if (!key)
                 return;
             const previous = next[key];
+            // Refuse the transition before resizing the grid or discarding any stops.
+            if (next.twin_trailer_enabled && (key === 'column_count' || key === 'circuit_count') &&
+                e.target.value !== twinLayout[key]) {
+                e.target.value = previous;
+                paintProjectState('横向拼车需要四纵列、六回路。请先关闭横向拼车，再调整布置。', true);
+                return;
+            }
             next[key] = ['manual', 'acc_on', 'beam_enabled', 'explicit_layout', 'collapse_enabled', 'route_loads_enabled', 'trailer_outline_enabled', 'twin_trailer_enabled'].includes(key) ? e.target.value === 'true' : e.target.value;
             if (key === 'twin_trailer_enabled' && next[key] === true) {
-                next.column_count = '4纵列';
-                next.circuit_count = '6回路';
+                Object.assign(next, twinLayout);
                 next.explicit_layout = true;
                 if (!next.hydraulic_interconnects)
                     next.hydraulic_interconnects = '';

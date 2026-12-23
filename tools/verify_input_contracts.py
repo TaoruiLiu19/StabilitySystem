@@ -436,6 +436,43 @@ class BrowserInputs(unittest.TestCase):
         self.assertEqual(calculate(sent),result)
         self.assertEqual(calculate(saved),calculate(dict(raw,k1=3)))
 
+    def open_fixture(self, model):
+        self.a.write_text(json.dumps(model),encoding='utf8')
+        self.api._window.create_file_dialog=lambda *args,**kw:str(self.a)
+        self.page.evaluate('openModel()')
+        self.assertEqual(self.page.evaluate('editor.model.case_name'),model['case_name'])
+
+    def edit_choice(self,key,value):
+        self.page.evaluate("""k=>openInputPage(fields.findIndex(g=>
+            visibleFields(g).some(f=>f[0]===k)))""",key)
+        self.page.select_option('#field-'+key,value)
+
+    def save_reopen(self):
+        page = self.page
+        page.keyboard.press('Control+s')
+        page.wait_for_function('!editor.projectBusy && !editor.changed')
+        saved = json.loads(self.a.read_bytes())
+        page.evaluate('newModel()')
+        page.evaluate('openModel()')
+        self.assertEqual(page.evaluate('editor.projectLocation?.name'),self.a.name,
+                         page.locator('#project-file-status').inner_text())
+        self.assertEqual(page.evaluate('editor.model.case_name'),saved['case_name'])
+        return saved
+
+    def test_twin_edit_save_reopen(self):
+        self.connect_files()
+        model = load('横向拼车')
+        self.open_fixture(model)
+        for key,value in [('column_count','3纵列'),('circuit_count','4回路')]:
+            self.edit_choice(key,value)
+            saved = self.save_reopen()
+            self.assertTrue(saved['twin_trailer_enabled'])
+            self.assertEqual((saved['column_count'],saved['circuit_count']),('4纵列','6回路'))
+            self.assertEqual(calculate(saved),calculate(model))
+        self.edit_choice('twin_trailer_enabled','false')
+        self.edit_choice('circuit_count','4回路')
+        self.assertEqual(self.save_reopen()['circuit_count'],'4回路')
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive

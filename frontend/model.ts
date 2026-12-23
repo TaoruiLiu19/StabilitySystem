@@ -123,6 +123,7 @@ function prepareNumericFields(m:Model){
  }
 }
 
+const twinLayout={column_count:'4纵列',circuit_count:'6回路'} as const;
 function normalizeModel(input: Model): Model {
   const m: Model = structuredClone(input);
   prepareNumericFields(m);
@@ -175,7 +176,8 @@ function normalizeModel(input: Model): Model {
   else if(!standard&&m.route_loads_enabled&&!windMethods.includes(m.route_wind_mode))
     throw Error('侧风取值方式无效');
   if(m.twin_trailer_enabled){
-    if(m.column_count!=='4纵列'||m.circuit_count!=='6回路')throw Error('横向拼车须采用 4 纵列、6 回路');
+    if(m.column_count!==twinLayout.column_count||m.circuit_count!==twinLayout.circuit_count)
+      throw Error('横向拼车须采用 4 纵列、6 回路');
     m.explicit_layout=true;
   }
   // Only blankModel supplies initial choices. An imported shape can enable wind loading.

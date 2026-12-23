@@ -110,9 +110,16 @@ $('#form').oninput=e=>{
  }else{
   if(!key)return;
   const previous=next[key];
+  // Refuse the transition before resizing the grid or discarding any stops.
+  if(next.twin_trailer_enabled&&(key==='column_count'||key==='circuit_count')&&
+     e.target.value!==twinLayout[key]){
+    e.target.value=previous;
+    paintProjectState('横向拼车需要四纵列、六回路。请先关闭横向拼车，再调整布置。',true);
+    return;
+  }
   next[key]=['manual','acc_on','beam_enabled','explicit_layout','collapse_enabled','route_loads_enabled','trailer_outline_enabled','twin_trailer_enabled'].includes(key)?e.target.value==='true':e.target.value;
   if(key==='twin_trailer_enabled'&&next[key]===true){
-    next.column_count='4纵列'; next.circuit_count='6回路'; next.explicit_layout=true;
+    Object.assign(next,twinLayout); next.explicit_layout=true;
     if(!next.hydraulic_interconnects)next.hydraulic_interconnects='';
     alignLayoutRows(next);
   }
