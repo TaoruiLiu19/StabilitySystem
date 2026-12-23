@@ -1173,21 +1173,17 @@ function blankModel() {
 function trimDecimal(value) {
     return value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
 }
+const decimalZeros = document.documentElement.dataset.decimalZeros.split(',').map(Number);
 // Match finite decimal inputs accepted by Python float(), excluding JS radix literals.
 function importedDecimal(value) {
     if (typeof value === 'number')
         return Number.isFinite(value) ? value : undefined;
     if (typeof value !== 'string')
         return;
-    const decimal = trimDecimal(value).replace(/\p{Nd}/gu, digit => {
-        if (/[0-9]/.test(digit))
-            return digit;
-        // Unicode decimal digits occur in ordered blocks of ten.
+    const decimal = trimDecimal(value).replace(/[^\x00-\x7f]/gu, digit => {
         const code = digit.codePointAt(0);
-        let first = code;
-        while (/\p{Nd}/u.test(String.fromCodePoint(first - 1)))
-            first--;
-        return String((code - first) % 10);
+        const zero = decimalZeros.find(start => code >= start && code < start + 10);
+        return zero === undefined ? digit : String(code - zero);
     }).replace(/(?<=\d)_(?=\d)/g, '');
     if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(decimal) && Number.isFinite(Number(decimal)))
         return decimal.replace(/^\+/, '').replace(/\.(?=e|$)/i, '');

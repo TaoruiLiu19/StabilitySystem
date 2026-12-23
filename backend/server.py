@@ -1,6 +1,7 @@
 """Local HTTP interface. Binds to loopback only and serves the standalone client."""
 import json
 import mimetypes
+import unicodedata
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -17,6 +18,10 @@ FRONTEND = ROOT / 'frontend'
 EXAMPLE_DIR = ROOT / 'examples'
 EXAMPLES = sorted(EXAMPLE_DIR.glob('*.stab_model'))
 MAX_REQUEST_BYTES = 100000
+# Unicode decimal digits are contiguous runs of 0..9. Share the runtime's
+# repertoire with WebView2, whose Unicode version can differ from Python's.
+DECIMAL_ZEROS = ','.join(str(i) for i in range(128, 0x110000)
+                         if unicodedata.decimal(chr(i), None) == 0).encode('ascii')
 
 class Handler(BaseHTTPRequestHandler):
     def send_data(self, code, data, content_type):
@@ -66,6 +71,7 @@ class Handler(BaseHTTPRequestHandler):
         data = file.read_bytes()
         if path == '/':
             data = data.replace(b'__K1__', f'{K1:g}'.encode('ascii'))
+            data = data.replace(b'__DECIMAL_ZEROS__', DECIMAL_ZEROS)
         self.send_data(200, data, (mimetypes.guess_type(file.name)[0] or 'text/plain') + '; charset=utf-8')
 
     def do_POST(self):

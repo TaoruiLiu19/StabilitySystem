@@ -507,6 +507,23 @@ class BrowserInputs(unittest.TestCase):
                     self.assertEqual(self.page.evaluate('editor.model.case_name'),'A')
                     self.assertIn('数须为',self.page.locator('#project-file-status').inner_text())
 
+    def test_runtime_digit_repertoire(self):
+        from app.project_file import decode_project
+        for key,value in [('schema_version','\U00011f56'),('k1','\U00011f52'),('m1_t','\U00011f51\U00011f58\U00011f50')]:
+            with self.subTest(key=key):
+                model=dict(load('例3-1'),**{key:value})
+                try:
+                    calculate(decode_project(json.dumps(model).encode()))
+                except ValueError:
+                    expected=False
+                else:
+                    expected=True
+                actual=self.page.evaluate("""async m=>{
+                    try{displayProject(m,null)}catch(e){return false}
+                    await run();return !!editor.resultModel
+                }""",model)
+                self.assertEqual(actual,expected)
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive
