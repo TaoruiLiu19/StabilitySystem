@@ -96,7 +96,9 @@ function fieldProblem(field: Field): string {
  }
  if(type==='stop-grid'){
    const rows=Array.isArray(value)?value:[];
-   const n=Number(editor.model.n), columns=columnCount();
+   const size=layoutSize();
+   if(!size)return '请先填写有效的轴线数和纵列数';
+   const {axles:n,columns}=size;
    if(rows.length&&(rows.length!==n||rows.some(row=>!Array.isArray(row)||row.length!==columns)))return '限位表与悬架布置不一致';
    const inherited=String(editor.model.collapse_gap_mm??'').trim()!=='';
    let hasStop=false;

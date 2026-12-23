@@ -133,6 +133,22 @@ class BrowserInputs(unittest.TestCase):
         self.assertEqual(self.save_reopen()['external'],raw['external'])
 
 
+    def test_bounded_stop_validation(self):
+        model = dict(load('四纵列_分位置'),n='200000',collapse_stop_grid=None)
+        result = self.page.evaluate("""m=>{
+          displayProject(m,null);
+          let reads=0;
+          editor.model.suspension_grid=new Proxy(editor.model.suspension_grid,{
+            get(target,key){reads++;return target[key]}
+          });
+          const field=fields.flatMap(g=>g.fields).find(f=>f[0]==='collapse_stop_grid');
+          const error=fieldProblem(field);
+          return {reads,error};
+        }""",model)
+        self.assertEqual(result['reads'],0)
+        self.assertTrue(result['error'])
+
+
     def connect_files(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
