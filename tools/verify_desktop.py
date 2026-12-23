@@ -30,6 +30,16 @@ class DesktopAcceptance:
             self.model_path = path
         return (str(path),)
 
+    def confirm_overwrite(self, title, message):
+        # The hidden test window can only consent to the selected test model.
+        target = self.model_path
+        if (title != '替换已有模型' or not target or target not in self.files
+                or target.resolve().parent != self.folder.resolve()
+                or not target.is_file() or target.name not in message):
+            raise AssertionError(f'意外确认请求 {title} {message}')
+        print('通过 · 确认覆盖验收目录的模型',target.name,flush=True)
+        return True
+
     def wait_for(self, condition, label, timeout=15):
         deadline = monotonic()+timeout
         while monotonic()<deadline:
@@ -728,6 +738,7 @@ def main():
             window = create(title,url,**options)
             acceptance.window = window
             window.create_file_dialog = acceptance.choose_file
+            window.create_confirmation_dialog = acceptance.confirm_overwrite
             return window
 
         def projects(origin, open_dialog, save_dialog):
