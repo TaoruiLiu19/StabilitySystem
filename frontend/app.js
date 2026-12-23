@@ -2400,10 +2400,14 @@ function bindFormEvents(editor) {
     $('#form').oninput = e => {
         const next = { ...editor.model };
         let key = e.target.dataset.key;
+        // Number controls report "" for both a deliberate clear and unfinished
+        // exponent/sign input. Keep the latter invalid across renders and drafts.
+        const valueText = e.target.validity?.badInput && key !== 'n' && key !== 'n1'
+            ? '数字未输入完整' : e.target.value;
         if (e.target.dataset.beamZone !== undefined) {
             key = 'beam_reinforcements';
             const rows = [...beamZoneRows()], i = Number(e.target.dataset.beamZone);
-            rows[i] = { ...rows[i], [e.target.dataset.zoneKey]: e.target.value };
+            rows[i] = { ...rows[i], [e.target.dataset.zoneKey]: valueText };
             setBeamZoneRows(next, rows);
         }
         else if (e.target.dataset.routeRow !== undefined) {
@@ -2416,13 +2420,13 @@ function bindFormEvents(editor) {
             key = 'circuit_suspension_limits_kN';
             const value = next[key];
             const ratings = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-            next[key] = { ...ratings, [e.target.dataset.circuitRating]: e.target.value };
+            next[key] = { ...ratings, [e.target.dataset.circuitRating]: valueText };
         }
         else if (e.target.dataset.spring !== undefined) {
             key = 'circuit_springs';
             const group = e.target.dataset.spring, property = e.target.dataset.property;
             const current = next[key] || {};
-            next[key] = { ...current, [group]: { ...current[group], [property]: e.target.value } };
+            next[key] = { ...current, [group]: { ...current[group], [property]: valueText } };
         }
         else if (e.target.dataset.stopPropertyRow !== undefined) {
             key = 'collapse_stop_properties';
@@ -2433,7 +2437,7 @@ function bindFormEvents(editor) {
                 rows[index] = { ...rows[index], axle: axle || 0, column: column || 0 };
             }
             else
-                rows[index] = { ...rows[index], [property]: e.target.value };
+                rows[index] = { ...rows[index], [property]: valueText };
             next[key] = rows;
         }
         else if (e.target.dataset.stopStation !== undefined) {
@@ -2480,7 +2484,7 @@ function bindFormEvents(editor) {
                 paintProjectState('横向拼车需要四纵列、六回路。请先关闭横向拼车，再调整布置。', true);
                 return;
             }
-            next[key] = ['manual', 'acc_on', 'beam_enabled', 'explicit_layout', 'collapse_enabled', 'route_loads_enabled', 'trailer_outline_enabled', 'twin_trailer_enabled'].includes(key) ? e.target.value === 'true' : e.target.value;
+            next[key] = ['manual', 'acc_on', 'beam_enabled', 'explicit_layout', 'collapse_enabled', 'route_loads_enabled', 'trailer_outline_enabled', 'twin_trailer_enabled'].includes(key) ? e.target.value === 'true' : valueText;
             if (key === 'twin_trailer_enabled' && next[key] === true) {
                 Object.assign(next, twinLayout);
                 next.explicit_layout = true;

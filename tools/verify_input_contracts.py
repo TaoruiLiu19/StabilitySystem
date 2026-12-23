@@ -553,6 +553,38 @@ class BrowserInputs(unittest.TestCase):
             self.page.wait_for_function("document.querySelector('#comparison-status').textContent.includes('回路数须为')")
             self.assertEqual(self.page.evaluate('editor.changed'),False)
 
+    def test_incomplete_numeric_controls_never_inherit(self):
+        rated=dict(load('三纵列_三回路'),suspension_limit_kN=300,circuit_suspension_limits_kN={'A':'10'})
+        stop=load('四纵列_分位置')
+        for model,selector,key in [
+                (rated,'[data-circuit-rating="A"]','circuit_suspension_limits_kN'),
+                (stop,'[data-spring="A"][data-property="rest_offset_mm"]','circuit_springs'),
+                (stop,'[data-stop-property-row="0"][data-stop-property-key="limit_kN"]','collapse_stop_properties'),
+                (load('四托架_两段'),'[data-beam-zone="0"]','beam_reinforcements'),
+                (load('三纵列_坡面'),'#field-route_adhesion','route_adhesion')]:
+            with self.subTest(key=key):
+                p=self.page
+                p.evaluate("""([m,key])=>{displayProject(m,null)
+                    openInputPage(fields.findIndex(g=>visibleFields(g).some(f=>f[0]===key)))
+                }""",[model,key])
+                el=p.locator(selector).first
+                el.evaluate("n=>{if(n.closest('details'))n.closest('details').open=true}")
+                el.click()
+                el.press('Control+a')
+                el.press_sequentially('1e')
+                self.assertTrue(el.evaluate('n=>n.validity.badInput'))
+                p.click('#calculate')
+                p.wait_for_function("!document.querySelector('#calculate').disabled")
+                self.assertFalse(p.evaluate('!!editor.resultModel'))
+                self.assertIn(key,p.evaluate('collectInputIssues().map(i=>i.key)'))
+                if key=='circuit_suspension_limits_kN':
+                    p.evaluate('openInputPage(2);openInputPage(3)')
+                    self.assertIn(key,p.evaluate('collectInputIssues().map(i=>i.key)'))
+                    el.fill('10')
+                    el.fill('')
+                    p.evaluate('run()')
+                    self.assertEqual(p.evaluate('editor.result.results.assessment.state'),'满足')
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive
