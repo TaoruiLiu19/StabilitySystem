@@ -120,6 +120,17 @@ class ProjectTransactions(unittest.TestCase):
                         previous.close()
                         api._release_recovery()
 
+    def test_verified_model_preserves_inactive_integer_tokens(self):
+        from unittest.mock import patch
+        raw = dict(column_count=3,route_loads_enabled=False,route_wind_level=6.0,
+                   collapse_enabled=False,collapse_stop_properties=[dict(axle=1.0,column=2)])
+        with patch('backend.review_archive.verify_review_archive',return_value={'model':raw}):
+            result = self.api.verify_review()['model']
+        self.assertEqual(result['route_wind_level'],'6.0')
+        self.assertEqual(result['collapse_stop_properties'][0],dict(axle='1.0',column=2))
+        self.assertIsInstance(raw['route_wind_level'],float)
+        self.assertIsInstance(raw['collapse_stop_properties'][0]['axle'],float)
+
     def test_ready_arriving_out_of_order(self):
         from threading import Event, Thread, current_thread
         api = self.api

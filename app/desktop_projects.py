@@ -158,6 +158,9 @@ class DesktopProjects:
             except ValueError as error:
                 return {'error':str(error)}
             self._folder = str(Path(location).resolve().parent)
+            # The replay uses the original model. Only prepare the copy sent to the page.
+            if verification.get('model') is not None:
+                return dict(verification,model=editor_model(verification['model']))
             return verification
 
     def choose_reference_model(self):
