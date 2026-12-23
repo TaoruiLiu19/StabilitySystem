@@ -5,7 +5,6 @@ from os import replace
 from pathlib import Path
 import re
 from threading import Lock, Thread
-from time import time_ns
 from typing import Callable, Protocol
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -191,7 +190,6 @@ class DesktopProjects:
                 prefix = '练习-' if isinstance(training,str) and training.strip() else ''
                 name = (self._project.path.name if self._project.path and not legacy_ui
                         else f'{prefix}{title}.stab_model')
-                started = time_ns()
                 location = self._choose(self._save_dialog,name)
                 if location is None:
                     return None
@@ -199,8 +197,7 @@ class DesktopProjects:
                 candidate = chosen if chosen.suffix else chosen.with_suffix('.stab_model')
                 self._check_origin()
                 try:
-                    # An appended extension gets its own explicit confirmation below.
-                    selected_digest = destination_digest(candidate, selected_since=started if chosen.suffix else None)
+                    selected_digest = destination_digest(candidate)
                 except OSError as exc:
                     raise ValueError('无法核对目标文件，请检查文件权限。') from exc
                 # A staged file can predate the picker yet appear after the user

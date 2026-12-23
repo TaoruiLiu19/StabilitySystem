@@ -134,18 +134,16 @@ def decode_project(raw: bytes) -> dict:
     return model
 
 
-def destination_digest(path: Path, *, selected_since: int | None = None) -> bytes | None:
-    """Bind a save dialog to the revision it could have confirmed."""
+def destination_digest(path: Path) -> bytes | None:
+    """Read the revision to be confirmed, independent of filesystem clocks."""
     path = path.resolve()
     with _save_lock(path):
-        return _locked_digest(path, selected_since)
+        return _locked_digest(path)
 
 
-def _locked_digest(path: Path, selected_since: int | None = None) -> bytes | None:
+def _locked_digest(path: Path) -> bytes | None:
     try:
         with path.open('rb') as stream:
-            if selected_since is not None and os.fstat(stream.fileno()).st_mtime_ns >= selected_since:
-                raise ProjectFileConflict('选择保存位置期间文件已改变，请重新选择。')
             return sha256(stream.read()).digest()
     except FileNotFoundError:
         return None

@@ -53,6 +53,27 @@ class ProjectTransactions(unittest.TestCase):
         self.b = self.selected = self.root/'B.stab_model'
         self.b.write_text('{"case_name":"B","k1":false}', encoding='utf8')
 
+    def test_confirmed_save_as_uses_content_not_clock(self):
+        import os
+        import time
+        future = time.time()+3600
+        os.utime(self.b,(future,future))
+        self.api._window.create_confirmation_dialog=lambda *args:True
+        saved = self.api.save_project({'case_name':'mine'},True,None)
+        self.assertEqual(saved['name'],self.b.name)
+        self.assertEqual(json.loads(self.b.read_bytes())['case_name'],'mine')
+
+    def test_changed_during_overwrite_prompt(self):
+        from app.project_file import ProjectFileConflict
+        def confirm(*args):
+            self.b.write_bytes(b'changed during confirmation')
+            return True
+        self.api._window.create_confirmation_dialog=confirm
+        with self.assertRaises(ProjectFileConflict):
+            self.api.save_project({'case_name':'mine'},True,None)
+        self.assertEqual(self.b.read_bytes(),b'changed during confirmation')
+        self.assertEqual(self.api._project.path,self.a)
+
     def test_ready_legacy_client_explicitly_selects_destination(self):
         self.api.project_ui_ready()
         self.selected = self.a
