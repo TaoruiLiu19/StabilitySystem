@@ -149,6 +149,22 @@ class BrowserInputs(unittest.TestCase):
         self.assertTrue(result['error'])
 
 
+    def test_multiline_geometry(self):
+        self.connect_files()
+        for raw,key,page,text,expected in [
+                (load('例4-1'),'beam_extra_supports',4,'13\r\n17','13，17'),
+                (load('三纵列_三回路'),'column_gaps_m',2,'1.8\n1.8','1.8，1.8')]:
+            raw[key]=text
+            self.open_fixture(raw)
+            self.page.evaluate('i=>openInputPage(i)',page)
+            self.assertEqual(self.page.locator('#field-'+key).input_value(),expected)
+            saved=self.save_reopen()
+            self.assertEqual(saved[key],text)
+            self.assertEqual(calculate(saved),calculate(dict(raw,k1=3)))
+            self.assertTrue(self.page.evaluate('async()=>{await run();return !!editor.resultModel}'))
+            self.page.click('#back-input')
+
+
     def connect_files(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
