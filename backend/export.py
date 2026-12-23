@@ -6,7 +6,7 @@ from threading import Lock
 
 from app.drawing_catalog import (
     BASE_DRAWINGS, BEAM_DRAWINGS, DRAWINGS, DRAWINGS_BY_KIND, FAULT_DRAWINGS, ROAD_DRAWING,
-    available_faults, governing_route_sections,
+    available_faults, governing_route_sections, report_drawings,
 )
 from app.service import calculate_raw
 
@@ -111,16 +111,8 @@ def _report_payload(params, out, folder, companion_images):
 
     results = out['results']
     hydraulic = results.get('hydraulic', {})
-    drawings = {drawing.kind: _draw_payload(params, results, drawing, folder) for drawing in BASE_DRAWINGS}
-    faults = available_faults(hydraulic)
-    for drawing in FAULT_DRAWINGS:
-        if faults[drawing.kind]:
-            drawings[drawing.kind] = _draw_payload(params, results, drawing, folder)
-    if results.get('structural'):
-        for drawing in BEAM_DRAWINGS:
-            drawings[drawing.kind] = _draw_payload(params, results, drawing, folder)
-    if hydraulic.get('road_loads'):
-        drawings[ROAD_DRAWING.kind] = _draw_payload(params, results, ROAD_DRAWING, folder)
+    drawings = {item.kind: _draw_payload(params, results, item, folder)
+                for item in report_drawings(results)}
     route_figures = tuple(
         (index, name, _draw_payload(params, results, ROAD_DRAWING, folder, section=index))
         for index, name in governing_route_sections(hydraulic.get('route_sections'))

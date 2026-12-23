@@ -30,6 +30,16 @@ class DesktopAcceptance:
             self.model_path = path
         return (str(path),)
 
+    def confirm_overwrite(self, title, message):
+        # The hidden test window can only consent to the selected test model.
+        target = self.model_path
+        if (title != '替换已有模型' or not target or target not in self.files
+                or target.resolve().parent != self.folder.resolve()
+                or not target.is_file() or target.name not in message):
+            raise AssertionError(f'意外确认请求 {title} {message}')
+        print('通过 · 确认覆盖验收目录的模型',target.name,flush=True)
+        return True
+
     def wait_for(self, condition, label, timeout=15):
         deadline = monotonic()+timeout
         while monotonic()<deadline:
@@ -62,7 +72,7 @@ class DesktopAcceptance:
         self.wait_js(f'Boolean({button})',f'未找到练习 {title}')
         self.window.evaluate_js(f'{button}.click(); true')
         self.click('#practice-load')
-        loaded = ("(!projectBusy && !document.querySelector('#practice-dialog').open && "
+        loaded = ("(!editor.projectBusy && !document.querySelector('#practice-dialog').open && "
                   f"document.querySelector('#practice-notice-title').textContent.includes({json.dumps(title)}))")
         self.wait_js(f"document.querySelector('#project-unsaved').open || {loaded}",
                      '等待切换练习或保存确认超时')
@@ -133,6 +143,188 @@ class DesktopAcceptance:
             self.click(selector)
             self.wait_js(f"!!document.querySelector('[data-field={key}]')", f'清单未定位到 {key}')
 
+    @staticmethod
+    def cross_slope_reference(lesson_name):
+        from app.training import read_lessons
+        lesson = read_lessons(ROOT / 'examples')[lesson_name]
+        return next(row for row in lesson['checks'] if row['path'] == ['ak_deg'])
+
+    def check_cross_slope(self, lesson_name):
+        check = self.cross_slope_reference(lesson_name)
+        expected = f"{check['value']:.{check['digits']}f} {check['unit']}"
+        self.wait_js("!document.querySelector('#results-page').hidden && "
+                     "document.querySelector('#result [data-result-key=ak_deg] strong')?.textContent"
+                     f"==={json.dumps(expected)}", f"{lesson_name} 允许横坡与练习基准 {expected} 不一致")
+
+    def check_restore_lifecycle(self):
+        from app.project_recovery import ProjectRecovery
+        from tools.verify_delivery import require
+        source = ProjectRecovery(self.folder/'recovery')
+        try:
+            source.checkpoint({'case_name':'native draft'},0,'old')
+        finally:
+            source.close()
+        js = self.window.evaluate_js
+        js("""(()=>{
+            const api=window.pywebview.api, confirm=api.confirm_recovery;
+            api.confirm_recovery=async(...args)=>{
+                api.confirm_recovery=confirm;
+                await new Promise(resolve=>window.finishClaim=resolve);
+                return confirm(...args);
+            };
+            openProjectRecovery();return true;
+        })()""")
+        self.wait_js("!recoveryLoading && !!selectedRecovery",'没有列出旧草稿')
+        self.click('#recovery-restore')
+        self.wait_js("typeof window.finishClaim==='function'",'未进入接管阶段')
+        require(js("recoveryDialog.open && editor.projectBusy"),'接管未结束已开放表单')
+        js("window.finishClaim();true")
+        self.wait_js("!editor.projectBusy && !recoveryDialog.open && editor.changed && "
+                     "editor.model.case_name==='native draft'",'草稿未恢复')
+        self.fill('#field-case_name','after-claim')
+        self.click('#save')
+        self.wait_js("!editor.projectBusy && !editor.changed",'恢复副本未保存')
+        require(self.model_path and json.loads(self.model_path.read_bytes())['case_name']=='after-claim',
+                '恢复草稿后编辑内容未写入副本')
+        require(not list((self.folder/'recovery').glob('*.json')),'已保存副本留下重复草稿')
+        self.click('#new-model')
+        self.wait_js('!editor.projectBusy && !editor.projectLocation','未解除临时文件绑定')
+        self.files.clear()
+        self.model_path = None
+        print('通过 · WebView2 草稿接管、编辑和保存副本',flush=True)
+
+    def check_close_edit(self):
+        """Delay draft cleanup and intercept only the final window destruction."""
+        from tools.verify_delivery import require
+        js = self.window.evaluate_js
+        js("""(()=>{
+            const api=window.pywebview.api, clear=api.clear_recovery;
+            api.clear_recovery=async()=>{
+                api.clear_recovery=clear;
+                await new Promise(resolve=>window.releaseClear=resolve);
+                return clear();
+            };return true;
+        })()""")
+        with patch.object(self.api, '_answer_close') as decision:
+            require(self.api._on_closing() is False, '关闭请求没有等待页面决定')
+            self.wait_js("typeof window.releaseClear==='function'", '没有进入草稿清理')
+            self.fill('#field-case_name','late-edit')
+            js("window.releaseClear();true")
+            self.wait_for(lambda:decision.called,'没有收到关闭决定')
+            decision.assert_called_once_with(False)
+        self.api._answer_close(False)
+        require(js("editor.changed && editor.model.case_name==='late-edit'"), '关闭期间的新输入丢失')
+        self.wait_for(lambda:any(json.loads(p.read_bytes())['model']['case_name']=='late-edit'
+                                 for p in (self.folder/'recovery').glob('*.json')), '没有保留新输入的草稿')
+        self.click('#new-model')
+        self.wait_js('projectDialog.open','新输入未要求保存')
+        self.click('#project-unsaved button[value=discard]')
+        self.wait_js('!editor.projectBusy && !editor.changed','验收工程未清空')
+        print('通过 · WebView2 关闭期间继续编辑会取消关闭并保存草稿',flush=True)
+
+    def check_failed_handoff(self):
+        from tools.verify_delivery import require
+        js = self.window.evaluate_js
+        drafts = self.folder/'recovery'
+        self.fill('#field-case_name','safe copy')
+        self.wait_for(lambda:any(json.loads(p.read_bytes())['model']['case_name']=='safe copy'
+                                 for p in drafts.glob('*.json')), '原始草稿未落盘')
+        original, = drafts.glob('*.json')
+        before = original.read_bytes()
+        with patch.object(self.api._recovery,'checkpoint',side_effect=PermissionError('handoff failed')) as fail:
+            js("""window.beforeFailure=true;
+                const field=document.querySelector('#field-case_name');
+                field.value='latest edit';field.dispatchEvent(new Event('input',{bubbles:true}));
+                setTimeout(()=>location.reload(),0);true""")
+            self.wait_for(lambda:fail.called,'没有触发移交故障')
+            self.wait_js("!window.beforeFailure && !!window.pywebview?.api && bridgeConnected && "
+                         "!!document.querySelector('#project-file-status').textContent",'移交异常没有反馈')
+        require(js("editor.changed && editor.model.case_name==='latest edit' && !editor.projectLocation"),
+                '移交写入失败后最新输入没有作为未保存工程接管')
+        with patch.object(self.api,'_answer_close') as decision:
+            self.api._on_closing()
+            self.wait_js('projectDialog.open','未提示保存最新修改')
+            self.click('#project-unsaved button[value=keep]')
+            self.wait_for(lambda:decision.called,'没有收到取消关闭回执')
+            decision.assert_called_once_with(False)
+        self.api._answer_close(False)
+        require(original.read_bytes()==before,'移交失败破坏旧草稿')
+        self.click('#save')
+        self.wait_js('!editor.changed && !editor.projectBusy','移交失败后的手动保存未完成')
+        require(self.model_path and json.loads(self.model_path.read_bytes())['case_name']=='latest edit',
+                '最新工程没有保存')
+        require(original.read_bytes()==before and js('!sessionStorage.getItem(reloadDraftKey)'),
+                '保存后旧稿丢失或存在重复暂存')
+        self.api._recovery.discard(original.stem)
+        self.click('#new-model')
+        self.wait_js('!editor.projectBusy && !editor.projectLocation','未解除移交测试绑定')
+        self.model_path = None
+        self.files.clear()
+        print('通过 · WebView2 移交失败保留旧稿，最新编辑可取消关闭并另存',flush=True)
+
+    def check_dirty_reload(self):
+        from tools.verify_delivery import require
+        js = self.window.evaluate_js
+        self.fill('#field-case_name','first')
+        previous_page = js('recoveryPage[0]')
+        drafts = self.folder/'recovery'
+        self.wait_for(lambda:any(json.loads(p.read_bytes())['model']['case_name']=='first'
+                                 for p in drafts.glob('*.json')), '没有生成初始草稿')
+        require(js("""(()=>{
+            const field=document.querySelector('#field-case_name');
+            field.value='newest';field.dispatchEvent(new Event('input',{bubbles:true}));
+            window.wasEditing=true;
+            setTimeout(()=>location.reload(),0);
+            return editor.changed && editor.model.case_name==='newest' && recoveryTimer!==undefined;
+        })()"""), '没有在写入草稿前重载')
+        self.wait_js("!window.wasEditing && !!window.pywebview?.api && bridgeConnected && "
+                     "recoveryDialog.open && !recoveryLoading", '重载后没有可恢复的草稿')
+        require(js("recoveryItems.length===1 && recoveryItems[0].title==='newest'"),
+                '重载丢失最后一次编辑或留下重复草稿')
+        require(previous_page and js('recoveryPage[0]') != previous_page, '重载后未更换页面标识')
+        before = {p.name:p.read_bytes() for p in drafts.glob('*.json')}
+        # Deliver two requests from the original page after the new page owns the bridge.
+        require('error' in self.api.write_recovery({'case_name':'older'},0,'',previous_page),
+                '接受了重载前的延迟写入')
+        require('error' in self.api.clear_recovery(previous_page),'接受了重载前的延迟清理')
+        require('error' in self.api.project_ui_ready(None,previous_page),'旧页面重新取得草稿控制权')
+        require(self.api._page_id == js('recoveryPage[0]'),'迟到初始化改变了页面归属')
+        require(before == {p.name:p.read_bytes() for p in drafts.glob('*.json')},'延迟请求改变了移交草稿')
+        self.click('#recovery-restore')
+        self.wait_js("!editor.projectBusy && editor.changed && editor.model.case_name==='newest'",
+                     '未恢复重载前最后一次编辑')
+        self.click('#new-model')
+        self.wait_js('projectDialog.open','恢复后没有提示保存')
+        self.click('#project-unsaved button[value=discard]')
+        self.wait_js('!editor.projectBusy && !editor.changed','验收工程未清空')
+        self.wait_for(lambda:not list(drafts.glob('*.json')), '重载草稿清理失败')
+        print('通过 · WebView2 自动保存前重载保留最后一次编辑', flush=True)
+
+    def check_reload_save(self):
+        """Keep the native bridge alive while replacing the real WebView2 document."""
+        from tools.verify_delivery import require
+        original = self.folder/'before-reload.stab_model'
+        source = next((ROOT/'examples').glob('*3-1*.stab_model')).read_bytes()
+        original.write_bytes(source)
+        self.model_path = original
+        self.click('#open-model')
+        self.wait_js("!editor.projectBusy && editor.projectLocation?.name==='before-reload.stab_model'",
+                     '未绑定重载前的临时工程')
+        self.window.evaluate_js("window.beforeReload=true; setTimeout(()=>location.reload(),30);true")
+        self.wait_js("!window.beforeReload && !!window.pywebview?.api?.preview_project && bridgeConnected && !!document.querySelector('#field-case_name')",
+                     'WebView2 页面重载失败')
+        self.fill('#field-case_name','after-reload')
+        self.window.evaluate_js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'s',ctrlKey:true}));true")
+        self.wait_js("!editor.projectBusy && !editor.changed", '重载后保存未完成')
+        require(original.read_bytes()==source, '重载后 Ctrl+S 覆盖了原工程')
+        require(self.model_path != original and json.loads(self.model_path.read_bytes())['case_name']=='after-reload',
+                '重载后未选择新的保存目标')
+        self.click('#new-model')
+        self.wait_js("!editor.projectBusy && !editor.projectLocation && !editor.model.case_name", '工程未清空')
+        self.files.clear()
+        self.model_path = None
+        print('通过 · WebView2 重载后 Ctrl+S 保留原工程', flush=True)
+
     def check(self):
         import ezdxf
         from backend.review_archive import verify_review_archive
@@ -143,11 +335,22 @@ class DesktopAcceptance:
                      "typeof window.pywebview?.api?.project_ui_ready==='function'",
                      '桌面桥接未加载')
         require(js("!document.querySelector('#input-page').hidden"), '桌面启动后未进入参数页')
+        self.check_reload_save()
+        self.check_dirty_reload()
+        self.check_close_edit()
+        self.check_restore_lifecycle()
+        self.check_failed_handoff()
+        if '--reload-only' in sys.argv:
+            return
         self.click('#next')
         self.wait_js("!!document.querySelector('#field-m1_t')", '未填项目名称阻塞自由切页')
         self.check_issue('case_name')
         require(js("document.activeElement.id==='field-case_name'"),'清单未定位到项目名称')
         self.load_lesson('平板挂车 · 两点在前')
+        self.click('[data-page="7"]')
+        self.wait_js("document.querySelector('#field-k1')?.readOnly && document.querySelector('#field-k1').value==='3'", '倾覆系数未固定为 3')
+        self.click('[data-page="0"]')
+        self.wait_js("!!document.querySelector('#field-case_revision')", '未返回工程信息页')
         print('通过 · 免登录启动、空白录入拦截与算例载入', flush=True)
 
         if not js("document.querySelector('.case-documents').open"):
@@ -172,15 +375,18 @@ class DesktopAcceptance:
         self.click('#save')
         path = self.saved('.stab_model')
         data = json.loads(path.read_text(encoding='utf-8-sig'))
+        require(data['k1']==3,'保存的模型未采用 k1=3')
         require(data['training_case']=='例3-1_平板挂车_两点在前','验收模型缺少正确的案例标识')
         require(data['case_revision']=='QA-031 R1' and data['case_vehicle_source']=='练习车辆限值表 QA-01',
                 '保存的模型缺少方案版本或车辆资料出处')
         require(data['trailer_outline_enabled'] is True and float(data['trailer_outline_width_m'])==3.2,
                 '保存的模型缺少实测外廓尺寸')
         self.click('#calculate')
-        self.wait_js("!document.querySelector('#results-page').hidden && "
-                     "document.querySelector('#result').textContent.includes('4.22')",
-                     '结果页缺少算例的允许横坡')
+        self.check_cross_slope(data['training_case'])
+        self.click('#result-tab-process')
+        from config import SOLVER_VERSION
+        self.wait_js("document.querySelector('[data-calculation-basis]')?.textContent.includes("
+                     f"{json.dumps(SOLVER_VERSION)})", '计算过程缺少求解器版本')
         self.click('#result-tab-drawings')
         self.wait_js("!document.querySelector('#drawing-card').hidden && "
                      "document.querySelector('#drawing-image').naturalWidth>0",'编点图预览未生成')
@@ -202,9 +408,7 @@ class DesktopAcceptance:
         self.click('#open-model')
         self.wait_js("!document.querySelector('#input-page').hidden", '保存的工程无法通过桌面重新打开')
         self.click('#calculate')
-        self.wait_js("!document.querySelector('#results-page').hidden && "
-                     "document.querySelector('#result').textContent.includes('4.22')",
-                     '重新打开后未能复现算例结果')
+        self.check_cross_slope(data['training_case'])
         print('通过 · 保存、打开及重算', flush=True)
 
         self.load_lesson('三纵列 · 三回路')
@@ -228,16 +432,22 @@ class DesktopAcceptance:
 
         self.load_lesson('例 3-3 措施后 · 两点在前')
         self.click('#calculate')
-        self.wait_js("!document.querySelector('#results-page').hidden && "
-                     "document.querySelector('#practice-result-values').textContent.includes('1.04')",
-                     '未打开措施后方案的结果')
+        current = '例3-3措施后_两点在前_关闭储能器'
+        self.check_cross_slope(current)
         self.click('#result-tab-compare')
         self.model_path = ROOT/'examples'/'例3-3初算_一点在前_储能器开启.stab_model'
         original = self.model_path.read_bytes()
         project_status = js("document.querySelector('#project-file-status').textContent")
         self.click('#comparison-choose')
-        self.wait_js("document.querySelector('[data-comparison-metric=allowable_cross] td:last-child')?.textContent==='+2.48'",
+        after = self.cross_slope_reference(current)
+        before = self.cross_slope_reference(self.model_path.stem)
+        delta = after['value'] - before['value']
+        # Lesson values are rounded separately. The UI subtracts full precision.
+        tolerance = sum(.5 * 10**-row['digits'] for row in (after, before)) + 1e-9
+        self.wait_js("!!document.querySelector('[data-comparison-metric=allowable_cross] td:last-child')",
                      '方案对比未显示允许横坡的变化量')
+        shown = js("document.querySelector('[data-comparison-metric=allowable_cross] td:last-child').textContent")
+        require(abs(float(shown)-delta) <= tolerance, '允许横坡变化量与两份练习基准不符')
         require(js("[...document.querySelectorAll('[data-comparison-metric=cross_check] td')].slice(0,2)"
                    ".every(cell=>cell.textContent==='不满足')"), '方案对比没有分别保留横坡判定')
         require(js("document.querySelector('#project-file-status').textContent")==project_status,
@@ -245,7 +455,7 @@ class DesktopAcceptance:
         self.click('#comparison-export')
         with self.saved('-方案对比.csv').open(encoding='utf-8-sig',newline='') as handle:
             comparison = next(row for row in csv.reader(handle) if len(row)>7 and row[1]=='允许横坡角')
-        require(abs(float(comparison[7])-2.48)<.02 and self.model_path.read_bytes()==original,
+        require(abs(float(comparison[7])-delta)<=tolerance and self.model_path.read_bytes()==original,
                 '对比表存在计算偏差，或改变了基准文件')
         print('通过 · 选择基准、比较教材算例、保存对比表', flush=True)
 
@@ -273,13 +483,13 @@ class DesktopAcceptance:
 
         self.load_lesson('三纵列 · 多路段工况对比')
         self.click('#calculate')
-        self.wait_js("!document.querySelector('#results-page').hidden && Boolean(result?.results.hydraulic.route_sections)",
+        self.wait_js("!document.querySelector('#results-page').hidden && Boolean(editor.result?.results.hydraulic.route_sections)",
                      '多路段算例未生成结果')
         self.click('#result-tab-drawings')
         self.click('[data-drawing="route_forces"]')
         self.wait_js("!document.querySelector('#drawing-route').parentElement.hidden && "
                      "document.querySelector('#drawing-route').options.length>=5",'桌面未列出所有已计算路段')
-        noncontrol = js("(()=>{const q=result.results.hydraulic.route_sections;"
+        noncontrol = js("(()=>{const q=editor.result.results.hydraulic.route_sections;"
                         "const names=new Set(['geometry','load','adhesion'].map(k=>q.summary[k]?.section));"
                         "return q.sections.findIndex(s=>!names.has(s.name))+1;})()")
         require(noncontrol>0, '多路段算例没有非控制路段可验收')
@@ -538,6 +748,7 @@ def main():
             window = create(title,url,**options)
             acceptance.window = window
             window.create_file_dialog = acceptance.choose_file
+            window.create_confirmation_dialog = acceptance.confirm_overwrite
             return window
 
         def projects(origin, open_dialog, save_dialog):

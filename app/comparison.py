@@ -42,6 +42,7 @@ ROWS = (
     )),
     ('主要条件', (
         ('method', '支承计算方法', '', 0), ('arrangement', '编点布置', '', 0),
+        ('k1', '倾覆安全系数 k1', '', 0), ('k2', '超载安全系数 k2', '', 3), ('kc', '荷载系数 kc', '', 3),
         ('accumulator', '储能器', '', 0), ('cargo_mass', '货物质量', 't', 2),
         ('trailer_mass', '挂车质量', 't', 2), ('axles', '轴线数', '', 0),
         ('longitudinal', '给定道路纵坡', '%', 2), ('cross', '给定道路横坡', '%', 2),
@@ -69,7 +70,14 @@ def _scenario(model, label):
     values = dict(cargo_mass=params['m1_t'], trailer_mass=params['m2_t'], axles=params['n'],
                   longitudinal=params['tan_gamma_pct'], cross=params['tan_alpha_pct'],
                   longitudinal_offset=params['xg_mm'], lateral_offset=params['yg_mm'])
+    values.update(k1=params['k1'], k2=params['k2'], kc=params['kc'],
+                  accumulator='开启' if params['acc_on'] else '关闭',
+                  level=result.get('level'), allowable_cross=result.get('ak_deg'),
+                  cross_check=_judgment(result.get('lateral_ok')))
     notes = {}
+    if 'original_k1' in params:
+        notes['k1'] = f"原值 {params['original_k1']:g}，按 {params['k1']:g} 复算"
+    switches = params['switches']
     summary = result['assessment']
     by_key = {row['key']:row for row in summary['rows']}
     values.update(verdict=summary['state'],failed='、'.join(summary['failed']) or '无',
@@ -77,7 +85,7 @@ def _scenario(model, label):
     hydraulic = result.get('hydraulic')
     if hydraulic:
         circuits = hydraulic['circuits']
-        method = ('hydraulic', len(circuits))
+        method = ('hydraulic', len(circuits), switches['beta1_mode'], switches['eval_boundary'])
         values.update(method=f'{len(circuits)} 回路逐悬架', arrangement=f"{hydraulic['columns']} 纵列",
                       height=hydraulic['height_m']*1000, slope_state=hydraulic['states']['route'],
                       directional_geometry=min((row['angle_deg'] for row in hydraulic['geometry']
@@ -115,12 +123,10 @@ def _scenario(model, label):
                     values[metric] = record[field]*factor
                     notes[metric] = ' · '.join(filter(None, (record['section'], record['case'], record.get('group'))))
     else:
-        switches = params['switches']
         method = ('textbook', switches['beta1_mode'], switches['eval_boundary'])
         values.update(method='标准三点支承', arrangement=result['mode'].removeprefix('三点·'),
-                      accumulator='开启' if params['acc_on'] else '关闭', height=result['H_mm'],
-                      level=result['level'], textbook_geometry=result['phi_deg'], allowable_cross=result['ak_deg'],
-                      cross_check=_judgment(result['lateral_ok']), collapse_check=_judgment(result['collapse_ok']))
+                      height=result['H_mm'], textbook_geometry=result['phi_deg'],
+                      collapse_check=_judgment(result['collapse_ok']))
         values.update(wind=result['Fw_kN'],wind_arm=result['Hw_mm']/1000,wind_level=params['wind_level'],
                       terrain=params['terrain'],wind_shape=params['shape'],adhesion_limit=params['mu_road'],max_braking=result['Fj_kN'])
         values.update(grade_check=by_key['grade']['state'],uphill=result['uphill_deg'],downhill=result['downhill_deg'],
@@ -147,7 +153,8 @@ def compare_models(models):
     right_method, right_route, right, right_notes = _scenario(current, '当前方案')
     same_method = left_method == right_method
     same_route = left_route == right_route
-    notices = []
+    notices = [f"{label} k1 {notes['k1']}" for label, notes in
+               (('基准方案', left_notes), ('当前方案', right_notes)) if 'k1' in notes]
     if any(left.get(k)!=right.get(k) for k in ('wind','wind_arm','brake','adhesion','longitudinal','cross','adhesion_limit','wind_level','terrain','wind_shape')):
         notices.append('坡度、侧风、制动或附着条件不同，请结合控制工况解读变化。')
     if not same_method:

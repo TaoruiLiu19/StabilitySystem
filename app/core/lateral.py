@@ -6,10 +6,10 @@ side-by-side six-circuit arrangements the same equilibrium equations are
 solved for the actual support-resultant triangle (or multi-circuit spring
 system), using effective left/right support points for beta1 and beta2.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import math
 
-from config import g
+from config import K1, g
 from . import calibration as C
 from .evaluate import evaluate
 from .plane import triangle_shares
@@ -29,12 +29,6 @@ class SideDefinition:
     method: str
     right_label: str = '右侧'
     left_label: str = '左侧'
-
-
-@dataclass
-class LateralResult:
-    values: dict = field(default_factory=dict)
-    steps: list = field(default_factory=list)
 
 
 def side_from_triangle(points, counts, right_key, left_key):
@@ -58,11 +52,7 @@ def side_from_layout(layout, eq):
     """
     right = {}
     left = {}
-    counts = {key: 0 for key in eq.points}
-    for x, y, group in layout.positions():
-        if group == '-':
-            continue
-        counts[group] = counts.get(group, 0) + 1
+    counts = eq.counts
     for x, y, group in layout.positions():
         if group == '-':
             continue
@@ -178,7 +168,7 @@ def _critical_generic(reactions_fn, keys, mode, limits=None):
         raise ValueError('水平状态已有回路卸载，倾覆分支不适用')
     step = 0.02
     max_t = 4.0
-    prev_t, prev_s = 0.0, s0
+    prev_t = 0.0
     if s0 < 0:
         # Already overloaded at level: search the negative tilt branch.
         t = 0.0
@@ -192,16 +182,13 @@ def _critical_generic(reactions_fn, keys, mode, limits=None):
         else:
             raise ValueError('水平状态已超载，且反方向未找到额定载荷交点，无法分级')
     else:
-        t = 0.0
-        for _ in range(1, 401):
-            t += step
-            if t > max_t:
-                break
+        for index in range(1, int(max_t / step) + 1):
+            t = index * step
             val = score(t)
             if val <= 0:
                 lo, hi = prev_t, t
                 break
-            prev_t, prev_s = t, val
+            prev_t = t
         else:
             raise ValueError(f'{"倾覆" if mode == "overturn" else "悬架超载"}临界横坡超出 76°，请检查参数')
     # Bisection on score = 0.
@@ -225,52 +212,60 @@ def _critical_generic(reactions_fn, keys, mode, limits=None):
 def solve_actual_state(alpha, reactions_fn, beta_fn, beta0):
     """Solve psi = alpha + beta1(psi) + beta2(psi) + beta0."""
     total = alpha + beta0
-    last = None
-    for iteration in range(1, 201):
-        if abs(total) >= math.radians(84.0):
+    for iteration in range(1, 1001):
+        if not math.isfinite(total) or abs(total) >= math.radians(84.0):
             raise ValueError('横坡与附加倾角合计超出准静态模型范围（84°）')
         reactions = reactions_fn(math.tan(total))
         b1, b2 = beta_fn(reactions)[:2]
         updated = alpha + b1 + b2 + beta0
         residual = abs(updated - total)
-        last = (reactions, b1, b2, updated, iteration, residual)
         if residual < 1e-11:
             return reactions, b1, b2, updated, iteration, residual
         # Mild damping prevents oscillation when the tyre/accumulator curve is steep.
         total = 0.5 * total + 0.5 * updated
-    raise ValueError(f'给定横坡下的实际车板倾角迭代未收敛（残差 {math.degrees(last[5]):.4g}°）')
+    raise ValueError(f'给定横坡下的实际车板倾角迭代未收敛（残差 {math.degrees(residual):.4g}°）')
 
 
 def strict_allowable(psi_crit, k, reactions_fn, beta_fn, beta0):
-    """Fixed-point solve of alpha_k = (psi_crit - beta0)/k - beta1(alpha_k) - beta2(alpha_k)."""
-    if k <= 0:
-        raise ValueError('安全系数须大于零')
+    """Eliminate alpha from the two equations, then check the forward solution.
+
+    psi = alpha + beta0 + beta1(psi) + beta2(psi)
+    alpha = (psi_crit - beta0)/k - beta1(psi) - beta2(psi)
+    Thus psi is known before evaluating the side displacements. A nonlinear
+    suspension can admit a different equilibrium at the same road angle.
+    """
+    if not math.isfinite(k) or k < 1:
+        raise ValueError('安全系数须为不小于 1 的有限数')
     base = (psi_crit - beta0) / k
-    alpha = base
-    last = None
-    for iteration in range(1, 201):
-        reactions, b1, b2, total, inner, _ = solve_actual_state(alpha, reactions_fn, beta_fn, beta0)
-        updated = base - b1 - b2
-        residual = abs(updated - alpha)
-        last = (alpha, reactions, b1, b2)
-        if residual < 1e-11:
-            return {
-                'alpha': updated, 'beta1': b1, 'beta2': b2,
-                'reactions': reactions, 'iterations': iteration,
-                'residual_deg': math.degrees(residual),
-                'allowed_psi': updated + b1 + b2,
-            }
-        alpha = 0.5 * alpha + 0.5 * updated
-    residual = math.degrees(abs(updated - alpha)) if last else float('nan')
-    raise ValueError(f'严格口径迭代未收敛（残差 {residual:.4g}°）')
-
-
-def original_allowable(psi_crit, k, reactions_at_crit, side, p, beta0, warn=None):
-    b1, b2, _, _ = beta_from_reactions(reactions_at_crit, side, p, warn=warn)
-    alpha = (psi_crit - beta0) / k - b1 - b2
-    return {'alpha': alpha, 'beta1': b1, 'beta2': b2,
-            'reactions': reactions_at_crit, 'iterations': 1, 'residual_deg': 0.0,
-            'allowed_psi': alpha + b1 + b2}
+    target = base + beta0
+    if not math.isfinite(target) or abs(target) >= math.radians(84):
+        raise ValueError('严格口径目标倾角超出准静态模型范围（84°）')
+    reactions = reactions_fn(math.tan(target))
+    b1, b2 = beta_fn(reactions)[:2]
+    alpha = base - b1 - b2
+    if not math.isfinite(alpha):
+        raise ValueError('严格口径横坡计算出现非有限值')
+    _, f1, f2, forward, iterations, residual = solve_actual_state(alpha, reactions_fn, beta_fn, beta0)
+    closure = abs(forward - (alpha + beta0 + f1 + f2))
+    if not all(math.isfinite(x) and x < 1e-11 for x in (closure, residual)):
+        raise ValueError('严格口径反算未收敛，请核对悬架和轮胎曲线')
+    difference = abs(forward - target)
+    diagnostic = ''
+    if difference > 1e-8:
+        diagnostic = (f'同一横坡 {math.degrees(alpha):.4f}° 存在多个平衡解'
+                      f'（目标 {math.degrees(target):.4f}°，反算 {math.degrees(forward):.4f}°），'
+                      '需核对悬架特性及实测曲线')
+        # Never use an ambiguous solution to approve a positive slope.
+        if alpha >= 0:
+            raise ValueError(diagnostic + '，无法确定允许横坡')
+        diagnostic += '。负横坡限值仅供诊断，不能据此判定通过。'
+    return {
+        'alpha': alpha, 'beta1': b1, 'beta2': b2, 'reactions': reactions,
+        'iterations': iterations, 'residual_deg': math.degrees(residual),
+        'allowed_psi': base, 'target_deg': math.degrees(target),
+        'forward_deg': math.degrees(forward), 'difference_deg': math.degrees(difference),
+        'diagnostic': diagnostic,
+    }
 
 
 def branch_gamma(p, front_single, branch):
@@ -336,113 +331,122 @@ def environment_loads(p, height):
     return Fw, Hw, Fj, notes
 
 
-def grade_support_name(mode):
-    return mode
+def within_limit(given, limit):
+    """Allow only roundoff from radians -> degrees -> percent -> radians."""
+    return math.isfinite(limit) and limit >= 0 and abs(given) <= limit + 4 * math.ulp(limit)
 
 
-def compute_grading(p, points, counts, side, mg, H, xg, yg,
-                    Fw, Hw, Fj, *, beta0=None, front_single=None,
-                    reactions_fn_factory=None, critical_finder=None,
-                    overload_limits=None, log=None, explicit_branch=True):
-    """Compute alpha_k/psi_k/beta and actual tilt for a support system.
+def actual_tilt(p, reactions_fn, side, beta0, warn):
+    """Solve once in vehicle coordinates. Never substitute a limiting state."""
+    alpha = math.atan(p['tan_alpha_pct'] / 100)
+    actual = {'alpha_deg': math.degrees(alpha), 'beta0_deg': math.degrees(beta0)}
+    try:
+        loads, b1, b2, total, iterations, residual = solve_actual_state(
+            alpha, reactions_fn, lambda r: beta_from_reactions(r, side, p, warn=warn), beta0)
+        if not loads or not all(math.isfinite(value) for value in (*loads.values(), total, b1, b2)):
+            raise ValueError('实际反力或倾角无效')
+        if min(loads.values()) < -1e-6:
+            raise ValueError('给定坡面存在负支反力，超出支承范围')
+        actual.update(psi_deg=math.degrees(total), deck_tilt_deg=math.degrees(total-beta0),
+                      beta1_deg=math.degrees(b1), beta2_deg=math.degrees(b2),
+                      reactions_kN={key: force/1000 for key, force in loads.items()},
+                      iterations=iterations, residual_deg=math.degrees(residual),
+                      state='已按给定横坡迭代求解')
+    except ValueError as exc:
+        actual['state'] = f'未求得：{exc}'
+    return actual
 
-    points/counts describe the equivalent three-point triangle for textbook
-    and staggered layouts.  For multi-circuit models pass custom reaction and
-    critical-tilt functions.
-    """
-    if beta0 is None:
-        beta0 = compute_beta0(p, side.b_eff_m, H)
-    switches = p.get('switches') or {}
-    strict = switches.get('beta1_mode') == '严格口径'
-    if explicit_branch:
-        fp = p.get('_front_single')
+
+def log_actual_tilt(log, actual, block):
+    valid = actual.get('psi_deg') is not None
+    formula = 'ψ实际 = α + β1(α) + β2(α) + β0'
+    if not valid:
+        log.add('—', '给定横坡下的实际车板倾角', formula, actual['state'], None, '',
+                block=block, note='请核对给定工况和支承范围。', level='warn')
+        return
+    log.add('—', '给定横坡下的实际车板倾角', formula,
+            f"α={actual['alpha_deg']:+.3f}°，β1={actual['beta1_deg']:+.3f}°，"
+            f"β2={actual['beta2_deg']:+.3f}°，β0={actual['beta0_deg']:+.3f}°",
+            round(actual['psi_deg'], 4), '°', block=block,
+            note=f"实际车板倾角（不含 β0 等效项）{actual['deck_tilt_deg']:+.4f}°，"
+                 f"迭代 {actual['iterations']} 次，残差 {actual['residual_deg']:.2e}°")
+
+
+def _limits(p, side, reaction_fn, keys, limits, beta0, front_single, direction, finder, warn):
+    # The critical-angle search uses a local axis pointing downhill. Circuit
+    # IDs and the physical lever arms remain in the vehicle coordinate frame.
+    def tilt(loads):
+        b1, b2, _, _ = beta_from_reactions(loads, side, p, warn=warn)
+        return direction*b1, direction*b2
+
+    branches = {}
+    for name, k in (('overturn', K1), ('overload', p['k2'])):
+        gamma, brake = branch_gamma(p, front_single, name)
+        rfn = reaction_fn(gamma, brake, direction)
+        t, critical, _ = finder(rfn, keys, name, limits)
+        psi = math.atan(t)
+        loads = rfn(t)
+        if p['switches']['beta1_mode'] == '严格口径':
+            solved = strict_allowable(psi, k, rfn, tilt, beta0)
+            if solved['diagnostic']:
+                warn(('倾覆' if name == 'overturn' else '悬架超载') + '分支：' + solved['diagnostic'])
+        else:
+            b1, b2 = tilt(loads)
+            base = (psi-beta0)/k
+            solved = dict(alpha=base-b1-b2, beta1=b1, beta2=b2, reactions=loads,
+                          iterations=1, residual_deg=0.0, allowed_psi=base)
+        branches[name] = dict(psi_crit=psi, critical_circuit=critical,
+                              critical_reactions_kN={g:v/1000 for g,v in loads.items()},
+                              reactions_kN={g:v/1000 for g,v in solved['reactions'].items()},
+                              gamma_tan=gamma, use_Fj=brake, k=k, mode=name, **solved)
+    valid = branches['overload']['valid'] = min(branches['overload']['reactions'].values()) >= -1e-6
+    controlling = 'overload' if valid and branches['overload']['alpha'] < branches['overturn']['alpha'] else 'overturn'
+    return branches[controlling]['alpha'], controlling, branches
+
+
+def compute_grading(p, points, counts, side, mg, H, xg, yg, Fw, Hw, Fj, *,
+                    beta0, front_single, overload_limits, eq=None, directional=False):
+    """Select the longitudinal envelope per side, then the road's downhill side."""
+    switches = p['switches']
+    strict = switches['beta1_mode'] == '严格口径'
     beta_warnings = []
     def warn(msg):
         if msg not in beta_warnings:
             beta_warnings.append(msg)
-    keys = tuple(points)
-    if reactions_fn_factory is None:
-        def reaction_fn_for(gamma_tan, Fj_use):
-            return triangle_reactions_fn(points, mg, H, xg, yg, gamma_tan, Fj_use, Fw, Hw)
+
+    def reactions(gamma, brake, direction):
+        args = (mg, H, xg, yg, gamma, Fj if brake else 0., direction*Fw, Hw)
+        if eq is None:
+            return triangle_reactions_fn(points, *args)
+        return multi_reactions_fn(eq, *args)
+
+    def local_reactions(gamma, brake, direction):
+        physical = reactions(gamma, brake, direction)
+        return lambda t: physical(direction*t)
+
+    finder = _critical_triangle if eq is None else _critical_generic
+    orientations = (front_single,) if front_single is not None else (True, False)
+    candidates = {}
+    cross = p['tan_alpha_pct']
+    directions = (1, -1) if directional else (1,)
+    for sign in directions:
+        candidates[sign] = min(
+            (_limits(p, side, local_reactions, tuple(points), overload_limits, beta0,
+                     front, sign, finder, warn) for front in orientations), key=lambda row: row[0])
+    if directional and cross:
+        direction = -1 if cross < 0 else 1
     else:
-        def reaction_fn_for(gamma_tan, Fj_use):
-            return reactions_fn_factory(gamma_tan, Fj_use)
-    if overload_limits is None:
-        base_limit = float(p.get('suspension_limit_kN', p.get('Nmax_kN', 0.0) / 2.0))
-        kc = float(p.get('kc', 1.0))
-        overload_limits = {key: counts[key] * base_limit * kc * 1000.0 for key in keys}
-
-    branches = {}
-    for name, k, mode in (('overturn', float(p.get('k1', 1.0)), 'overturn'),
-                          ('overload', float(p.get('k2', 1.0)), 'overload')):
-        gamma_tan, use_Fj = branch_gamma(p, front_single if front_single is not None else True, name)
-        Fj_use = Fj if use_Fj else 0.0
-        rfn = reaction_fn_for(gamma_tan, Fj_use)
-        if critical_finder is not None:
-            t_crit, critical, r_crit_0 = critical_finder(rfn, keys, mode, overload_limits, gamma_tan, Fj_use)
-        else:
-            t_crit, critical, r_crit_0 = _critical_triangle(rfn, keys, mode, overload_limits)
-        psi_crit = math.atan(t_crit)
-        r_crit = rfn(t_crit)
-        if strict:
-            solved = strict_allowable(psi_crit, k, rfn, lambda r: beta_from_reactions(r, side, p, warn=warn), beta0)
-        else:
-            solved = original_allowable(psi_crit, k, r_crit, side, p, beta0, warn=warn)
-        branches[name] = {
-            'psi_crit': psi_crit, 'critical_circuit': critical,
-            'critical_reactions_kN': {g: v / 1000.0 for g, v in r_crit.items()},
-            'reactions_kN': {g: v / 1000.0 for g, v in solved['reactions'].items()},
-            'gamma_tan': gamma_tan, 'use_Fj': use_Fj, 'Fj_N': Fj_use,
-            'k': k, 'mode': mode, **solved,
-        }
-
+        direction = min(candidates, key=lambda d: candidates[d][0])
+    alpha, main_name, branches = candidates[direction]
+    for branch in branches.values():
+        branch['Fj_N'] = Fj if branch['use_Fj'] else 0.
     alpha1, alpha2 = branches['overturn']['alpha'], branches['overload']['alpha']
-    valid2 = True
-    if min(branches['overload']['reactions'].values()) < -1e-6:
-        valid2 = False
-    if valid2 and alpha2 < alpha1:
-        main_name, alpha = 'overload', alpha2
-    else:
-        main_name, alpha = 'overturn', alpha1
     main = branches[main_name]
-    # Actual reactions and betas at the governing allowable state.
-    rfn_main = reaction_fn_for(main['gamma_tan'], main['Fj_N'])
-    if strict:
-        for b in branches.values():
-            rfn_b = reaction_fn_for(b['gamma_tan'], b['Fj_N'])
-            r_allow_b = rfn_b(math.tan(b['alpha'] + b['beta1'] + b['beta2'] + beta0))
-            bb1, bb2, _, _ = beta_from_reactions(r_allow_b, side, p, warn=warn)
-            b['beta1'], b['beta2'] = bb1, bb2
-            b['allowed_psi'] = b['alpha'] + bb1 + bb2
-        main = branches[main_name]
-        alpha = main['alpha']
-        beta1, beta2 = main['beta1'], main['beta2']
-        reactions_allow = rfn_main(math.tan(alpha + beta1 + beta2 + beta0))
-    else:
-        beta1, beta2 = main['beta1'], main['beta2']
-        reactions_allow = rfn_main(math.tan(alpha + beta1 + beta2 + beta0))
+    beta1, beta2 = main['beta1'], main['beta2']
     psik = alpha + beta1 + beta2
-
-    # Actual deck tilt at the user-specified road cross slope, using the
-    # actual user longitudinal slope and braking load (not the worst-case branch).
-    alpha_given = math.atan(float(p.get('tan_alpha_pct', 0.0)) / 100.0)
-    try:
-        actual_gamma = -float(p.get('tan_gamma_pct', 0.0)) / 100.0
-        actual_fn = reaction_fn_for(actual_gamma, Fj)
-        r_act, ab1, ab2, atotal, iters, residual = solve_actual_state(
-            alpha_given, actual_fn, lambda r: beta_from_reactions(r, side, p, warn=warn), beta0)
-        actual = {
-            'alpha_deg': math.degrees(alpha_given),
-            'beta1_deg': math.degrees(ab1), 'beta2_deg': math.degrees(ab2),
-            'psi_deg': math.degrees(alpha_given + ab1 + ab2 + beta0),
-            'deck_tilt_deg': math.degrees(alpha_given + ab1 + ab2),
-            'reactions_kN': {g: v / 1000.0 for g, v in r_act.items()},
-            'iterations': iters, 'residual_deg': math.degrees(residual),
-            'state': '已按给定横坡迭代求解',
-        }
-    except ValueError as exc:
-        actual = {'alpha_deg': math.degrees(alpha_given), 'state': f'未求得：{exc}'}
-
+    actual_fn = reactions(-p['tan_gamma_pct']/100, True, direction)
+    actual = actual_tilt(p, actual_fn, side, direction*beta0, warn)
+    alpha_given = math.atan(cross/100)
     side_dict = {
         'method': side.method, 'left_label': side.left_label, 'right_label': side.right_label,
         'left_point_m': list(side.left_point), 'right_point_m': list(side.right_point),
@@ -459,7 +463,7 @@ def compute_grading(p, points, counts, side, mg, H, xg, yg,
         'psi2_deg': math.degrees(branches['overload']['psi_crit']),
         'main_mode': '倾覆' if main_name == 'overturn' else '悬架超载',
         'main_branch_key': main_name,
-        'lateral_ok': math.atan(abs(float(p.get('tan_alpha_pct', 0.0))) / 100.0) <= alpha,
+        'lateral_ok': 'psi_deg' in actual and within_limit(alpha_given, alpha),
         'alpha_given_deg': math.degrees(alpha_given),
         'actual_psi_deg': actual.get('psi_deg'),
         'actual': actual,
@@ -471,6 +475,16 @@ def compute_grading(p, points, counts, side, mg, H, xg, yg,
         'triangle_counts': dict(counts),
         'mode': '严格口径' if strict else '原书口径',
     }
+    if directional:
+        result['direction'] = '左' if direction == -1 else '右'
+        result['directional_limits'] = {
+            '左' if sign < 0 else '右': {
+                'ak_deg': math.degrees(angle), 'ak1_deg': math.degrees(pair['overturn']['alpha']),
+                'ak2_deg': math.degrees(pair['overload']['alpha']),
+                'control': control, 'critical_circuit': pair[control]['critical_circuit'],
+                'overload_valid': pair['overload']['valid'],
+            } for sign, (angle, control, pair) in candidates.items()
+        }
     # Level evaluation (same table as standard solver).
     result['low_side'] = low_side_info(p, result, actual)
     evaluation = evaluate(result['ak_deg'], result['psik_deg'],
@@ -479,9 +493,14 @@ def compute_grading(p, points, counts, side, mg, H, xg, yg,
     result['level_desc'] = evaluation['desc']
     result['level_advice'] = evaluation['advice']
     if strict:
+        reactions_allow = main['reactions']
         result['strict_state'] = {
             'iterations': max(branches['overturn']['iterations'], branches['overload']['iterations']),
             'residual_deg': max(branches['overturn']['residual_deg'], branches['overload']['residual_deg']),
+            'method': '联立消元与正向迭代复核',
+            'checks': {key: {field: branch[field] for field in
+                             ('target_deg', 'forward_deg', 'difference_deg', 'residual_deg', 'diagnostic')}
+                       for key, branch in branches.items()},
             'branch': result['main_mode'], 'alpha_k_deg': result['ak_deg'],
             'beta1_deg': result['beta1_deg'], 'beta2_deg': result['beta2_deg'],
             'reactions_kN': {g: v / 1000.0 for g, v in reactions_allow.items()},
@@ -494,20 +513,13 @@ def compute_grading(p, points, counts, side, mg, H, xg, yg,
 def low_side_info(p, grading=None, actual=None):
     """Explain how the low side and the more heavily loaded circuit are chosen."""
     pct = float(p.get('tan_alpha_pct', 0.0))
-    if pct > 1e-12:
+    if pct > 0:
         slope_side = '右侧（+y）'
-    elif pct < -1e-12:
+    elif pct < 0:
         slope_side = '左侧（−y）'
     else:
-        slope_side = '无横坡；按最不利右侧（+y）校核'
-    reactions = None
-    if isinstance(actual, dict) and actual.get('reactions_kN'):
-        reactions = actual['reactions_kN']
-    elif grading and grading.get('branches'):
-        main = grading.get('main_branch_key', 'overturn')
-        reactions = grading['branches'][main].get('allowable_reactions_kN')
-        if not reactions:
-            reactions = grading['branches'][main].get('reactions_kN')
+        slope_side = '无横坡'
+    reactions = (actual or {}).get('reactions_kN')
     ranking = []
     if reactions:
         total = math.fsum(max(0.0, v) for v in reactions.values())
@@ -518,7 +530,7 @@ def low_side_info(p, grading=None, actual=None):
         ]
     rule = ('低侧 = 横坡正方向一侧（tanα > 0 为右侧 +y，tanα < 0 为左侧 −y）；'
             '多回路/交叉编点时按各回路实际反力比较，反力最大的回路为当前承载较大回路。'
-            '若风载、重心偏心或支承不对称使承载较大回路与几何低侧不一致，以反力较大者为控制侧。')
+            '实际重载侧只描述当前受力，允许横坡按给定坡向选取，零横坡取左右较小值。')
     result = {
         'given_cross_pct': pct,
         'slope_low_side': slope_side,

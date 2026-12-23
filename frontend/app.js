@@ -1,3 +1,61 @@
+var WorkbenchApi;
+(function (WorkbenchApi) {
+    // JSON.stringify silently turns Infinity and NaN into null (inheritance).
+    function checkNumbers(value) {
+        if (typeof value === 'number' && !Number.isFinite(value))
+            throw Error('模型中存在超出范围的数值');
+        if (typeof value === 'number' && Number.isInteger(value) && !Number.isSafeInteger(value))
+            throw Error('模型中的数值超出编辑器安全整数范围，请将大整数标识保存为文本');
+        if (value && typeof value === 'object')
+            Object.values(value).forEach(checkNumbers);
+    }
+    WorkbenchApi.checkNumbers = checkNumbers;
+    async function readProject(file) {
+        const bytes = await file.arrayBuffer();
+        let text;
+        try {
+            text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        }
+        catch {
+            throw Error('文件无法读取为 UTF-8 JSON 模型');
+        }
+        const model = JSON.parse(text);
+        checkNumbers(model);
+        // Parse the validated JSON a second time only if a strict count is numeric.
+        // Skip quoted strings (including escapes) and quote each number verbatim.
+        // This works without reviver context and keeps large files local.
+        let tokens;
+        function checkInteger(row, key, message, index) {
+            if (typeof row?.[key] !== 'number')
+                return;
+            tokens ?? (tokens = JSON.parse(text.replace(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, token => token.startsWith('"') ? token : '"' + token + '"')));
+            const source = index === undefined ? tokens : tokens.collapse_stop_properties[index];
+            if (/[.eE]/.test(source[key])) {
+                if (message)
+                    throw Error(message);
+                // An inactive count must remain invalid when the user enables it later.
+                row[key] = source[key];
+            }
+        }
+        checkInteger(model, 'column_count', '悬架纵列数须为 2、3 或 4');
+        checkInteger(model, 'circuit_count', '液压回路数须为 3、4 或 6');
+        if (model) {
+            const explicit = !standardInput(model);
+            const wind = explicit && model.route_loads_enabled && model.route_wind_mode === windMethods[2];
+            checkInteger(model, 'route_wind_level', wind ? '坡面侧风的风力等级须为整数' : '');
+            if (Array.isArray(model.collapse_stop_properties))
+                for (const [i, row] of model.collapse_stop_properties.entries())
+                    for (const key of ['axle', 'column'])
+                        checkInteger(row, key, explicit && model.collapse_enabled ? '分位置限位参数须选择整数轴线和纵列' : '', i);
+        }
+        return model;
+    }
+    WorkbenchApi.readProject = readProject;
+    function post(path, payload) {
+        return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    }
+    WorkbenchApi.post = post;
+})(WorkbenchApi || (WorkbenchApi = {}));
 // Per-page parameter schematics for the input steps (right rail card).
 // Each renderer returns an inline SVG string driven by the live model.
 // Only pages 货物参数 / 挂车参数 / 挂车受力与变形 / 轮胎与储能器 are drawn here.
@@ -277,7 +335,7 @@ function renderTrailerSchematic(m, problems) {
     }
     else if (count === 2) {
         if (explicitTwo) {
-            const rawGap = Number(String(m.column_gaps_m ?? '').split(/[,，\s]+/).filter(Boolean)[0]);
+            const rawGap = columnGaps(m.column_gaps_m)[0];
             gapVals = [Number.isFinite(rawGap) && rawGap > 0 ? rawGap : 2.0];
             gapFields = ['column_gaps_m'];
         }
@@ -287,7 +345,7 @@ function renderTrailerSchematic(m, problems) {
         }
     }
     else {
-        const raw = String(m.column_gaps_m ?? '').split(/[,，\s]+/).map(Number).filter(v => Number.isFinite(v) && v > 0);
+        const raw = columnGaps(m.column_gaps_m).filter(v => Number.isFinite(v) && v > 0);
         gapVals = raw.length === count - 1 ? raw : Array(count - 1).fill(1.8);
         gapFields = Array(count - 1).fill('column_gaps_m');
     }
@@ -408,7 +466,7 @@ function renderBeamSchematic(m, problems) {
         if (extraText) {
             let brackets = '';
             for (const token of extraText.split(/[,，;；\n]+/)) {
-                const pos = Number(token.trim().split(/[:：]/)[0]);
+                const pos = compositeNumber(token.split(/[:：]/)[0]);
                 if (!Number.isFinite(pos) || pos < 0 || pos > L)
                     continue;
                 const bxPos = x0 + pos * sx;
@@ -648,6 +706,194 @@ function renderSchematic(page, model, problems) {
         return renderTireSchematic(model, problems);
     return '';
 }
+const comparisonChoose = document.querySelector('#comparison-choose');
+const comparisonExample = document.querySelector('#comparison-example');
+const comparisonFile = document.querySelector('#comparison-file');
+const comparisonExport = document.querySelector('#comparison-export');
+const comparisonContent = document.querySelector('#comparison-content');
+const comparisonStatus = document.querySelector('#comparison-status');
+let comparisonRequest = 0;
+let comparisonResult = null;
+let comparisonLabels = { baseline: '', current: '' };
+function setComparisonStatus(message = '', error = false) {
+    comparisonStatus.textContent = message;
+    comparisonStatus.classList.toggle('error', error);
+}
+function setComparisonBusy(busy) {
+    comparisonChoose.disabled = comparisonExample.disabled = comparisonExport.disabled = busy;
+}
+function clearComparison() {
+    comparisonRequest++;
+    comparisonResult = null;
+    comparisonContent.replaceChildren();
+    comparisonExample.value = '';
+    comparisonExport.hidden = true;
+    setComparisonBusy(false);
+    setComparisonStatus();
+}
+function comparisonRating(value) {
+    return value === '不满足' ? '不合格' : value === '待核' ? '待核定' : value === '满足' ? '合格' : value;
+}
+function comparisonLabel(row) {
+    return row.key === 'failed' ? '不合格项目' : row.key === 'pending' ? '待核定项目' : row.label;
+}
+function formatComparison(value, digits, signed = false) {
+    if (value === null)
+        return '—';
+    if (typeof value === 'string')
+        return esc(professionalText(value));
+    const rounded = Number(value.toFixed(digits));
+    return (signed && rounded > 0 ? '+' : '') + rounded.toFixed(digits);
+}
+function exampleProjectName(value) {
+    return value === '教材例4-1 · 四托架与纵梁加强' ? '算例 4-1 · 四托架与纵梁加强' : value;
+}
+function comparisonPracticeTitle(input) {
+    return examples.find(example => example.name === input.training_case)?.lesson?.title || '';
+}
+function renderComparison(data, labels) {
+    const plan = (side, heading) => {
+        const name = side === 'baseline' ? data.baseline_name : data.current_name;
+        const label = labels[side];
+        return `<div><small>${heading}</small><strong>${esc(name)}</strong>${label && label !== name ? `<small>${esc(label)}</small>` : ''}</div>`;
+    };
+    const groups = data.groups.map(group => {
+        const rows = group.rows.map(row => {
+            const cell = (side) => {
+                const value = row[side];
+                const fail = value === '不满足' || value === '支承范围外' || value === '超过额定载荷' || value === '回路卸载并超载';
+                return `<td${fail ? ' class="comparison-failure"' : ''}>${formatComparison(row.key === 'verdict' ? comparisonRating(value) : value, row.digits)}${row[`${side}_note`] ? `<small class="comparison-cell-note">${esc(row[`${side}_note`])}</small>` : ''}</td>`;
+            };
+            return `<tr data-comparison-metric="${esc(row.key)}"><th scope="row">${esc(comparisonLabel(row))}${row.unit ? ` / ${esc(row.unit)}` : ''}</th>${cell('baseline')}${cell('current')}<td>${formatComparison(row.delta, row.digits, true)}</td></tr>`;
+        });
+        return `<div class="comparison-table-wrap"><table class="comparison-table"><caption>${esc(group.title)}</caption><thead><tr><th scope="col">项目</th><th scope="col">基准</th><th scope="col">当前</th><th scope="col">变化</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
+    });
+    comparisonContent.innerHTML = `<div class="comparison-plans">${plan('baseline', '基准方案')}${plan('current', '当前方案')}</div>
+  <p class="comparison-explanation">变化量为当前值减基准值，百分数之差按百分点读取。横线表示该项无有效结果或无可比差值。</p>
+  ${data.notices.map(message => `<p class="comparison-notice">${esc(message)}</p>`).join('')}${groups.join('')}`;
+}
+async function chooseComparison(load) {
+    if (!editor.resultModel || comparisonChoose.disabled)
+        return;
+    const snapshot = editor.resultModel, calculation = editor.revision, request = ++comparisonRequest;
+    const active = () => request === comparisonRequest && editor.revision === calculation;
+    const source = comparisonPracticeTitle(snapshot) || editor.projectLocation?.name || '';
+    const label = [source, editor.changed ? '含未保存修改' : ''].filter(Boolean).join(' · ');
+    setComparisonBusy(true);
+    setComparisonStatus();
+    try {
+        const reference = await load();
+        if (!reference || !active())
+            return;
+        setComparisonStatus('正在复算基准方案…');
+        const response = await fetch('/api/compare', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ baseline: reference.model, current: snapshot }) });
+        const data = await response.json();
+        if (!active())
+            return;
+        if (!response.ok)
+            throw Error(friendlyError(data.error || '无法比较这两份方案。'));
+        const displayName = (name, input) => name === '示例' ? comparisonPracticeTitle(input) || name : name;
+        comparisonResult = { ...data, baseline_name: displayName(data.baseline_name, reference.model),
+            current_name: displayName(data.current_name, snapshot) };
+        comparisonLabels = { baseline: reference.name, current: label };
+        renderComparison(comparisonResult, comparisonLabels);
+        comparisonExport.hidden = false;
+        setComparisonStatus();
+    }
+    catch (error) {
+        if (active())
+            setComparisonStatus(error instanceof TypeError ? '无法连接计算服务，请重试。' : String(error.message || error), true);
+    }
+    finally {
+        if (active())
+            setComparisonBusy(false);
+    }
+}
+comparisonChoose.onclick = () => {
+    const api = desktopProjects();
+    if (!api?.choose_reference_model) {
+        comparisonFile.click();
+        return;
+    }
+    void chooseComparison(async () => {
+        const selected = await api.choose_reference_model();
+        if (selected && 'error' in selected)
+            throw Error(selected.error);
+        return selected;
+    });
+};
+comparisonFile.onchange = () => {
+    const file = comparisonFile.files?.[0];
+    comparisonFile.value = '';
+    if (file)
+        void chooseComparison(async () => ({ name: file.name, model: await WorkbenchApi.readProject(file) }));
+};
+comparisonExample.onchange = () => {
+    const example = examples.find(item => item.name === comparisonExample.value);
+    comparisonExample.value = '';
+    if (example)
+        void chooseComparison(async () => ({ name: example.lesson?.title || example.name, model: example.model }));
+};
+comparisonExport.onclick = async () => {
+    if (!comparisonResult || comparisonExport.disabled)
+        return;
+    const compared = comparisonResult, request = comparisonRequest;
+    const csvValue = (value) => {
+        if (value === null)
+            return '';
+        if (typeof value === 'number')
+            return String(value);
+        const literal = /^[\s\u0000-\u001f]*[=+\-@＝＋－＠]/.test(value) || /^[\t\r\n]/.test(value) ? "'" + value : value;
+        return '"' + literal.replace(/"/g, '""') + '"';
+    };
+    const rows = [['基准方案', compared.baseline_name, comparisonLabels.baseline],
+        ['当前方案', compared.current_name, comparisonLabels.current], ['变化量为当前值减基准值，百分数之差按百分点读取。'],
+        ...compared.notices.map(message => [message]), ['分组', '项目', '单位', '基准', '基准工况', '当前', '当前工况', '变化']];
+    for (const group of compared.groups)
+        for (const row of group.rows)
+            rows.push([group.title, comparisonLabel(row), row.unit, row.key === 'verdict' ? comparisonRating(row.baseline) : row.baseline, row.baseline_note, row.key === 'verdict' ? comparisonRating(row.current) : row.current, row.current_note, row.delta]);
+    setComparisonBusy(true);
+    try {
+        const blob = new Blob(['\ufeff', rows.map(row => row.map(csvValue).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
+        const status = await saveExport(blob, projectFileStem(editor.resultModel) + '-方案对比.csv');
+        if (request === comparisonRequest)
+            setComparisonStatus(status);
+    }
+    catch (error) {
+        if (request === comparisonRequest)
+            setComparisonStatus('导出失败，' + String(error.message || error), true);
+    }
+    finally {
+        if (request === comparisonRequest)
+            setComparisonBusy(false);
+    }
+};
+function calculationBasisHTML(basis) {
+    if (!basis)
+        return '';
+    const values = { ...basis.parameters, beta1_mode: basis.beta1_mode, eval_boundary: basis.eval_boundary };
+    const lines = [
+        [basis.layout, '求解器 ' + basis.solver_version, '横坡分级 ' + basis.beta1_mode, '评价边界 ' + basis.eval_boundary].join(' · '),
+        ['k1', 'k2', 'kc'].map(key => key + '=' + values[key]).join('，')
+    ];
+    if (basis.original_k1 != null)
+        lines.push('原模型 k1=' + basis.original_k1 + '，本次按 k1=' + values['k1'] + ' 复算。');
+    if (basis.defaults.length)
+        lines.push('采用缺省值　' + basis.defaults.map(key => key + '=' + values[key]).join('，'));
+    if (Object.keys(basis.curves).length)
+        lines.push('实测曲线替代　' + Object.entries(basis.curves).map(([k, v]) => k + ' → ' + v).join('，'));
+    return '<div class="process-step" data-calculation-basis><strong>计算版本与参数来源</strong>' +
+        lines.map(line => '<div>' + esc(professionalText(line)) + '</div>').join('') + '</div>';
+}
+function renderProcess(steps, basis) {
+    const groups = {};
+    for (const step of steps) {
+        const name = step.block || '其他';
+        (groups[name] || (groups[name] = [])).push(step);
+    }
+    $('#process-content').innerHTML = calculationBasisHTML(basis) + Object.entries(groups).map(([name, items], i) => `<details class="process-group" ${i === 0 ? 'open' : ''}><summary>${esc(professionalText(name))} <span>（${items.length} 项）</span></summary><div class="process-list">${items.map(s => `<div class="process-step"><strong>${esc(professionalText(plainTitle(s.title)))}</strong>${s.formula ? `<div class="process-row"><span>计算公式</span><span>${esc(professionalText(s.formula))}</span></div>` : ''}${s.substituted ? `<div class="process-row"><span>数值代入</span><span>${esc(professionalText(s.substituted))}</span></div>` : ''}${s.value !== null ? `<div class="process-row value"><span>计算结果</span><span>${esc(s.value)} ${esc(s.unit)}</span></div>` : ''}${s.note ? `<div class="process-row"><span>说明</span><span>${esc(professionalText(s.note))}</span></div>` : ''}</div>`).join('')}</div></details>`).join('');
+}
 const $ = (s) => document.querySelector(s);
 // Presentation aliases only: historical model enum values and calculation data stay unchanged.
 function professionalText(value) {
@@ -656,6 +902,8 @@ function professionalText(value) {
         display = display.split(previous).join(current);
     return display;
 }
+const FIXED_K1 = Number(document.documentElement.dataset.k1);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fields = [
     { title: '工程信息', desc: '填写项目名称和编制信息。', fields: [['case_name', '项目名称', 'text'], ['case_section', '运输路段', 'text'], ['case_date', '编制日期', 'date'], ['case_author', '编制人', 'text']] },
     { title: '货物参数', desc: '按货物资料填写尺寸、质量和重心。', fields: [['m1_t', '货物质量', 't'], ['cargo_L', '货物长度', 'm'], ['cargo_W', '货物宽度', 'm'], ['cargo_H', '货物高度 / 直径', 'm'], ['hg_m', '货物重心高出车板', 'm', '从车板上表面到货物重心的垂直距离'], ['shape', '货物截面形状', 'select', ['矩形（箱体、变压器等）', '圆形截面（化工反应器、油罐等）']]] },
@@ -676,10 +924,6 @@ const guidance = [
     ['确认运输环境', '根据线路和车辆资料填写。', ['风力等级按本次校核条件选择。', '地面类别说明可在选项下方查看。']],
     ['检查路线与口径', '按勘测资料和运输方案填写。', ['坡度按百分数填写，例如 5% 填 5。', '所有参数确认后，点击“开始计算。']]
 ];
-let model = {}, examples = [], page = 0, result = null, revision = 0, resultModel = null, changed = false;
-let editVersion = 0;
-let axleCountPending = false;
-let navigationId = 0;
 const explicitOnly = new Set(['column_gaps_m', 'suspension_limit_kN', 'suspension_grid', 'circuit_count', 'circuit_suspension_limits_kN']);
 const mechanicalStopFields = new Set(['collapse_gap_mm', 'collapse_stop_limit_kN', 'collapse_stop_grid', 'collapse_stop_properties']);
 const caseDocumentFields = [
@@ -744,28 +988,174 @@ const routeFields = [
 fields[6].fields.push(...routeFields);
 const routeKeys = new Set(routeFields.map(f => f[0]));
 const windTableKeys = new Set(['route_wind_area_m2', 'route_wind_shape', 'route_wind_level', 'route_wind_terrain']);
+// No DOM, dialog or transport access. Each window owns one independent session.
+class WorkbenchSession {
+    constructor() {
+        this.input = Object.freeze({});
+        this.documentStart = 0;
+        this.calculation = null;
+        this.generation = 0;
+        this.edits = 0;
+        this.navigation = 0;
+        this.dirty = false;
+        this.location = null;
+        this.busy = false;
+        this.axleCountPending = false;
+    }
+    get model() { return this.input; }
+    get result() { return this.calculation?.response ?? null; }
+    get resultModel() { return this.calculation?.snapshot ?? null; }
+    get revision() { return this.generation; }
+    get editVersion() { return this.edits; }
+    get navigationId() { return this.navigation; }
+    get changed() { return this.dirty; }
+    get projectLocation() { return this.location; }
+    get projectBusy() { return this.busy; }
+    own(input) {
+        function freeze(value) {
+            if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+                Object.freeze(value);
+                Object.values(value).forEach(freeze);
+            }
+        }
+        const copy = structuredClone(input);
+        freeze(copy);
+        return copy;
+    }
+    replaceModel(input, location = null, edited = false) {
+        this.input = this.own(input);
+        this.location = location && Object.freeze({ ...location });
+        this.axleCountPending = false;
+        this.invalidate(edited);
+        if (this.documentStart || this.navigation)
+            this.navigation++;
+        this.documentStart = this.edits;
+    }
+    edit(input) {
+        this.input = this.own(input);
+        this.invalidate(true);
+    }
+    nextNavigation() { return ++this.navigation; }
+    beginCalculation() { return ++this.generation; }
+    acceptCalculation(revision, snapshot, response) {
+        if (revision !== this.generation)
+            return false;
+        this.calculation = { snapshot, response };
+        return true;
+    }
+    invalidate(edited) {
+        this.generation++;
+        this.edits++;
+        this.dirty = edited;
+        this.calculation = null;
+    }
+    saved(location, observed, coefficient) {
+        if (observed < this.documentStart)
+            return;
+        this.location = Object.freeze({ ...location });
+        if (observed === this.edits) {
+            this.input = Object.freeze({ ...this.input, k1: coefficient });
+            this.dirty = false;
+        }
+    }
+    async projectAction(work) {
+        if (this.busy)
+            return;
+        this.busy = true;
+        try {
+            await work();
+        }
+        finally {
+            this.busy = false;
+        }
+    }
+}
+class DrawingCache {
+    constructor(objects) {
+        this.objects = objects;
+        this.generation = 0;
+        this.urls = new Map();
+        this.pending = new Map();
+    }
+    get token() { return this.generation; }
+    get pendingCount() { return this.pending.size; }
+    get(key) { return this.urls.get(key); }
+    clear() {
+        this.generation++;
+        this.urls.forEach(url => this.objects.revokeObjectURL(url));
+        this.urls.clear();
+        this.pending.clear();
+    }
+    async load(key, token, request) {
+        if (token !== this.generation)
+            return;
+        const cached = this.get(key);
+        if (cached)
+            return cached;
+        const promise = this.pending.get(key) ?? request();
+        this.pending.set(key, promise);
+        try {
+            const blob = await promise;
+            if (token !== this.generation)
+                return;
+            const url = this.get(key) ?? this.objects.createObjectURL(blob);
+            this.urls.set(key, url);
+            return url;
+        }
+        finally {
+            if (this.pending.get(key) === promise)
+                this.pending.delete(key);
+        }
+    }
+}
+const editor = new WorkbenchSession();
+const drawingCache = new DrawingCache(URL);
+let examples = [], page = 0;
+let invalidKeys = new Set();
+let inputIssuesRequested = false;
+let overviewMode = false;
+let checkTimer;
+let checkRequest = 0;
+function applyEdit(next) {
+    editor.edit(next);
+    refreshModelView();
+}
+function refreshModelView() {
+    clearDrawings();
+    if (inputIssuesRequested)
+        paintInputIssues(collectInputIssues());
+    $('#input-error').hidden = true;
+    $('#status').textContent = '参数已修改';
+    $('#status').className = 'status';
+    $('#result').innerHTML = '<div class="empty-icon">↗</div><h3>参数已修改</h3><p>请重新计算，以查看与当前参数对应的结果。</p>';
+    paintProjectState();
+    if (editor.changed)
+        scheduleRecovery();
+    updateStepStates();
+    scheduleCheck();
+}
 function routeFieldVisible(key) {
     if (!explicitLayout())
         return false;
     if (key === 'route_loads_enabled')
         return true;
-    if (!model.route_loads_enabled)
+    if (!editor.model.route_loads_enabled)
         return false;
     if (key === 'route_wind_kN')
-        return model.route_wind_mode === windMethods[1];
+        return editor.model.route_wind_mode === windMethods[1];
     if (key === 'route_wind_height_m')
-        return windMethods.slice(1).includes(model.route_wind_mode);
+        return windMethods.slice(1).includes(editor.model.route_wind_mode);
     if (windTableKeys.has(key))
-        return model.route_wind_mode === windMethods[2];
+        return editor.model.route_wind_mode === windMethods[2];
     return true;
 }
-function columnCount() { return Number(String(model.column_count ?? '2').replace('纵列', '')); }
-function fourCircuits() { return model.circuit_count === '4回路'; }
-function sixCircuits() { return model.circuit_count === '6回路' || model.twin_trailer_enabled === true; }
+function columnCount() { return Number(String(editor.model.column_count ?? '2').replace('纵列', '')); }
+function fourCircuits() { return editor.model.circuit_count === '4回路'; }
+function sixCircuits() { return editor.model.circuit_count === '6回路' || editor.model.twin_trailer_enabled === true; }
 function usableCircuits() { return sixCircuits() ? 'ABCDEF' : fourCircuits() ? 'ABCD' : 'ABC'; }
-function explicitLayout() { return columnCount() > 2 || model.explicit_layout === true || fourCircuits() || sixCircuits() || model.twin_trailer_enabled === true; }
+function explicitLayout() { return columnCount() > 2 || editor.model.explicit_layout === true || fourCircuits() || sixCircuits() || editor.model.twin_trailer_enabled === true; }
 function availablePages() { return fields.map((_, i) => i).filter(i => visibleFields(fields[i]).length > 0); }
-function layoutSize(input = model) {
+function layoutSize(input = editor.model) {
     const axles = Number(input.n), columns = Number(String(input.column_count ?? '2').replace('纵列', ''));
     if (Number.isInteger(axles) && axles >= 2 && axles <= 80 && [2, 3, 4].includes(columns))
         return { axles, columns };
@@ -784,10 +1174,12 @@ function alignLayoutRows(input) {
         input.collapse_stop_properties = input.collapse_stop_properties.filter(row => row?.axle === undefined || row?.column === undefined || row.axle <= axles && row.column <= columns);
 }
 function commitAxleCount() {
-    if (!axleCountPending)
+    if (!editor.axleCountPending)
         return;
-    axleCountPending = false;
-    alignLayoutRows(model);
+    editor.axleCountPending = false;
+    const next = { ...editor.model };
+    alignLayoutRows(next);
+    applyEdit(next);
 }
 function firstUnassignedSuspension() {
     const size = layoutSize(), allowed = usableCircuits() + '-';
@@ -795,7 +1187,7 @@ function firstUnassignedSuspension() {
         return;
     for (let axle = 0; axle < size.axles; axle++)
         for (let column = 0; column < size.columns; column++) {
-            const circuit = model.suspension_grid?.[axle]?.[column];
+            const circuit = editor.model.suspension_grid?.[axle]?.[column];
             if (typeof circuit !== 'string' || circuit.length !== 1 || !allowed.includes(circuit))
                 return { axle, column };
         }
@@ -804,54 +1196,175 @@ const MODEL_FORMAT = 'wenxing-stability-model', MODEL_VERSION = 6;
 const legacyProjectKeys = ['case_name', 'case_section', 'case_date', 'case_author', 'm1_t', 'm2_t', 'n', 'column_count'];
 function todayISO() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 // 新建模型只预置"结构性"选项，工程数值一律留空，避免误用示例数值直接计算。
-function blankModel() {
-    return { format: MODEL_FORMAT, schema_version: MODEL_VERSION, case_date: todayISO(),
-        column_count: '2纵列', mode: '三点·一点在前两点在后', shape: '矩形（箱体、变压器等）',
-        manual: false, beam_enabled: false, acc_on: false,
-        beta1_mode: '严格口径', eval_boundary: '原书口径' };
+const gradingDisplayDefaults = {
+    acc_on: false, beta1_mode: '严格口径', eval_boundary: '原书口径'
+};
+function fieldValue(key) {
+    if (key === 'yg_mm' && standardInput(editor.model))
+        return standardOffset(editor.model.yg_mm);
+    if (key === 'acc_on' && standardInput(editor.model))
+        return editor.model.acc_on;
+    return key in editor.model ? editor.model[key] : gradingDisplayDefaults[key];
 }
-// 读入模型后补齐结构性默认值：旧模型可能没有 manual / beam_enabled / acc_on 等键。
+function blankModel() {
+    return { format: MODEL_FORMAT, schema_version: MODEL_VERSION, case_date: todayISO(), k1: FIXED_K1,
+        column_count: '2纵列', mode: '三点·一点在前两点在后', shape: '矩形（箱体、变压器等）',
+        manual: false, beam_enabled: false, ...gradingDisplayDefaults };
+}
+// Python float accepts Unicode White_Space (including NEL), but not a BOM.
+function trimDecimal(value) {
+    return value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
+}
+const decimalZeros = document.documentElement.dataset.decimalZeros.split(',').map(Number);
+// Match finite decimal inputs accepted by Python float(), excluding JS radix literals.
+function importedDecimal(value) {
+    if (typeof value === 'number')
+        return Number.isFinite(value) ? value : undefined;
+    if (typeof value !== 'string')
+        return;
+    const decimal = trimDecimal(value).replace(/[^\x00-\x7f]/gu, digit => {
+        const code = digit.codePointAt(0);
+        const zero = decimalZeros.find(start => code >= start && code < start + 10);
+        return zero === undefined ? digit : String(code - zero);
+    }).replace(/(?<=\d)_(?=\d)/g, '');
+    if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(decimal) && Number.isFinite(Number(decimal)))
+        return decimal.replace(/^\+/, '').replace(/\.(?=e|$)/i, '');
+}
+// Only transform declared numeric cells. Preserve names, curve text, inherited
+// values and application-specific markers such as "-" in the stop grid.
+const nonNumericControls = new Set(['text', 'date', 'bool', 'select', 'grid', 'stop-grid', 'stop-properties',
+    'springs', 'circuit-ratings', 'route-section-list', 'beam-zones']);
+const scalarFields = fields.flatMap(group => group.fields.filter(([, , type]) => !nonNumericControls.has(type)));
+function prepareCells(row, keys) {
+    if (!row || typeof row !== 'object')
+        return;
+    for (const key of keys) {
+        if (typeof row[key] === 'string')
+            row[key] = importedDecimal(row[key]) ?? row[key];
+    }
+}
+function prepareNumericFields(m) {
+    prepareCells(m, scalarFields.map(([key]) => key));
+    prepareCells(m, ['beam_reinforcement_front_m', 'beam_reinforcement_rear_m', 'beam_reinforcement_ei']);
+    prepareCells(m.circuit_suspension_limits_kN, [...'ABCDEF']);
+    for (const group of 'ABCDEF')
+        prepareCells(m.circuit_springs?.[group], ['stiffness_kN_mm', 'rest_offset_mm']);
+    if (Array.isArray(m.collapse_stop_grid)) {
+        for (const row of m.collapse_stop_grid)
+            if (Array.isArray(row))
+                prepareCells(row, Object.keys(row));
+    }
+    if (Array.isArray(m.collapse_stop_properties)) {
+        for (const row of m.collapse_stop_properties)
+            prepareCells(row, ['limit_kN', 'stiffness_kN_mm']);
+    }
+    if (Array.isArray(m.beam_reinforcements)) {
+        for (const row of m.beam_reinforcements)
+            prepareCells(row, beamZoneFields.map(([key]) => key));
+    }
+    if (Array.isArray(m.route_sections)) {
+        for (const row of m.route_sections)
+            prepareCells(row, routeSectionFields.map(([key]) => key));
+    }
+    for (const key of ['wind_level', 'route_wind_level']) {
+        const value = m[key];
+        if (typeof value !== 'string' && typeof value !== 'number')
+            continue;
+        // Route loads only accept one or two ASCII digits, unlike the main wind table.
+        const level = key === 'wind_level' ? importedDecimal(trimDecimal(String(value)).replace(/级$/, '')) :
+            /^(?:\d{1,2})级?$/.test(String(value)) ? String(value).replace(/级$/, '') : undefined;
+        if (level !== undefined && Number.isInteger(Number(level)))
+            m[key] = Number(level) + '级';
+    }
+}
+// A saved, incomplete selection must remain editable and fail calculation.
+const pendingWind = '待选择';
+const twinLayout = { column_count: '4纵列', circuit_count: '6回路' };
 function normalizeModel(input) {
-    const m = { ...input };
-    for (const key of ['manual', 'beam_enabled', 'acc_on', 'collapse_enabled', 'route_loads_enabled', 'trailer_outline_enabled'])
-        if (typeof m[key] !== 'boolean')
+    const m = structuredClone(input);
+    prepareNumericFields(m);
+    // Leave missing values on the wire so the solver records their source.
+    if (m.k1 != null && m.k1 !== '') {
+        const decimal = importedDecimal(m.k1);
+        if (decimal === undefined || Number(decimal) < 1)
+            throw new Error('原模型的 k1 无效，请检查模型文件。');
+        m.k1 = decimal;
+    }
+    for (const key of ['beta1_mode', 'eval_boundary']) {
+        if (key in m && !['严格口径', '原书口径'].includes(m[key]))
+            throw Error('计算口径无效');
+    }
+    // Match the column parser and circuit_groups before selecting the layout.
+    const columns = 'column_count' in m ? m.column_count : 2;
+    const circuits = 'circuit_count' in m ? m.circuit_count : 3;
+    const count = String(columns).replace(/纵列$/, '');
+    const groups = trimDecimal(String(circuits).replace(/回路$/, ''));
+    if (!['string', 'number'].includes(typeof columns) || !['2', '3', '4'].includes(count))
+        throw Error('悬架纵列数须为 2、3 或 4');
+    if (!['string', 'number'].includes(typeof circuits) || !['3', '4', '6'].includes(groups))
+        throw Error('液压回路数须为 3、4 或 6');
+    m.column_count = count + '纵列';
+    m.circuit_count = groups + '回路';
+    // Older forms also wrote placeholders for controls outside the selected layout.
+    // Six-circuit coupling uses Python truthiness. A nonempty string there
+    // cannot safely be interpreted as the boolean false.
+    if ([null, '', 0].includes(m.twin_trailer_enabled) ||
+        (groups !== '6' && ['0', 'false'].includes(m.twin_trailer_enabled)))
+        m.twin_trailer_enabled = false;
+    const standard = standardInput(m);
+    if (!standard) {
+        for (const key of ['shape', 'terrain']) {
+            if (typeof m[key] === 'string' && trimDecimal(m[key]))
+                m[key] = trimDecimal(m[key]);
+        }
+    }
+    for (const key of standard ? ['n', 'n1'] : ['n']) {
+        if (m[key] == null || m[key] === '')
+            continue;
+        // Some older files kept the inactive axle group's label after switching.
+        if (key === 'n1' && typeof m[key] === 'string' && ['不用', '未填'].includes(trimDecimal(m[key]))) {
+            m[key] = '';
+            continue;
+        }
+        const decimal = importedDecimal(m[key]);
+        if (decimal === undefined)
+            throw Error(key + ' 请填写有效数字');
+        m[key] = decimal;
+    }
+    // Only the solver branch that ignores a switch may read its legacy placeholders.
+    const inactive = standard ? ['route_loads_enabled', 'collapse_enabled'] : ['manual'];
+    for (const key of inactive) {
+        if ([null, '', 0, 1, '0', '1', 'false', 'true'].includes(m[key]))
             m[key] = m[key] === 'true';
-    if (!m.route_wind_mode)
+    }
+    for (const key of ['manual', 'beam_enabled', 'acc_on', 'collapse_enabled', 'route_loads_enabled',
+        'trailer_outline_enabled', 'explicit_layout', 'twin_trailer_enabled']) {
+        if (!(key in m)) {
+            if (key !== 'acc_on')
+                m[key] = false;
+        }
+        else if (typeof m[key] !== 'boolean')
+            throw new Error((fieldNames[key] || key) + '必须为布尔值');
+    }
+    if (!('route_wind_mode' in m))
         m.route_wind_mode = windMethods[0];
-    if (!m.column_count)
-        m.column_count = '2纵列';
-    if (['2', '3', '4'].includes(String(m.column_count)))
-        m.column_count = m.column_count + '纵列';
-    if (typeof m.explicit_layout !== 'boolean')
-        m.explicit_layout = false;
-    if (typeof m.twin_trailer_enabled !== 'boolean')
-        m.twin_trailer_enabled = m.twin_trailer_enabled === 'true';
-    if (!m.circuit_count)
-        m.circuit_count = m.twin_trailer_enabled ? '6回路' : '3回路';
-    if (['3', '4', '6'].includes(String(m.circuit_count)))
-        m.circuit_count = m.circuit_count + '回路';
+    else if (!standard && m.route_loads_enabled && m.route_wind_mode !== pendingWind && !windMethods.includes(m.route_wind_mode))
+        throw Error('侧风取值方式无效');
     if (m.twin_trailer_enabled) {
-        m.column_count = '4纵列';
-        m.circuit_count = '6回路';
+        if (m.column_count !== twinLayout.column_count || m.circuit_count !== twinLayout.circuit_count)
+            throw Error('横向拼车须采用 4 纵列、6 回路');
         m.explicit_layout = true;
     }
-    if (!m.beta1_mode)
-        m.beta1_mode = '严格口径';
-    if (!m.eval_boundary)
-        m.eval_boundary = '原书口径';
-    if (!m.mode)
-        m.mode = '三点·一点在前两点在后';
-    if (!m.shape)
-        m.shape = '矩形（箱体、变压器等）';
+    // Only blankModel supplies initial choices. An imported shape can enable wind loading.
     syncDerivedStandard(m);
     return m;
 }
 // ---- 各页可自由编辑；开始计算前集中校验。 ----
 function standardInput(input) {
     return !input.explicit_layout && !input.twin_trailer_enabled && String(input.column_count ?? '2').replace('纵列', '') === '2'
-        && !['4', '6'].includes(String(input.circuit_count ?? '3').replace('回路', ''));
+        && !['4', '6'].includes(trimDecimal(String(input.circuit_count ?? '3').replace(/回路$/, '')));
 }
-function syncDerivedStandard(input = model) {
+function syncDerivedStandard(input) {
     if (!standardInput(input))
         return;
     const n = Number(input.n), n1 = Number(input.n1);
@@ -860,34 +1373,38 @@ function syncDerivedStandard(input = model) {
     else
         delete input.n2;
 }
-function calculationInput(input = model) {
+function standardOffset(raw) {
+    if (raw == null || (typeof raw === 'string' && raw.trim() === ''))
+        return '0';
+    return importedDecimal(raw) ?? raw;
+}
+function calculationInput(input = editor.model) {
     const snapshot = { ...input };
     syncDerivedStandard(snapshot);
-    if (standardInput(snapshot) && String(snapshot.yg_mm ?? '').trim() === '')
-        snapshot.yg_mm = '0';
+    if (standardInput(snapshot))
+        snapshot.yg_mm = standardOffset(snapshot.yg_mm);
     return snapshot;
 }
-let invalidKeys = new Set();
 const OPTIONAL_KEYS = new Set(['case_section', 'case_author', ...caseDocumentKeys, 'beam_extra_supports', 'beam_camber_mm', 'beam_reinforcements', 'beam_positive_limit', 'beam_negative_limit', 'beam_shear_limit', 'beam_deflection_limit', 'collapse_gap_mm', 'collapse_stop_limit_kN', 'collapse_stop_stiffness_kN_mm', 'collapse_stop_properties', 'route_adhesion', 'route_sections', 'circuit_suspension_limits_kN', 'tyre_curve', 'hydraulic_pressure_curve', 'accumulator_pv_curve', 'hydraulic_interconnects', 'twin_load_share_left', 'twin_traction_force_kN']);
 function visibleFields(group) {
     const explicit = explicitLayout();
     return group.fields.filter(([key]) => {
-        if (accumulatorKeys.has(key) && model.acc_on !== true)
+        if (accumulatorKeys.has(key) && editor.model.acc_on !== true)
             return false;
-        if (calibrationKeys.has(key) && key === 'accumulator_pv_curve' && model.acc_on !== true)
+        if (calibrationKeys.has(key) && key === 'accumulator_pv_curve' && editor.model.acc_on !== true)
             return false;
         if (trailerOutlineKeys.has(key))
-            return model.trailer_outline_enabled === true;
+            return editor.model.trailer_outline_enabled === true;
         if (twinFieldKeys.has(key) && key !== 'hydraulic_interconnects')
-            return model.twin_trailer_enabled === true;
+            return editor.model.twin_trailer_enabled === true;
         if (key === 'hydraulic_interconnects')
             return explicit && (fourCircuits() || sixCircuits());
-        if (key === 'column_gaps_m' && model.twin_trailer_enabled === true)
+        if (key === 'column_gaps_m' && editor.model.twin_trailer_enabled === true)
             return false;
         if (key === 'explicit_layout')
             return columnCount() === 2 && !fourCircuits() && !sixCircuits();
         if (key === 'route_sections')
-            return explicit && model.route_loads_enabled === true;
+            return explicit && editor.model.route_loads_enabled === true;
         if (routeKeys.has(key))
             return routeFieldVisible(key);
         if (explicitOnly.has(key))
@@ -897,21 +1414,23 @@ function visibleFields(group) {
         if (key === 'collapse_enabled')
             return explicit && !sixCircuits();
         if (key === 'collapse_stop_stiffness_kN_mm')
-            return explicit && fourCircuits() && model.collapse_enabled === true;
+            return explicit && fourCircuits() && editor.model.collapse_enabled === true;
         if (mechanicalStopFields.has(key))
-            return explicit && model.collapse_enabled === true;
+            return explicit && editor.model.collapse_enabled === true;
         if (explicit && (conventionalOnly.has(key) || key.startsWith('mp_')) && !explicitGradingKeys.has(key))
             return false;
-        return (!key.startsWith('mp_') || model.manual === true) && (!key.startsWith('beam_') || key === 'beam_enabled' || model.beam_enabled === true);
+        return (!key.startsWith('mp_') || editor.model.manual === true) && (!key.startsWith('beam_') || key === 'beam_enabled' || editor.model.beam_enabled === true);
     });
 }
 function isRequired(field) {
     const key = field[0];
+    if (key === 'k1')
+        return false;
     if (OPTIONAL_KEYS.has(key) || (!explicitLayout() && (key === 'n2' || key === 'yg_mm')))
         return false;
-    if ((key === 'Kp_mm_per_kN' && String(model.tyre_curve ?? '').trim()) ||
-        ((key === 'hyd_c' || key === 'hyd_lambda') && String(model.hydraulic_pressure_curve ?? '').trim()) ||
-        (key === 'p0_MPa' && String(model.accumulator_pv_curve ?? '').trim()))
+    if ((key === 'Kp_mm_per_kN' && String(editor.model.tyre_curve ?? '').trim()) ||
+        ((key === 'hyd_c' || key === 'hyd_lambda') && String(editor.model.hydraulic_pressure_curve ?? '').trim()) ||
+        (key === 'p0_MPa' && String(editor.model.accumulator_pv_curve ?? '').trim()))
         return false;
     if (explicitLayout() && ['eps_pct', 'k1', 'k2', 'kc', 'beta1_mode', 'eval_boundary', 'q_tyre', 'Kp_mm_per_kN', 'tyre_rated_kN', 'cargo_L', 'cargo_W', 'cargo_H', 'shape'].includes(key))
         return false;
@@ -922,14 +1441,17 @@ const zeroKeys = new Set(['H0_m', 'hyd_c', 's_tyre_m', 'eps_pct', 'beam_front_m'
     'trailer_front_overhang_m', 'trailer_rear_overhang_m', 'twin_coupling_vertical_kN_mm', 'twin_coupling_roll_kNm_per_deg']);
 const integerKeys = new Set(['n', 'n1', 'n2', 'q_tyre', 'i_acc']);
 function enteredNumber(key) {
-    const value = model[key];
+    const value = editor.model[key];
     return String(value ?? '').trim() === '' ? NaN : Number(value);
 }
+function compositeNumber(text) {
+    return Number(importedDecimal(text));
+}
 function columnGaps(value) {
-    return String(value ?? '').trim().split(/[,，\s]+/).map(Number);
+    return trimDecimal(String(value ?? '')).split(/[,，\p{White_Space}]+/u).map(compositeNumber);
 }
 function fieldProblem(field) {
-    const [key, , type] = field, value = model[key];
+    const [key, , type] = field, value = fieldValue(key);
     if (type === 'stop-properties')
         return stopPropertiesProblem(value);
     if (type === 'circuit-ratings') {
@@ -955,12 +1477,12 @@ function fieldProblem(field) {
     if (type === 'beam-zones')
         return beamZoneProblem()?.message ?? '';
     if (key === 'column_gaps_m') {
-        if (model.twin_trailer_enabled === true)
+        if (editor.model.twin_trailer_enabled === true)
             return '';
         const gaps = columnGaps(value);
         return gaps.length === columnCount() - 1 && gaps.every(gap => Number.isFinite(gap) && gap > 0) && gaps.reduce((sum, gap) => sum + gap, 0) <= 200 ? '' : '请填写每对相邻纵列的间距';
     }
-    if (model.twin_trailer_enabled === true && ['twin_left_track_m', 'twin_right_track_m', 'twin_clear_gap_m'].includes(key)) {
+    if (editor.model.twin_trailer_enabled === true && ['twin_left_track_m', 'twin_right_track_m', 'twin_clear_gap_m'].includes(key)) {
         const number = Number(value);
         return String(value ?? '').trim() !== '' && Number.isFinite(number) && number > 0 ? '' : '请填写大于零的纵列距或净距';
     }
@@ -993,14 +1515,17 @@ function fieldProblem(field) {
     }
     if (type === 'stop-grid') {
         const rows = Array.isArray(value) ? value : [];
-        const n = Number(model.n), columns = columnCount();
+        const size = layoutSize();
+        if (!size)
+            return '请先填写有效的轴线数和纵列数';
+        const { axles: n, columns } = size;
         if (rows.length && (rows.length !== n || rows.some(row => !Array.isArray(row) || row.length !== columns)))
             return '限位表与悬架布置不一致';
-        const inherited = String(model.collapse_gap_mm ?? '').trim() !== '';
+        const inherited = String(editor.model.collapse_gap_mm ?? '').trim() !== '';
         let hasStop = false;
         for (let i = 0; i < n; i++)
             for (let j = 0; j < columns; j++) {
-                if (!usableCircuits().includes(model.suspension_grid?.[i]?.[j] || '—'))
+                if (!usableCircuits().includes(editor.model.suspension_grid?.[i]?.[j] || '—'))
                     continue;
                 const cell = String(rows[i]?.[j] ?? '').trim();
                 if (cell === '-')
@@ -1018,15 +1543,17 @@ function fieldProblem(field) {
         if (entries.length > 6)
             return '最多填写 6 个中间托架';
         for (const entry of entries) {
-            const parts = entry.split(/[:：]/);
-            const x = Number(parts[0]);
-            if (parts.length > 2 || parts.some(part => !part.trim() || !Number.isFinite(Number(part))) || x <= Number(model.beam_front_m) || x >= Number(model.beam_rear_m) || seen.has(x))
+            const parts = entry.split(/[:：]/).map(compositeNumber);
+            const x = parts[0];
+            if (parts.length > 2 || !parts.every(Number.isFinite) || x <= Number(editor.model.beam_front_m) || x >= Number(editor.model.beam_rear_m) || seen.has(x))
                 return '请检查托架格式、位置和重复项';
             seen.add(x);
         }
     }
     if (type === 'bool')
         return typeof value === 'boolean' ? '' : '请选择';
+    if (key === 'shape' && explicitLayout() && (value == null || value === ''))
+        return '';
     if (type === 'select') {
         return field[3].includes(String(value)) ? '' : '请选择';
     }
@@ -1039,8 +1566,8 @@ function fieldProblem(field) {
         return '请输入有效数字';
     if ((key === 'k1' || key === 'k2') && number < 1)
         return '安全系数不得小于 1';
-    if (key === 'mp_xC' && enteredNumber('mp_xA') !== number && model.mode && Number.isFinite(enteredNumber('mp_xA')) &&
-        (enteredNumber('mp_xA') > number) !== (model.mode === '三点·一点在前两点在后'))
+    if (key === 'mp_xC' && enteredNumber('mp_xA') !== number && editor.model.mode && Number.isFinite(enteredNumber('mp_xA')) &&
+        (enteredNumber('mp_xA') > number) !== (editor.model.mode === '三点·一点在前两点在后'))
         return '前后方向与编点方式不一致';
     if (integerKeys.has(key) && !Number.isInteger(number))
         return '请输入整数';
@@ -1049,9 +1576,9 @@ function fieldProblem(field) {
     if (trailerOutlineKeys.has(key) && !Number.isFinite(number * 1000))
         return '尺寸超出可绘图范围';
     if (key === 'trailer_outline_width_m') {
-        const twinTrack = Number(model.twin_left_track_m) + Number(model.twin_clear_gap_m) + Number(model.twin_right_track_m);
-        const track = model.twin_trailer_enabled === true && Number.isFinite(twinTrack) ? twinTrack :
-            (explicitLayout() ? columnGaps(model.column_gaps_m).reduce((sum, gap) => sum + gap, 0) : enteredNumber('b_m'));
+        const twinTrack = Number(editor.model.twin_left_track_m) + Number(editor.model.twin_clear_gap_m) + Number(editor.model.twin_right_track_m);
+        const track = editor.model.twin_trailer_enabled === true && Number.isFinite(twinTrack) ? twinTrack :
+            (explicitLayout() ? columnGaps(editor.model.column_gaps_m).reduce((sum, gap) => sum + gap, 0) : enteredNumber('b_m'));
         if (number < track - 1e-9)
             return '不得小于最外两纵列中心距';
     }
@@ -1064,17 +1591,17 @@ function fieldProblem(field) {
         return '车板高度减去最低高度再加轮胎下沉量，须大于零';
     if (key === 'n' && explicitLayout() && (number < 2 || number > 80))
         return '须在 2 至 80 条轴线之间';
-    if (key === 'yg_mm' && !explicitLayout() && number !== 0)
+    if (key === 'yg_mm' && !explicitLayout() && Number(importedDecimal(value)) !== 0)
         return '当前仅支持 0';
     if (key === 'n1' && !explicitLayout() && enteredNumber('n') > 0 && number >= enteredNumber('n'))
         return '须小于总轴数，至少为两点组保留 1 轴';
-    if (key === 'beam_rear_m' && String(model.beam_front_m ?? '').trim() !== '' && number <= Number(model.beam_front_m))
+    if (key === 'beam_rear_m' && String(editor.model.beam_front_m ?? '').trim() !== '' && number <= Number(editor.model.beam_front_m))
         return '必须大于前货物支点位置';
-    const frameLength = Number(model.n) * Number(model.a_m);
+    const frameLength = Number(editor.model.n) * Number(editor.model.a_m);
     if ((key === 'beam_front_m' || key === 'beam_rear_m') && Number.isFinite(frameLength) && frameLength > 0 && number > frameLength)
         return '超出车架计算范围';
-    if (key === 'beam_cargo_xg_mm' && frameLength > 0 && String(model.beam_front_m ?? '').trim() !== '' && String(model.beam_rear_m ?? '').trim() !== '') {
-        const x = frameLength / 2 - number / 1000, front = Number(model.beam_front_m), rear = Number(model.beam_rear_m);
+    if (key === 'beam_cargo_xg_mm' && frameLength > 0 && String(editor.model.beam_front_m ?? '').trim() !== '' && String(editor.model.beam_rear_m ?? '').trim() !== '') {
+        const x = frameLength / 2 - number / 1000, front = Number(editor.model.beam_front_m), rear = Number(editor.model.beam_rear_m);
         if (Number.isFinite(front) && Number.isFinite(rear) && front < rear && (x < front || x > rear))
             return '货物重心应位于两个支点之间';
     }
@@ -1128,7 +1655,7 @@ function validatePage() {
 function openInputPage(target, key) {
     if (!availablePages().includes(target))
         return;
-    navigationId++;
+    editor.nextNavigation();
     commitAxleCount();
     overviewMode = false;
     $('#toggle-view').textContent = '分组总览';
@@ -1143,7 +1670,7 @@ function openInputPage(target, key) {
     }
     scheduleRecovery();
 }
-let inputIssuesRequested = false;
+/* Preflight also uses the solver's existing input validators; it never blocks navigation. */
 function collectInputIssues() {
     return availablePages().flatMap(index => missingOf(fields[index]).map(field => ({
         page: index, key: field[0], label: field[1], message: fieldProblem(field)
@@ -1164,13 +1691,6 @@ function paintInputIssues(issues, expand = false) {
         $('#input-checklist-summary').focus();
     }
 }
-$('#input-checklist-list').onclick = (e) => {
-    const entry = e.target.closest('[data-issue-page]');
-    if (!entry)
-        return;
-    $('#input-checklist').open = false;
-    openInputPage(Number(entry.dataset.issuePage), entry.dataset.issueKey);
-};
 async function semanticInputIssues(snapshot) {
     const checks = [];
     if (!standardInput(snapshot))
@@ -1181,7 +1701,7 @@ async function semanticInputIssues(snapshot) {
         checks.push({ path: 'beam-input-check', page: 4, key: 'beam_front_m', label: '挂车受力与变形' });
     const responses = await Promise.all(checks.map(async ({ path, ...issue }) => {
         try {
-            const response = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot) });
+            const response = await WorkbenchApi.post('/api/' + path, snapshot);
             const data = await response.json();
             if (response.ok)
                 return null;
@@ -1250,42 +1770,18 @@ function friendlyError(message) {
     const names = { ...fieldNames, manual_points: '手工编点坐标', wind_level: '风力等级', mode: '编点方式', shape: '货物截面形状', terrain: '地面粗糙度', acc_on: '液压储能器', yg_mm: '重心横向偏移' };
     return professionalText(message).replace(/数值必须有限且符合正数要求/g, '请输入大于零的有效数值').replace(/必须是整数/g, '请输入整数').replace(/请填写有效数字/g, '请填写有效数值').replace(/\b[A-Za-z][A-Za-z0-9_]*\b/g, word => names[word] || ({ yg: '重心横向偏移', n1: '一点组轴数', n2: '两点组轴数', yA: 'A点横向坐标', xB: 'B点纵向坐标', xC: 'C点纵向坐标', yB: 'B点横向坐标', yC: 'C点横向坐标' }[word] || word));
 }
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-function invalidate(edited = true) {
-    revision++;
-    editVersion++;
-    clearDrawings();
-    if (inputIssuesRequested)
-        paintInputIssues(collectInputIssues());
-    $('#input-error').hidden = true;
-    changed = edited;
-    result = null;
-    resultModel = null;
-    $('#status').textContent = '参数已修改';
-    $('#status').className = 'status';
-    $('#result').innerHTML = '<div class="empty-icon">↗</div><h3>参数已修改</h3><p>请重新计算，以查看与当前参数对应的结果。</p>';
-    paintProjectState();
-    if (edited)
-        scheduleRecovery();
-    updateStepStates();
-    scheduleCheck();
-}
 function updateGuide() {
     const visible = visibleFields(fields[page]);
     const pending = visible.filter(f => !!fieldProblem(f));
     $('#guide-toggle').textContent = '填写指引' + (pending.length ? ' · ' + pending.length : '');
     $('#guide-req-title').textContent = pending.length ? '待检查 ' + pending.length + ' 项' : '必填项已填写';
-    $('#guide-list').innerHTML = visible.map(f => { const problem = fieldProblem(f), status = problem || (!isRequired(f) && !String(model[f[0]] ?? '').trim() ? '选填' : '已填写'); return `<li><button type="button" class="guide-field" data-guide-field="${esc(f[0])}" title="定位到${esc(f[1])}"><span class="nm">${esc(f[1])}</span><em>${esc(unitOf(f))}</em><i class="${problem ? '' : status === '已填写' ? 'filled' : 'opt'}">${esc(status)}</i></button></li>`; }).join('');
+    $('#guide-list').innerHTML = visible.map(f => { const problem = fieldProblem(f), status = problem || (!isRequired(f) && !String(editor.model[f[0]] ?? '').trim() ? '选填' : '已填写'); return `<li><button type="button" class="guide-field" data-guide-field="${esc(f[0])}" title="定位到${esc(f[1])}"><span class="nm">${esc(f[1])}</span><em>${esc(unitOf(f))}</em><i class="${problem ? '' : status === '已填写' ? 'filled' : 'opt'}">${esc(status)}</i></button></li>`; }).join('');
 }
-$('#guide-list').onclick = e => { const b = e.target.closest('[data-guide-field]'); if (b) {
-    showGuide(false);
-    focusInvalidField(b.dataset.guideField);
-} };
 function updateBeamReference() {
     const panel = $('#beam-reference');
     if (!panel)
         return;
-    const n = Number(model.n), a = Number(model.a_m), raw = model.beam_cargo_xg_mm;
+    const n = Number(editor.model.n), a = Number(editor.model.a_m), raw = editor.model.beam_cargo_xg_mm;
     if (!Number.isFinite(n) || !Number.isFinite(a) || n <= 0 || a <= 0) {
         panel.textContent = '请先填写挂车轴数与相邻轴距，再核对支点坐标。';
         return;
@@ -1300,9 +1796,9 @@ function updateBeamReference() {
     panel.textContent = origin + ` 按当前货物重心偏移换算，重心距前端横梁 ${x.toFixed(2)} m；该值须位于两个支点之间。`;
 }
 function pageHint(group, count) {
-    if (group.title === '挂车受力与变形' && explicitLayout() && !model.beam_enabled)
+    if (group.title === '挂车受力与变形' && explicitLayout() && !editor.model.beam_enabled)
         return '<div class="page-hint"><strong>纵梁计算</strong><p>适用于货物横向居中且各轴线货载不产生净扭矩的布置。</p></div>';
-    if (group.title === '挂车受力与变形' && model.beam_enabled === true)
+    if (group.title === '挂车受力与变形' && editor.model.beam_enabled === true)
         return '<div class="page-hint"><strong>支点和重心的坐标基准</strong><p id="beam-reference"></p><p>上一步的重心偏移用于稳定性模型；本页填写货物本身的重心偏移。</p></div>';
     if (group.title === '挂车受力与变形' && count <= 2)
         return '<div class="page-hint"><strong>车架受力计算</strong><p>关闭时仅计算稳定性和塌点。启用后，请填写支点位置、货物重心和车架刚度。</p><ul><li>未填允许值时，该项显示「未校核」。</li><li>惯性矩须采用整车口径。</li></ul></div>';
@@ -1327,13 +1823,11 @@ function adhesionReferenceHTML() {
         + `<p>参考值不是规范限值：正式校核应取项目实测或经核定的路面资料，并核对轮胎规格、磨损和干湿状态。未实测时留空（当前工况）或填「-」（路段表），软件只显示附着需求并列为待核。</p></details>`;
 }
 function fieldHTML([key, label, type, extra, help]) {
-    const readOnly = !explicitLayout() && (key === 'n2' || key === 'yg_mm');
-    let value = model[key] ?? (key === 'column_count' ? '2纵列' : key === 'beam_enabled' ? false : '');
+    const readOnly = key === 'k1' || (!explicitLayout() && (key === 'n2' || key === 'yg_mm'));
+    let value = fieldValue(key) ?? (key === 'column_count' ? '2纵列' : key === 'beam_enabled' ? false : '');
     if (readOnly && key === 'n2')
         extra = '由总轴数减一点组轴数。';
     if (readOnly && key === 'yg_mm') {
-        if (String(value).trim() === '')
-            value = 0;
         extra = '标准三点仅适用横向偏移 0；非零请选逐悬架编点。';
     }
     if (type === 'grid')
@@ -1352,18 +1846,24 @@ function fieldHTML([key, label, type, extra, help]) {
         return beamZonesHTML(label);
     if (!explicitLayout() && ['tan_alpha_pct', 'tan_gamma_pct'].includes(key))
         extra = '标准三点按双向最不利幅值核对，正负同值。';
-    if (key === 'k1')
-        extra = '输入不小于 1 的安全系数；倾覆安全系数按原大件系统 [n] 取 3。';
+    if (key === 'k1') {
+        if (value === '')
+            value = FIXED_K1;
+        extra = (Number(value) === FIXED_K1 ? '' : '原模型 k1=' + value + '，') + '计算和保存均固定采用 ' + FIXED_K1 + '。';
+        value = FIXED_K1;
+    }
     if (key === 'k2')
         extra = '输入不小于 1 的安全系数。';
     if (key === 'beta1_mode')
-        help = '严格口径按控制横坡下的反力差与变形差迭代。历史参考口径沿用临界反力取值，仅供对照；可在「轮胎与储能器」中录入实测曲线。';
+        help = '严格口径按允许状态的两侧位移差计算，并反算复核平衡解。历史参考口径沿用临界反力取值，仅供对照；可在「轮胎与储能器」中录入实测曲线。';
     if (key === 'yg_mm' && explicitLayout())
         extra = '以两侧最外纵列中心的中线为零，向右为正。';
     if (key === 'mu_road' || key === 'route_adhesion')
         extra = '按实际路面和干湿/冰雪状态填写；正式校核取实测或经核定的资料。未实测可留空（或填「-」），软件只显示附着需求并列为待核。';
-    let input = type === 'select' ? `<select id="field-${key}" data-key="${key}">${!extra.includes(String(value)) ? '<option value="">请选择</option>' : ''}${extra.map(v => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(professionalText(v))}</option>`).join('')}</select>` : type === 'bool' ? `<select id="field-${key}" data-key="${key}">${typeof value !== 'boolean' ? '<option value="">请选择</option>' : ''}<option value="true" ${value === true ? 'selected' : ''}>启用</option><option value="false" ${value !== true ? 'selected' : ''}>关闭</option></select>` : `<input id="field-${key}" data-key="${key}" type="${type === 'text' || type === 'date' ? type : 'number'}" ${type !== 'text' && type !== 'date' ? 'step="any"' : ''} value="${esc(value)}" ${readOnly ? 'readonly' : ''}>`;
-    const reset = readOnly && key === 'yg_mm' && Number(value) !== 0 ? '<button type="button" class="text-button" data-reset-standard-offset>确认设为 0</button>' : '';
+    const displayed = typeof value === 'string' && ['column_gaps_m', 'beam_extra_supports'].includes(key)
+        ? value.replace(/\r\n?|\n/g, '，') : value;
+    let input = type === 'select' ? `<select id="field-${key}" data-key="${key}">${!extra.includes(String(value)) ? '<option value="">请选择</option>' : ''}${extra.map(v => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(professionalText(v))}</option>`).join('')}</select>` : type === 'bool' ? `<select id="field-${key}" data-key="${key}">${typeof value !== 'boolean' ? '<option value="">请选择</option>' : ''}<option value="true" ${value === true ? 'selected' : ''}>启用</option><option value="false" ${value === false ? 'selected' : ''}>关闭</option></select>` : `<input id="field-${key}" data-key="${key}" type="${type === 'text' || type === 'date' ? type : 'number'}" ${type !== 'text' && type !== 'date' ? 'step="any"' : ''} value="${esc(displayed)}" ${readOnly ? 'readonly' : ''}>`;
+    const reset = readOnly && key === 'yg_mm' && Number(importedDecimal(value)) !== 0 ? '<button type="button" class="text-button" data-reset-standard-offset>确认设为 0</button>' : '';
     const adhesionRef = key === 'mu_road' || key === 'route_adhesion' ? adhesionReferenceHTML() : '';
     return `<div class="field${invalidKeys.has(key) ? ' invalid' : ''}" data-field="${key}"><label for="field-${key}">${esc(label)} ${!['select', 'bool', 'text', 'date'].includes(type) && type ? ' · ' + esc(type) : ''}</label>${input}${(typeof extra === 'string' || help) ? `<small>${esc(help || String(extra))}</small>` : ''}${adhesionRef}${reset}</div>`;
 }
@@ -1377,7 +1877,7 @@ function suspensionCountsHTML() {
     const counts = {};
     for (let i = 0; i < size.axles; i++)
         for (let j = 0; j < size.columns; j++) {
-            const state = suspensionState(model.suspension_grid?.[i]?.[j]);
+            const state = suspensionState(editor.model.suspension_grid?.[i]?.[j]);
             counts[state] = (counts[state] ?? 0) + 1;
         }
     const chips = [...[...usableCircuits()].map(group => [group, `${group} 回路`]), ['-', '停用'], ['?', '待编点']];
@@ -1440,13 +1940,13 @@ function renderLayoutPreview(data) {
     panel.scrollIntoView({ block: 'nearest' });
 }
 async function verifyLayout(request, showPreview) {
-    const current = revision;
-    const active = () => request === navigationId && current === revision && page === 3 && !overviewMode;
+    const current = editor.revision;
+    const active = () => request === editor.navigationId && current === editor.revision && page === 3 && !overviewMode;
     const status = $('#layout-check-status'), preview = $('#layout-preview');
     status.textContent = '正在检查支承布置…';
     preview.hidden = true;
     try {
-        const response = await fetch('/api/layout-preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(model) });
+        const response = await WorkbenchApi.post('/api/layout-preview', editor.model);
         const data = await response.json();
         if (!active())
             return false;
@@ -1485,7 +1985,7 @@ function suspensionGridHTML(label) {
   <table><thead><tr><th scope="col">回路</th><th scope="col">悬架</th><th scope="col">纵向 / m</th><th scope="col">横向 / m</th></tr></thead><tbody></tbody></table></div>
  </section>`;
     return vehicleGrid('suspension_grid', label, '从车头向后数轴线。面对行驶方向，从左向右数纵列。按实际油路逐格选择，也可一次设置整条轴线。', (i, j) => {
-        const state = suspensionState(model.suspension_grid?.[i]?.[j]);
+        const state = suspensionState(editor.model.suspension_grid?.[i]?.[j]);
         return `<select ${i === 0 && j === 0 ? 'id="field-suspension_grid"' : ''} aria-label="第 ${i + 1} 轴线，第 ${j + 1} 纵列"
    data-station="${i}" data-column="${j}" data-suspension-state="${state}">${options.map(([key, text]) => `<option value="${key}" ${state === key ? 'selected' : ''}>${text}</option>`).join('')}</select>`;
     }, { summary, footer, actions: i => `<select class="suspension-row-select" aria-label="第 ${i + 1} 轴线整轴设置" data-suspension-row="${i}">
@@ -1493,7 +1993,7 @@ function suspensionGridHTML(label) {
 }
 function circuitSpringsHTML(label) {
     const rows = [...usableCircuits()].map(group => {
-        const spring = model.circuit_springs?.[group] || {};
+        const spring = editor.model.circuit_springs?.[group] || {};
         return `<tr><th scope="row">${group}</th><td><input ${group === 'A' ? 'id="field-circuit_springs"' : ''} type="number" step="any" aria-label="${group} 回路整组刚度" data-spring="${group}" data-property="stiffness_kN_mm" value="${esc(spring.stiffness_kN_mm ?? '')}"></td>
    <td><input type="number" step="any" aria-label="${group} 回路支承高度差" data-spring="${group}" data-property="rest_offset_mm" placeholder="0" value="${esc(spring.rest_offset_mm ?? '')}"></td></tr>`;
     });
@@ -1503,9 +2003,9 @@ function circuitSpringsHTML(label) {
 }
 function circuitRatingsHTML(label) {
     const key = 'circuit_suspension_limits_kN';
-    const values = model[key];
+    const values = editor.model[key];
     const open = invalidKeys.has(key) || [...usableCircuits()].some(group => String(values?.[group] ?? '').trim());
-    const fallback = esc(model.suspension_limit_kN ?? '');
+    const fallback = esc(editor.model.suspension_limit_kN ?? '');
     const fields = [...usableCircuits()].map(group => `<label class="field">${group} 回路单悬架 / kN
   <input type="number" min="0" step="any" data-circuit-rating="${group}" value="${esc(values?.[group] ?? '')}" placeholder="${fallback}"></label>`);
     return `<details class="circuit-ratings field wide${invalidKeys.has(key) ? ' invalid' : ''}" data-field="${key}" ${open ? 'open' : ''}>
@@ -1515,11 +2015,11 @@ function circuitRatingsHTML(label) {
   <button type="button" class="text-button" data-reset-circuit-ratings>恢复默认额定值</button></details>`;
 }
 function mechanicalStopGridHTML(label) {
-    const rows = Array.isArray(model.collapse_stop_grid) ? model.collapse_stop_grid : [];
-    const gap = String(model.collapse_gap_mm ?? '').trim();
+    const rows = Array.isArray(editor.model.collapse_stop_grid) ? editor.model.collapse_stop_grid : [];
+    const gap = String(editor.model.collapse_gap_mm ?? '').trim();
     let anchor = true;
     return vehicleGrid('collapse_stop_grid', label, '单位 mm。留空采用统一值。确认没有有效限位时填「-」。', (i, j) => {
-        const circuit = model.suspension_grid?.[i]?.[j];
+        const circuit = editor.model.suspension_grid?.[i]?.[j];
         if (!usableCircuits().includes(circuit || '—'))
             return circuit === '-' ? '停用' : '待编点';
         const id = anchor ? 'id="field-collapse_stop_grid"' : '';
@@ -1538,8 +2038,8 @@ function stopPropertiesProblem(value) {
         const label = `第 ${index + 1} 行`;
         if (!Number.isInteger(axle) || !Number.isInteger(column) || axle < 1 || column < 1)
             return `${label}请选择限位位置`;
-        const assigned = model.suspension_grid?.[axle - 1]?.[column - 1] ?? '—';
-        const gap = String(model.collapse_stop_grid?.[axle - 1]?.[column - 1] ?? '').trim() || String(model.collapse_gap_mm ?? '').trim();
+        const assigned = editor.model.suspension_grid?.[axle - 1]?.[column - 1] ?? '—';
+        const gap = String(editor.model.collapse_stop_grid?.[axle - 1]?.[column - 1] ?? '').trim() || String(editor.model.collapse_gap_mm ?? '').trim();
         if (!usableCircuits().includes(assigned) || !gap || !Number.isFinite(Number(gap)) || Number(gap) < 0)
             return `${label}请选择启用悬架且下沉量已知的位置`;
         const id = `${axle}:${column}`;
@@ -1555,17 +2055,17 @@ function stopPropertiesProblem(value) {
 }
 function stopPropertiesHTML(label) {
     const key = 'collapse_stop_properties';
-    const value = model[key];
+    const value = editor.model[key];
     const rows = Array.isArray(value) ? value : [];
-    const grid = Array.isArray(model.suspension_grid) ? model.suspension_grid : [];
+    const grid = Array.isArray(editor.model.suspension_grid) ? editor.model.suspension_grid : [];
     const options = grid.flatMap((station, index) => typeof station === 'string' ? [...station].flatMap((group, column) => usableCircuits().includes(group) ? [{ id: `${index + 1}:${column + 1}`, name: `${index + 1} 轴 / ${column + 1} 列 · ${group} 回路` }] : []) : []);
     const column = (row, index, property, name, fallback) => `<td><input type="number" step="any" data-stop-property-row="${index}" data-stop-property-key="${property}" aria-label="第 ${index + 1} 行${name}" value="${esc(row?.[property] ?? '')}" placeholder="${esc(fallback ?? '—')}"></td>`;
     const table = rows.map((row, index) => {
         const position = row?.axle && row?.column ? `${row.axle}:${row.column}` : '';
         const stale = position && !options.some(option => option.id === position) ? `<option selected value="${esc(position)}">${esc(position)} · 当前位置不可用</option>` : '';
         return `<tr><td><select aria-label="第 ${index + 1} 行限位位置" data-stop-property-row="${index}" data-stop-property-key="position"><option value="">选择限位位置</option>${stale}${options.map(option => `<option value="${option.id}" ${option.id === position ? 'selected' : ''}>${option.name}</option>`).join('')}</select></td>
-   ${column(row, index, 'limit_kN', '允许载荷', model.collapse_stop_limit_kN)}
-   ${fourCircuits() ? column(row, index, 'stiffness_kN_mm', '等效刚度', model.collapse_stop_stiffness_kN_mm) : ''}
+   ${column(row, index, 'limit_kN', '允许载荷', editor.model.collapse_stop_limit_kN)}
+   ${fourCircuits() ? column(row, index, 'stiffness_kN_mm', '等效刚度', editor.model.collapse_stop_stiffness_kN_mm) : ''}
    <td><button type="button" class="text-button" data-remove-stop-property="${index}" aria-label="移除第 ${index + 1} 行限位参数">移除</button></td></tr>`;
     }).join('');
     const open = rows.length || invalidKeys.has(key);
@@ -1593,8 +2093,8 @@ function vehicleGrid(key, label, help, cell, extra) {
 }
 const routeSectionFields = [['longitudinal_pct', '纵坡 / %'], ['cross_pct', '横坡 / %'], ['brake_mps2', '制动减速度 / m/s²'],
     ['wind_kN', '侧风合力 / kN'], ['wind_height_m', '风力作用高 / m'], ['adhesion', '附着系数']];
-function routeRows() { return Array.isArray(model.route_sections) ? model.route_sections : []; }
-function routeSectionProblem(rows = model.route_sections) {
+function routeRows() { return Array.isArray(editor.model.route_sections) ? editor.model.route_sections : []; }
+function routeSectionProblem(rows = editor.model.route_sections) {
     if (rows == null)
         return;
     if (!Array.isArray(rows))
@@ -1626,7 +2126,7 @@ function routeSectionProblem(rows = model.route_sections) {
             if (key === 'adhesion' && number <= 0)
                 return error(key, '附着系数须大于零，未测填「-」');
         }
-        if (Number(row.wind_kN) > 0 && model.route_wind_mode === windMethods[0] && !String(row.wind_height_m ?? '').trim())
+        if (Number(row.wind_kN) > 0 && editor.model.route_wind_mode === windMethods[0] && !String(row.wind_height_m ?? '').trim())
             return error('wind_height_m', '有侧风时须填写作用高');
     }
 }
@@ -1644,16 +2144,16 @@ function routeSectionsHTML(label) {
 }
 const beamZoneFields = [['start_m', '起点 / m'], ['end_m', '终点 / m'], ['added_ei_kNm2', '新增抗弯刚度 / kN·m²']];
 function beamZoneRows() {
-    if ('beam_reinforcements' in model)
-        return Array.isArray(model.beam_reinforcements) ? model.beam_reinforcements : [];
-    const values = [model.beam_reinforcement_front_m, model.beam_reinforcement_rear_m, model.beam_reinforcement_ei];
+    if ('beam_reinforcements' in editor.model)
+        return Array.isArray(editor.model.beam_reinforcements) ? editor.model.beam_reinforcements : [];
+    const values = [editor.model.beam_reinforcement_front_m, editor.model.beam_reinforcement_rear_m, editor.model.beam_reinforcement_ei];
     return values.some(value => String(value ?? '').trim()) ? [Object.fromEntries(beamZoneFields.map(([key], i) => [key, values[i]]))] : [];
 }
 function beamZoneProblem() {
     const error = (index, key, message) => ({ index, key, message: `第 ${index + 1} 段${message}` });
-    if ('beam_reinforcements' in model && !Array.isArray(model.beam_reinforcements))
+    if ('beam_reinforcements' in editor.model && !Array.isArray(editor.model.beam_reinforcements))
         return { index: 0, key: 'start_m', message: '须按行填写加强区' };
-    const pitch = Number(model.a_m), length = Number(model.n) * pitch;
+    const pitch = Number(editor.model.a_m), length = Number(editor.model.n) * pitch;
     const snap = (value) => {
         if (pitch <= 0 || !Number.isFinite(pitch))
             return value;
@@ -1682,10 +2182,10 @@ function beamZoneProblem() {
             return error(sections[i].index, 'start_m', `与第 ${sections[i - 1].index + 1} 段重叠，请拆成相邻区间`);
     }
 }
-function setBeamZoneRows(rows) {
-    model.beam_reinforcements = rows;
+function setBeamZoneRows(input, rows) {
+    input.beam_reinforcements = rows;
     for (const key of ['beam_reinforcement_front_m', 'beam_reinforcement_rear_m', 'beam_reinforcement_ei'])
-        delete model[key];
+        delete input[key];
 }
 function beamZonesHTML(label) {
     const rows = beamZoneRows().map((row, index) => `<tr><th scope="row">${index + 1}</th>${beamZoneFields.map(([key, name]) => `<td><input type="number" step="any" min="0" data-beam-zone="${index}" data-zone-key="${key}" aria-label="第 ${index + 1} 段${esc(name)}" value="${esc(row?.[key] ?? '')}"></td>`).join('')}
@@ -1699,7 +2199,6 @@ function beamZonesHTML(label) {
 }
 // 分组总览：沿用老界面「参数分组并列面板」布局，一屏查看/填写全部参数。
 // 复用 #form 元素与其 oninput 事件委托，校验仍走 validateAll（出错自动切回分步定位）。
-let overviewMode = false;
 function navigation(active) {
     const pages = availablePages();
     return pages.map((value, i) => `<button type="button" class="${value === active ? 'active' : ''}" aria-current="${value === active ? 'step' : 'false'}" data-page="${value}"><span>${String(i + 1).padStart(2, '0')}</span>${fields[value].title}</button>`).join('');
@@ -1710,8 +2209,8 @@ function updateStepStates() {
     steps.forEach(el => {
         const group = fields[Number(el.dataset.page)];
         const count = missingOf(group).length;
-        const disabled = group === fields[4] && !model.beam_enabled;
-        const complete = !disabled && !count && visibleFields(group).some(f => model[f[0]] !== undefined);
+        const disabled = group === fields[4] && !editor.model.beam_enabled;
+        const complete = !disabled && !count && visibleFields(group).some(f => editor.model[f[0]] !== undefined);
         el.classList.toggle('optional', disabled);
         if (complete)
             done++;
@@ -1725,31 +2224,20 @@ function showGuide(show) {
     $('#guide-toggle').setAttribute('aria-expanded', String(show));
     $('#guide-panel').classList.toggle('is-open', show);
 }
-$('#pick-vehicle').onclick = () => openLibrary('vehicle');
-$('#guide-toggle').onclick = () => showGuide(!$('#guide-panel').classList.contains('is-open'));
-$('#close-guide').onclick = () => { showGuide(false); $('#guide-toggle').focus(); };
-document.addEventListener('click', event => {
-    if (!event.target.closest('#guide-toggle,#guide-panel'))
-        showGuide(false);
-});
-document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && $('#guide-panel').classList.contains('is-open'))
-        $('#close-guide').click();
-});
 function groupDescription(i) { return explicitLayout() && i === 3 ? '按实际油路标出每个悬架所属的回路。' : explicitLayout() && i === 7 ? '填写当前工况的纵横坡，可另行录入多个路段。' : fields[i].desc; }
 function beamCoordinateTool(group) {
-    if (group !== fields[4] || model.beam_enabled !== true)
+    if (group !== fields[4] || editor.model.beam_enabled !== true)
         return '';
     return '<div class="beam-coordinate-tool field wide"><span>原资料以货物重心或车组中点为起点时，可先换算托架位置。</span><button class="button secondary" type="button" data-open-support-conversion>换算托架坐标</button></div>';
 }
 const profileStatusFields = ['n', 'm2_t', 'a_m', 'column_count', 'b_m', 'd_m', 'H0_m', 'H2_m', 'tyre_curve', 'hydraulic_pressure_curve', 'accumulator_pv_curve'];
 function vehicleReferenceHTML(early) {
-    const statusKey = model.vehicle_reference_kind;
+    const statusKey = editor.model.vehicle_reference_kind;
     const category = statusKey === 'legacy_reference' ? '旧库车型参考' : statusKey === 'personal' ? '我的实车配置' :
         statusKey === 'project_file' ? '工程车型参考' : '未选择车型';
-    const vehicle = String(model.vehicle_name ?? '').trim();
-    const source = String(model.case_vehicle_source ?? '').trim();
-    const isFilled = (key) => String(model[key] ?? '').trim() !== '';
+    const vehicle = String(editor.model.vehicle_name ?? '').trim();
+    const source = String(editor.model.case_vehicle_source ?? '').trim();
+    const isFilled = (key) => String(editor.model[key] ?? '').trim() !== '';
     const present = profileStatusFields.filter(isFilled);
     const needed = ['n', 'm2_t', 'a_m', 'd_m', 'H2_m', 'H0_m'].filter(key => !isFilled(key));
     const note = vehicle || statusKey ?
@@ -1814,7 +2302,7 @@ function updateSchematic() {
         host.innerHTML = '';
         return;
     }
-    host.innerHTML = '<div class="sch-cap"><span>本页示意</span><em>点标注定位参数</em></div>' + renderSchematic(page, model, schematicProblems());
+    host.innerHTML = '<div class="sch-cap"><span>本页示意</span><em>点标注定位参数</em></div>' + renderSchematic(page, editor.model, schematicProblems());
     syncSchematicFocus();
 }
 function renderOverview() {
@@ -1842,7 +2330,31 @@ function renderOverview() {
     $('#page-error').hidden = true;
     updateSchematic();
 }
+const incompleteNumber = '数字未输入完整';
 function render() {
+    renderInputs();
+    // A number control sanitizes an invalid saved value to an empty display.
+    // Do not show an inherited rating while the field still needs correction.
+    for (const input of Array.from(document.querySelectorAll('#form input[type=number]'))) {
+        if (input.defaultValue !== incompleteNumber)
+            continue;
+        const fallback = input.placeholder;
+        input.placeholder = incompleteNumber;
+        // The sanitized control is already empty, so deletion emits no native input.
+        const clear = (event) => {
+            if (!['Backspace', 'Delete'].includes(event.key) || event.isComposing || input.value || input.validity.badInput)
+                return;
+            event.preventDefault();
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        input.addEventListener('keydown', clear);
+        input.addEventListener('input', () => {
+            input.removeEventListener('keydown', clear);
+            input.placeholder = fallback;
+        }, { once: true });
+    }
+}
+function renderInputs() {
     showGuide(false);
     $('#input-page').dataset.page = overviewMode ? 'all' : String(page);
     $('#pick-vehicle').hidden = overviewMode || ![0, 2].includes(page);
@@ -1853,7 +2365,7 @@ function render() {
     renderPracticeNotice();
     scheduleCheck();
     if (overviewMode) {
-        $('#current-project').textContent = exampleProjectName(model.case_name || '未命名项目');
+        $('#current-project').textContent = exampleProjectName(editor.model.case_name || '未命名项目');
         renderOverview();
         return;
     }
@@ -1861,7 +2373,7 @@ function render() {
     const group = fields[page];
     $('#form').classList.remove('overview');
     $('.form-footer').hidden = false;
-    $('#current-project').textContent = exampleProjectName(model.case_name || '未命名项目');
+    $('#current-project').textContent = exampleProjectName(editor.model.case_name || '未命名项目');
     $('#progress').style.width = (step / pages.length * 100) + '%';
     $('#nav').innerHTML = navigation(page);
     updateStepStates();
@@ -1882,32 +2394,6 @@ function render() {
     $('#next').textContent = next === undefined ? '开始计算 →' : '下一步 →';
     updateSchematic();
 }
-$('#toggle-view').onclick = () => { navigationId++; overviewMode = !overviewMode; invalidKeys = new Set(); $('#page-error').hidden = true; $('#toggle-view').textContent = overviewMode ? '分步视图' : '分组总览'; render(); };
-$('#form').addEventListener('focusin', () => syncSchematicFocus());
-$('#form').addEventListener('focusout', () => syncSchematicFocus());
-$('#page-schematic').onclick = (e) => {
-    const target = e.target.closest?.('[data-sch-field]');
-    if (!target)
-        return;
-    const wrapper = $(`#form [data-field="${target.getAttribute('data-sch-field')}"]`);
-    if (!wrapper)
-        return;
-    wrapper.scrollIntoView({ block: 'center' });
-    const input = wrapper.querySelector('input,select,textarea');
-    if (input)
-        input.focus({ preventScroll: true });
-};
-$('#form').addEventListener('scroll', () => {
-    if (!overviewMode)
-        return;
-    const form = $('#form');
-    const top = form.getBoundingClientRect().top;
-    const groups = Array.from(form.querySelectorAll('.overview-group'));
-    const atEnd = form.scrollTop + form.clientHeight >= form.scrollHeight - 1;
-    const selected = atEnd ? groups[groups.length - 1] : groups.find(el => el.getBoundingClientRect().bottom > top + 12);
-    if (selected)
-        markGroup(selected.id.slice(6));
-}, { passive: true });
 function markGroup(index) {
     document.querySelectorAll('#nav button').forEach(el => {
         const current = el.dataset.page === index;
@@ -1915,264 +2401,347 @@ function markGroup(index) {
         el.setAttribute('aria-current', current ? 'step' : 'false');
     });
 }
-$('#nav').onclick = e => {
-    const button = e.target.closest('[data-page]');
-    if (!button)
-        return;
-    if (overviewMode) {
-        const group = $('#group-' + button.dataset.page);
-        group?.scrollIntoView({ block: 'start' });
-        markGroup(button.dataset.page);
-        return;
-    }
-    void openInputPage(Number(button.dataset.page));
-};
-$('#form').oninput = e => {
-    let key = e.target.dataset.key;
-    if (e.target.dataset.beamZone !== undefined) {
-        key = 'beam_reinforcements';
-        const rows = [...beamZoneRows()], i = Number(e.target.dataset.beamZone);
-        rows[i] = { ...rows[i], [e.target.dataset.zoneKey]: e.target.value };
-        setBeamZoneRows(rows);
-    }
-    else if (e.target.dataset.routeRow !== undefined) {
-        key = 'route_sections';
-        const rows = [...routeRows()], i = Number(e.target.dataset.routeRow);
-        rows[i] = { ...rows[i], [e.target.dataset.routeKey]: e.target.value };
-        model[key] = rows;
-    }
-    else if (e.target.dataset.circuitRating !== undefined) {
-        key = 'circuit_suspension_limits_kN';
-        const value = model[key];
-        const ratings = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-        model[key] = { ...ratings, [e.target.dataset.circuitRating]: e.target.value };
-    }
-    else if (e.target.dataset.spring !== undefined) {
-        key = 'circuit_springs';
-        const group = e.target.dataset.spring, property = e.target.dataset.property;
-        const current = model[key] || {};
-        model[key] = { ...current, [group]: { ...current[group], [property]: e.target.value } };
-    }
-    else if (e.target.dataset.stopPropertyRow !== undefined) {
-        key = 'collapse_stop_properties';
-        const rows = [...model[key]], index = Number(e.target.dataset.stopPropertyRow);
-        const property = e.target.dataset.stopPropertyKey;
-        if (property === 'position') {
-            const [axle, column] = e.target.value.split(':').map(Number);
-            rows[index] = { ...rows[index], axle: axle || 0, column: column || 0 };
-        }
-        else
-            rows[index] = { ...rows[index], [property]: e.target.value };
-        model[key] = rows;
-    }
-    else if (e.target.dataset.stopStation !== undefined) {
-        key = 'collapse_stop_grid';
-        const n = Number(model.n), columns = columnCount(), station = Number(e.target.dataset.stopStation), column = Number(e.target.dataset.column);
-        const current = Array.isArray(model[key]) ? model[key] : [];
-        const rows = Array.from({ length: n }, (_, i) => Array.isArray(current[i]) && current[i].length === columns ? [...current[i]] : Array(columns).fill(null));
-        rows[station][column] = String(e.target.value).trim();
-        model[key] = rows;
-    }
-    else if (e.target.dataset.station !== undefined || e.target.dataset.suspensionRow !== undefined) {
-        const size = layoutSize();
-        const assignment = e.target.value;
-        if (!size || !assignment)
+function bindFormEvents(editor) {
+    $('#input-checklist-list').onclick = (e) => {
+        const entry = e.target.closest('[data-issue-page]');
+        if (!entry)
             return;
-        key = 'suspension_grid';
-        const { axles, columns } = size, batch = e.target.dataset.suspensionRow !== undefined;
-        const station = Number(batch ? e.target.dataset.suspensionRow : e.target.dataset.station);
-        const current = Array.isArray(model[key]) ? model[key] : [];
-        const rows = Array.from({ length: axles }, (_, i) => typeof current[i] === 'string' ? current[i].slice(0, columns).padEnd(columns, '?') : '?'.repeat(columns));
-        if (batch)
-            rows[station] = assignment.repeat(columns);
-        else {
-            const column = Number(e.target.dataset.column), row = rows[station];
-            rows[station] = row.slice(0, column) + assignment + row.slice(column + 1);
-        }
-        model[key] = rows;
-        document.querySelectorAll(`[data-station="${station}"]`).forEach(select => {
-            const state = suspensionState(rows[station][Number(select.dataset.column)]);
-            select.value = state;
-            select.dataset.suspensionState = state;
-        });
-        if (batch)
-            e.target.value = '';
-        $('#suspension-counts').innerHTML = suspensionCountsHTML();
-        const stopGrid = $('[data-field="collapse_stop_grid"]');
-        if (stopGrid)
-            stopGrid.outerHTML = mechanicalStopGridHTML('逐悬架限位下沉量');
-        const stopProperties = $('[data-field="collapse_stop_properties"]');
-        if (stopProperties)
-            stopProperties.outerHTML = stopPropertiesHTML('分位置填写限位参数');
-    }
-    else {
-        if (!key)
+        $('#input-checklist').open = false;
+        openInputPage(Number(entry.dataset.issuePage), entry.dataset.issueKey);
+    };
+    $('#guide-list').onclick = e => { const b = e.target.closest('[data-guide-field]'); if (b) {
+        showGuide(false);
+        focusInvalidField(b.dataset.guideField);
+    } };
+    $('#pick-vehicle').onclick = () => openLibrary('vehicle');
+    $('#guide-toggle').onclick = () => showGuide(!$('#guide-panel').classList.contains('is-open'));
+    $('#close-guide').onclick = () => { showGuide(false); $('#guide-toggle').focus(); };
+    document.addEventListener('click', event => {
+        if (!event.target.closest('#guide-toggle,#guide-panel'))
+            showGuide(false);
+    });
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && $('#guide-panel').classList.contains('is-open'))
+            $('#close-guide').click();
+    });
+    $('#toggle-view').onclick = () => { editor.nextNavigation(); overviewMode = !overviewMode; invalidKeys = new Set(); $('#page-error').hidden = true; $('#toggle-view').textContent = overviewMode ? '分步视图' : '分组总览'; render(); };
+    $('#form').addEventListener('focusin', () => syncSchematicFocus());
+    $('#form').addEventListener('focusout', () => syncSchematicFocus());
+    $('#page-schematic').onclick = (e) => {
+        const target = e.target.closest?.('[data-sch-field]');
+        if (!target)
             return;
-        const previous = model[key];
-        model[key] = ['manual', 'acc_on', 'beam_enabled', 'explicit_layout', 'collapse_enabled', 'route_loads_enabled', 'trailer_outline_enabled', 'twin_trailer_enabled'].includes(key) ? e.target.value === 'true' : e.target.value;
-        if (key === 'twin_trailer_enabled' && model[key] === true) {
-            model.column_count = '4纵列';
-            model.circuit_count = '6回路';
-            model.explicit_layout = true;
-            if (!model.hydraulic_interconnects)
-                model.hydraulic_interconnects = '';
-            alignLayoutRows(model);
-        }
-        if (key === 'circuit_count' && model[key] === '6回路') {
-            model.column_count = '4纵列';
-            model.explicit_layout = true;
-            alignLayoutRows(model);
-        }
-        if (key === 'n' && Number(previous) !== Number(model.n))
-            axleCountPending = true;
-        if (key === 'column_count' && previous !== model[key]) {
-            alignLayoutRows(model);
-            const prevColumns = Number(String(previous ?? '').replace(/[^0-9]/g, ''));
-            if (model.column_count === '2纵列' && prevColumns > 2)
-                model.explicit_layout = true;
-        }
-        if (key === 'collapse_gap_mm')
-            document.querySelectorAll('[data-stop-station]').forEach(input => input.placeholder = e.target.value || '—');
-    }
-    syncDerivedStandard();
-    const derived = $('#field-n2');
-    if (derived && !explicitLayout())
-        derived.value = String(model.n2 ?? '');
-    invalidate();
-    $('#step-check-status').textContent = '';
-    const layoutPreview = $('#layout-preview');
-    if (layoutPreview) {
-        layoutPreview.hidden = true;
-        $('#layout-check-status').textContent = '';
-    }
-    const visible = visibleFields(fields[page]);
-    for (const field of visible) {
-        const changedField = field[0];
-        if (invalidKeys.has(changedField) && !fieldProblem(field)) {
-            invalidKeys.delete(changedField);
-            $(`[data-field="${changedField}"]`)?.classList.remove('invalid');
-        }
-    }
-    showPageError(visible.filter(f => invalidKeys.has(f[0])));
-    if (key === 'case_name')
-        $('#current-project').textContent = e.target.value || '未命名项目';
-    updateVehicleReferences();
-    if (['manual', 'acc_on', 'beam_enabled', 'column_count', 'explicit_layout', 'collapse_enabled', 'route_loads_enabled', 'route_wind_mode', 'circuit_count', 'trailer_outline_enabled', 'twin_trailer_enabled'].includes(key))
-        render();
-    else {
+        const wrapper = $(`#form [data-field="${target.getAttribute('data-sch-field')}"]`);
+        if (!wrapper)
+            return;
+        wrapper.scrollIntoView({ block: 'center' });
+        const input = wrapper.querySelector('input,select,textarea');
+        if (input)
+            input.focus({ preventScroll: true });
+    };
+    $('#form').addEventListener('scroll', () => {
         if (!overviewMode)
-            updateGuide();
-        updateBeamReference();
-        updateSchematic();
-    }
-};
-$('#form').onclick = e => {
-    if (e.target.closest('[data-open-vehicles]')) {
-        openLibrary('vehicle');
-        return;
-    }
-    if (e.target.closest('[data-reset-standard-offset]')) {
-        if (standardInput(model)) {
-            delete model.yg_mm;
-            invalidKeys.delete('yg_mm');
-            invalidate();
-            render();
-            $('#field-yg_mm')?.focus();
+            return;
+        const form = $('#form');
+        const top = form.getBoundingClientRect().top;
+        const groups = Array.from(form.querySelectorAll('.overview-group'));
+        const atEnd = form.scrollTop + form.clientHeight >= form.scrollHeight - 1;
+        const selected = atEnd ? groups[groups.length - 1] : groups.find(el => el.getBoundingClientRect().bottom > top + 12);
+        if (selected)
+            markGroup(selected.id.slice(6));
+    }, { passive: true });
+    $('#nav').onclick = e => {
+        const button = e.target.closest('[data-page]');
+        if (!button)
+            return;
+        if (overviewMode) {
+            const group = $('#group-' + button.dataset.page);
+            group?.scrollIntoView({ block: 'start' });
+            markGroup(button.dataset.page);
+            return;
         }
-        return;
-    }
-    const addStop = e.target.closest('[data-add-stop-property]'), removeStop = e.target.closest('[data-remove-stop-property]');
-    const clearStops = e.target.closest('[data-reset-stop-properties]');
-    if (addStop || removeStop || clearStops) {
-        const key = 'collapse_stop_properties';
-        const rows = Array.isArray(model[key]) ? [...model[key]] : [];
-        if (addStop)
-            rows.push({});
-        else if (removeStop)
-            rows.splice(Number(removeStop.dataset.removeStopProperty), 1);
-        model[key] = clearStops ? [] : rows;
-        invalidKeys.delete(key);
-        invalidate();
-        render();
-        $('[data-field="collapse_stop_properties"]').open = true;
-        if (addStop)
-            $(`[data-stop-property-row="${rows.length - 1}"][data-stop-property-key="position"]`)?.focus();
+        void openInputPage(Number(button.dataset.page));
+    };
+    const twinGapKeys = ['twin_left_track_m', 'twin_clear_gap_m', 'twin_right_track_m'];
+    $('#form').oninput = e => {
+        const next = { ...editor.model };
+        let key = e.target.dataset.key;
+        // Number controls report "" for both a deliberate clear and unfinished
+        // exponent/sign input. Keep the latter invalid across renders and drafts.
+        const valueText = e.target.validity?.badInput && key !== 'n' && key !== 'n1'
+            ? incompleteNumber : e.target.value;
+        if (e.target.dataset.beamZone !== undefined) {
+            key = 'beam_reinforcements';
+            const rows = [...beamZoneRows()], i = Number(e.target.dataset.beamZone);
+            rows[i] = { ...rows[i], [e.target.dataset.zoneKey]: valueText };
+            setBeamZoneRows(next, rows);
+        }
+        else if (e.target.dataset.routeRow !== undefined) {
+            key = 'route_sections';
+            const rows = [...routeRows()], i = Number(e.target.dataset.routeRow);
+            rows[i] = { ...rows[i], [e.target.dataset.routeKey]: e.target.value };
+            next[key] = rows;
+        }
+        else if (e.target.dataset.circuitRating !== undefined) {
+            key = 'circuit_suspension_limits_kN';
+            const value = next[key];
+            const ratings = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+            next[key] = { ...ratings, [e.target.dataset.circuitRating]: valueText };
+        }
+        else if (e.target.dataset.spring !== undefined) {
+            key = 'circuit_springs';
+            const group = e.target.dataset.spring, property = e.target.dataset.property;
+            const current = next[key] || {};
+            next[key] = { ...current, [group]: { ...current[group], [property]: valueText } };
+        }
+        else if (e.target.dataset.stopPropertyRow !== undefined) {
+            key = 'collapse_stop_properties';
+            const rows = [...next[key]], index = Number(e.target.dataset.stopPropertyRow);
+            const property = e.target.dataset.stopPropertyKey;
+            if (property === 'position') {
+                const [axle, column] = e.target.value.split(':').map(Number);
+                rows[index] = { ...rows[index], axle: axle || 0, column: column || 0 };
+            }
+            else
+                rows[index] = { ...rows[index], [property]: valueText };
+            next[key] = rows;
+        }
+        else if (e.target.dataset.stopStation !== undefined) {
+            key = 'collapse_stop_grid';
+            const n = Number(next.n), columns = columnCount(), station = Number(e.target.dataset.stopStation), column = Number(e.target.dataset.column);
+            const current = Array.isArray(next[key]) ? next[key] : [];
+            const rows = Array.from({ length: n }, (_, i) => Array.isArray(current[i]) && current[i].length === columns ? [...current[i]] : Array(columns).fill(null));
+            rows[station][column] = String(e.target.value).trim();
+            next[key] = rows;
+        }
+        else if (e.target.dataset.station !== undefined || e.target.dataset.suspensionRow !== undefined) {
+            const size = layoutSize();
+            const assignment = e.target.value;
+            if (!size || !assignment)
+                return;
+            key = 'suspension_grid';
+            const { axles, columns } = size, batch = e.target.dataset.suspensionRow !== undefined;
+            const station = Number(batch ? e.target.dataset.suspensionRow : e.target.dataset.station);
+            const current = Array.isArray(next[key]) ? next[key] : [];
+            const rows = Array.from({ length: axles }, (_, i) => typeof current[i] === 'string' ? current[i].slice(0, columns).padEnd(columns, '?') : '?'.repeat(columns));
+            if (batch)
+                rows[station] = assignment.repeat(columns);
+            else {
+                const column = Number(e.target.dataset.column), row = rows[station];
+                rows[station] = row.slice(0, column) + assignment + row.slice(column + 1);
+            }
+            next[key] = rows;
+            document.querySelectorAll(`[data-station="${station}"]`).forEach(select => {
+                const state = suspensionState(rows[station][Number(select.dataset.column)]);
+                select.value = state;
+                select.dataset.suspensionState = state;
+            });
+            if (batch)
+                e.target.value = '';
+        }
+        else {
+            if (!key)
+                return;
+            const previous = next[key];
+            // Refuse the transition before resizing the grid or discarding any stops.
+            if (next.twin_trailer_enabled && (key === 'column_count' || key === 'circuit_count') &&
+                e.target.value !== twinLayout[key]) {
+                e.target.value = previous;
+                paintProjectState('横向拼车需要四纵列、六回路。请先关闭横向拼车，再调整布置。', true);
+                return;
+            }
+            next[key] = ['manual', 'acc_on', 'beam_enabled', 'explicit_layout', 'collapse_enabled', 'route_loads_enabled', 'trailer_outline_enabled', 'twin_trailer_enabled'].includes(key) ? e.target.value === 'true' : valueText;
+            if (key === 'twin_trailer_enabled' && next[key] === true) {
+                // On an explicit mode change use the three visible, valid spacings.
+                // Opening a contradictory saved twin model still goes through the solver check.
+                const gaps = columnGaps(next.column_gaps_m);
+                if (gaps.length === 3 && gaps.every(v => Number.isFinite(v) && v > 0))
+                    twinGapKeys.forEach((name, i) => next[name] = gaps[i]);
+                Object.assign(next, twinLayout);
+                next.explicit_layout = true;
+                if (!next.hydraulic_interconnects)
+                    next.hydraulic_interconnects = '';
+                alignLayoutRows(next);
+            }
+            // Only an explicit geometry edit supersedes a legacy redundant measurement.
+            if (next.twin_trailer_enabled && twinGapKeys.includes(key)) {
+                const gaps = twinGapKeys.map(k => next[k]);
+                if (gaps.every(v => Number.isFinite(Number(v)) && Number(v) > 0))
+                    next.column_gaps_m = gaps.join('，');
+            }
+            if (key === 'circuit_count' && next[key] === '6回路') {
+                next.column_count = '4纵列';
+                next.explicit_layout = true;
+                alignLayoutRows(next);
+            }
+            if (key === 'n' && Number(previous) !== Number(next.n))
+                editor.axleCountPending = true;
+            if (key === 'column_count' && previous !== next[key]) {
+                alignLayoutRows(next);
+                const prevColumns = Number(String(previous ?? '').replace(/[^0-9]/g, ''));
+                if (next.column_count === '2纵列' && prevColumns > 2)
+                    next.explicit_layout = true;
+            }
+            if (key === 'collapse_gap_mm')
+                document.querySelectorAll('[data-stop-station]').forEach(input => input.placeholder = e.target.value || '—');
+        }
+        // A previously ignored placeholder must not become a hidden invalid
+        // required field when switching from an explicit grid to standard support.
+        if (!standardInput(editor.model) && standardInput(next) && next.n1 != null)
+            next.n1 = importedDecimal(next.n1) ?? '';
+        syncDerivedStandard(next);
+        if (!standardInput(next) && next.route_loads_enabled && !windMethods.includes(next.route_wind_mode))
+            next.route_wind_mode = pendingWind;
+        applyEdit(next);
+        if (key === 'suspension_grid') {
+            $('#suspension-counts').innerHTML = suspensionCountsHTML();
+            const stopGrid = $('[data-field="collapse_stop_grid"]');
+            if (stopGrid)
+                stopGrid.outerHTML = mechanicalStopGridHTML('逐悬架限位下沉量');
+            const stopProperties = $('[data-field="collapse_stop_properties"]');
+            if (stopProperties)
+                stopProperties.outerHTML = stopPropertiesHTML('分位置填写限位参数');
+        }
+        const derived = $('#field-n2');
+        if (derived && !explicitLayout())
+            derived.value = String(editor.model.n2 ?? '');
+        $('#step-check-status').textContent = '';
+        const layoutPreview = $('#layout-preview');
+        if (layoutPreview) {
+            layoutPreview.hidden = true;
+            $('#layout-check-status').textContent = '';
+        }
+        const visible = visibleFields(fields[page]);
+        for (const field of visible) {
+            const changedField = field[0];
+            if (invalidKeys.has(changedField) && !fieldProblem(field)) {
+                invalidKeys.delete(changedField);
+                $(`[data-field="${changedField}"]`)?.classList.remove('invalid');
+            }
+        }
+        showPageError(visible.filter(f => invalidKeys.has(f[0])));
+        if (key === 'case_name')
+            $('#current-project').textContent = e.target.value || '未命名项目';
+        updateVehicleReferences();
+        if (['manual', 'acc_on', 'beam_enabled', 'column_count', 'explicit_layout', 'collapse_enabled', 'route_loads_enabled', 'route_wind_mode', 'circuit_count', 'trailer_outline_enabled', 'twin_trailer_enabled'].includes(key))
+            render();
+        else {
+            if (!overviewMode)
+                updateGuide();
+            updateBeamReference();
+            updateSchematic();
+        }
+    };
+    $('#form').onclick = e => {
+        if (e.target.closest('[data-open-vehicles]')) {
+            openLibrary('vehicle');
+            return;
+        }
+        const next = { ...editor.model };
+        if (e.target.closest('[data-reset-standard-offset]')) {
+            if (standardInput(editor.model)) {
+                delete next.yg_mm;
+                invalidKeys.delete('yg_mm');
+                applyEdit(next);
+                render();
+                $('#field-yg_mm')?.focus();
+            }
+            return;
+        }
+        const addStop = e.target.closest('[data-add-stop-property]'), removeStop = e.target.closest('[data-remove-stop-property]');
+        const clearStops = e.target.closest('[data-reset-stop-properties]');
+        if (addStop || removeStop || clearStops) {
+            const key = 'collapse_stop_properties';
+            const rows = Array.isArray(editor.model[key]) ? [...editor.model[key]] : [];
+            if (addStop)
+                rows.push({});
+            else if (removeStop)
+                rows.splice(Number(removeStop.dataset.removeStopProperty), 1);
+            next[key] = clearStops ? [] : rows;
+            invalidKeys.delete(key);
+            applyEdit(next);
+            render();
+            $('[data-field="collapse_stop_properties"]').open = true;
+            if (addStop)
+                $(`[data-stop-property-row="${rows.length - 1}"][data-stop-property-key="position"]`)?.focus();
+            else
+                $('[data-add-stop-property]')?.focus();
+            return;
+        }
+        if (e.target.closest('[data-reset-circuit-ratings]')) {
+            delete next.circuit_suspension_limits_kN;
+            invalidKeys.delete('circuit_suspension_limits_kN');
+            applyEdit(next);
+            render();
+            $('#field-circuit_suspension_limits_kN')?.focus();
+            return;
+        }
+        if (e.target.closest('[data-route-import]')) {
+            openRouteImport();
+            return;
+        }
+        if (e.target.closest('[data-open-support-conversion]')) {
+            openSupportConversion();
+            return;
+        }
+        if (e.target.closest('[data-check-layout]')) {
+            const request = editor.nextNavigation();
+            if (validatePage())
+                void verifyLayout(request, true);
+            return;
+        }
+        const addZone = e.target.closest('[data-zone-add]'), removeZone = e.target.closest('[data-zone-remove]');
+        if (addZone || removeZone) {
+            const rows = [...beamZoneRows()];
+            if (addZone)
+                rows.push({ start_m: '', end_m: '', added_ei_kNm2: '' });
+            else
+                rows.splice(Number(removeZone.dataset.zoneRemove), 1);
+            setBeamZoneRows(next, rows);
+            applyEdit(next);
+            if (!beamZoneProblem())
+                invalidKeys.delete('beam_reinforcements');
+            render();
+            showPageError(visibleFields(fields[page]).filter(field => invalidKeys.has(field[0])));
+            (addZone ? $(`[data-beam-zone="${rows.length - 1}"][data-zone-key="start_m"]`) : $('#field-beam_reinforcements'))?.focus();
+            return;
+        }
+        const add = e.target.closest('[data-route-add]'), remove = e.target.closest('[data-route-remove]');
+        if (!add && !remove)
+            return;
+        const rows = [...routeRows()];
+        if (add)
+            rows.push({ name: '', longitudinal_pct: '', cross_pct: '' });
         else
-            $('[data-add-stop-property]')?.focus();
-        return;
-    }
-    if (e.target.closest('[data-reset-circuit-ratings]')) {
-        delete model.circuit_suspension_limits_kN;
-        invalidKeys.delete('circuit_suspension_limits_kN');
-        invalidate();
+            rows.splice(Number(remove.dataset.routeRemove), 1);
+        next.route_sections = rows;
+        invalidKeys.delete('route_sections');
+        applyEdit(next);
         render();
-        $('#field-circuit_suspension_limits_kN')?.focus();
-        return;
-    }
-    if (e.target.closest('[data-route-import]')) {
-        openRouteImport();
-        return;
-    }
-    if (e.target.closest('[data-open-support-conversion]')) {
-        openSupportConversion();
-        return;
-    }
-    if (e.target.closest('[data-check-layout]')) {
-        const request = ++navigationId;
-        if (validatePage())
-            void verifyLayout(request, true);
-        return;
-    }
-    const addZone = e.target.closest('[data-zone-add]'), removeZone = e.target.closest('[data-zone-remove]');
-    if (addZone || removeZone) {
-        const rows = [...beamZoneRows()];
-        if (addZone)
-            rows.push({ start_m: '', end_m: '', added_ei_kNm2: '' });
+        showPageError(visibleFields(fields[page]).filter(f => invalidKeys.has(f[0])));
+        if (add)
+            $(`[data-route-row="${rows.length - 1}"][data-route-key="name"]`)?.focus();
         else
-            rows.splice(Number(removeZone.dataset.zoneRemove), 1);
-        setBeamZoneRows(rows);
-        if (!beamZoneProblem())
-            invalidKeys.delete('beam_reinforcements');
-        invalidate();
-        render();
-        showPageError(visibleFields(fields[page]).filter(field => invalidKeys.has(field[0])));
-        (addZone ? $(`[data-beam-zone="${rows.length - 1}"][data-zone-key="start_m"]`) : $('#field-beam_reinforcements'))?.focus();
-        return;
-    }
-    const add = e.target.closest('[data-route-add]'), remove = e.target.closest('[data-route-remove]');
-    if (!add && !remove)
-        return;
-    const rows = [...routeRows()];
-    if (add)
-        rows.push({ name: '', longitudinal_pct: '', cross_pct: '' });
-    else
-        rows.splice(Number(remove.dataset.routeRemove), 1);
-    model.route_sections = rows;
-    invalidKeys.delete('route_sections');
-    invalidate();
-    render();
-    showPageError(visibleFields(fields[page]).filter(f => invalidKeys.has(f[0])));
-    if (add)
-        $(`[data-route-row="${rows.length - 1}"][data-route-key="name"]`)?.focus();
-    else
-        $('#field-route_sections')?.focus();
-};
-$('#form').onchange = e => {
-    if (e.target.dataset.key !== 'n' || !axleCountPending)
-        return;
-    commitAxleCount();
-    if (overviewMode && explicitLayout())
-        render();
-};
-$('#prev').onclick = () => { const previous = availablePages().filter(i => i < page).pop(); if (previous !== undefined)
-    void openInputPage(previous); };
-$('#next').onclick = () => {
-    const next = availablePages().find(i => i > page);
-    if (next !== undefined)
-        openInputPage(next);
-    else
-        void run();
-};
+            $('#field-route_sections')?.focus();
+    };
+    $('#form').onchange = e => {
+        if (e.target.dataset.key !== 'n' || !editor.axleCountPending)
+            return;
+        commitAxleCount();
+        if (overviewMode && explicitLayout())
+            render();
+    };
+    $('#prev').onclick = () => { const previous = availablePages().filter(i => i < page).pop(); if (previous !== undefined)
+        void openInputPage(previous); };
+    $('#next').onclick = () => {
+        const next = availablePages().find(i => i > page);
+        if (next !== undefined)
+            openInputPage(next);
+        else
+            void run();
+    };
+}
+bindFormEvents(editor);
 const routeImportDialog = document.querySelector('#route-import');
 const routeImportFile = document.querySelector('#route-import-file');
 const routeImportMode = document.querySelector('#route-import-mode');
@@ -2199,16 +2768,16 @@ function openRouteImport() {
     routeImportDialog.showModal();
 }
 function routeImportDraft() {
-    if (!routeImport || routeImport.modelRevision !== revision || !routeImportDialog.open)
+    if (!routeImport || routeImport.modelRevision !== editor.revision || !routeImportDialog.open)
         return;
     const replacing = routeImportMode.value === 'replace';
-    if (!replacing && model.route_sections != null && !Array.isArray(model.route_sections)) {
+    if (!replacing && editor.model.route_sections != null && !Array.isArray(editor.model.route_sections)) {
         showRouteImportStatus('现有路段格式有误，请改用替换方式。', true);
         return;
     }
     const existing = replacing ? [] : routeRows();
     const rows = [...existing, ...routeImport.rows.map(row => row.values)];
-    const modelSize = new TextEncoder().encode(JSON.stringify({ ...model, route_sections: rows })).byteLength;
+    const modelSize = new TextEncoder().encode(JSON.stringify({ ...editor.model, route_sections: rows })).byteLength;
     if (modelSize > routeImport.max_model_bytes) {
         showRouteImportStatus('写入后将超出单个模型的容量。可拆分勘测表，分别保存和计算。', true);
         return;
@@ -2234,8 +2803,8 @@ routeImportFile.onchange = async () => {
     const file = routeImportFile.files?.[0];
     if (!file)
         return;
-    const request = routeImportRequest, current = revision;
-    const active = () => request === routeImportRequest && current === revision && routeImportDialog.open;
+    const request = routeImportRequest, current = editor.revision;
+    const active = () => request === routeImportRequest && current === editor.revision && routeImportDialog.open;
     showRouteImportStatus('正在读取勘测表…');
     try {
         const response = await fetch('/api/route-table', { method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: file });
@@ -2259,10 +2828,9 @@ routeImportApply.onclick = () => {
     const draft = routeImportDraft();
     if (!draft)
         return;
-    model.route_sections = draft.rows;
     invalidKeys.delete('route_sections');
     routeImportDialog.close();
-    invalidate();
+    applyEdit({ ...editor.model, route_sections: draft.rows });
     render();
     showPageError(visibleFields(fields[page]).filter(field => invalidKeys.has(field[0])));
     $(`[data-route-row="${draft.first}"][data-route-key="name"]`)?.focus();
@@ -2291,19 +2859,19 @@ $('#support-conversion-close').onclick = () => supportConversionDialog.close();
 supportConversionForm.onsubmit = async (event) => {
     event.preventDefault();
     resetSupportConversion();
-    const request = conversionRequest, current = revision;
-    const active = () => request === conversionRequest && current === revision && supportConversionDialog.open;
+    const request = conversionRequest, current = editor.revision;
+    const active = () => request === conversionRequest && current === editor.revision && supportConversionDialog.open;
     const status = $('#support-conversion-status');
     const form = new FormData(supportConversionForm);
     const payload = {
-        n: model.n, a_m: model.a_m, beam_cargo_xg_mm: model.beam_cargo_xg_mm,
+        n: editor.model.n, a_m: editor.model.a_m, beam_cargo_xg_mm: editor.model.beam_cargo_xg_mm,
         reference: form.get('reference'), position_unit: form.get('position_unit'),
         positions: String(form.get('positions') ?? '').trim(),
         elevations: String(form.get('elevations') ?? '').trim(), height_unit: form.get('height_unit')
     };
     status.textContent = '正在换算…';
     try {
-        const response = await fetch('/api/beam-support-conversion', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        const response = await WorkbenchApi.post('/api/beam-support-conversion', payload);
         const result = await response.json();
         if (!active())
             return;
@@ -2325,16 +2893,17 @@ supportConversionForm.onsubmit = async (event) => {
     }
 };
 $('#support-conversion-apply').onclick = () => {
-    if (!supportConversion || supportConversion.modelRevision !== revision || !supportConversionDialog.open)
+    if (!supportConversion || supportConversion.modelRevision !== editor.revision || !supportConversionDialog.open)
         return;
     const values = supportConversion.result.fields;
+    const next = { ...editor.model };
     for (const key of ['beam_front_m', 'beam_rear_m', 'beam_extra_supports']) {
-        model[key] = values[key];
+        next[key] = values[key];
         invalidKeys.delete(key);
     }
     resetSupportConversion();
     supportConversionDialog.close();
-    invalidate();
+    applyEdit(next);
     render();
     showPageError(visibleFields(fields[page]).filter(field => invalidKeys.has(field[0])));
     focusInvalidField('beam_front_m');
@@ -2344,7 +2913,7 @@ function projectFileStem(input) {
     return (trainingModel(input) ? '练习-' : '') + name;
 }
 function download(name, data) { let a = document.createElement('a'); let url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 600000); }
-let projectLocation = null, projectBusy = false;
+let recoveryPage = [];
 let recoveryWork = Promise.resolve(), recoveryTimer, recoverySource = '', bridgeConnected = false;
 const projectDialog = document.querySelector('#project-unsaved');
 const reviewVerifyDialog = document.querySelector('#review-verify');
@@ -2357,29 +2926,43 @@ function desktopProjects() {
 }
 function paintProjectState(message = '', error = false) {
     const status = $('#project-file-status');
-    status.textContent = message || (projectLocation ? `${projectLocation.name} · ${changed ? '未保存' : '已保存'}` : changed ? '模型尚未保存' : '');
-    status.title = message || (projectLocation?.path ?? '');
+    status.textContent = message || (editor.projectLocation ? `${editor.projectLocation.name} · ${editor.changed ? '未保存' : '已保存'}` : editor.changed ? '模型尚未保存' : '');
+    status.title = message || (editor.projectLocation?.path ?? '');
     status.classList.toggle('project-error', error);
 }
 function queueRecovery(work, failure) {
     recoveryWork = recoveryWork.then(work).catch(() => paintProjectState(failure, true));
     return recoveryWork;
 }
+function recoverySnapshot() {
+    const model = { ...structuredClone(editor.model), format: MODEL_FORMAT, schema_version: MODEL_VERSION };
+    if (editor.axleCountPending)
+        alignLayoutRows(model);
+    WorkbenchApi.checkNumbers(model);
+    return { model, page, source_name: editor.projectLocation?.name || recoverySource };
+}
+function forgetReloadDraft() {
+    try {
+        sessionStorage.removeItem(reloadDraftKey);
+    }
+    catch {
+        paintProjectState('无法清理重载暂存，请在刷新前保存工程。', true);
+    }
+}
 function scheduleRecovery() {
-    if (!changed || recoveryTimer !== undefined || typeof desktopProjects()?.write_recovery !== 'function')
+    if (!editor.changed || recoveryTimer !== undefined || typeof desktopProjects()?.write_recovery !== 'function')
         return;
     recoveryTimer = window.setTimeout(() => {
         recoveryTimer = undefined;
         void queueRecovery(async () => {
             const api = desktopProjects();
-            if (!changed || !api)
+            if (!editor.changed || !api)
                 return;
-            const snapshot = { ...structuredClone(model), format: MODEL_FORMAT, schema_version: MODEL_VERSION };
-            if (axleCountPending)
-                alignLayoutRows(snapshot);
-            const response = await api.write_recovery(snapshot, page, projectLocation?.name || recoverySource);
+            const draft = recoverySnapshot();
+            const response = await api.write_recovery(draft.model, draft.page, draft.source_name, ...recoveryPage);
             if (response?.error)
                 throw Error(response.error);
+            forgetReloadDraft();
         }, '无法保存自动草稿，请手动保存模型。');
     }, 500);
 }
@@ -2393,18 +2976,19 @@ function clearActiveRecovery() {
     if (typeof api?.clear_recovery !== 'function')
         return recoveryWork;
     return queueRecovery(async () => {
-        const response = await api.clear_recovery();
+        const response = await api.clear_recovery(...recoveryPage);
         if (response?.error)
             throw Error(response.error);
+        forgetReloadDraft();
     }, '无法清理上次的自动草稿。');
 }
 function checkOpenedProject(data) {
     if (!data || Array.isArray(data) || typeof data !== 'object')
         throw Error('模型格式无效');
-    if (data.format && data.format !== MODEL_FORMAT)
+    if (data.format != null && data.format !== '' && data.format !== MODEL_FORMAT)
         throw Error('请选择稳行模型文件');
-    const raw = data.schema_version ?? 1, version = Number(raw);
-    if (typeof raw === 'boolean' || !Number.isInteger(version) || version < 1)
+    const version = 'schema_version' in data ? Number(importedDecimal(data.schema_version)) : 1;
+    if (!Number.isInteger(version) || version < 1)
         throw Error('模型版本信息无效');
     if (version > MODEL_VERSION)
         throw Error('此模型由更新版本保存，请升级软件后打开');
@@ -2412,29 +2996,37 @@ function checkOpenedProject(data) {
         throw Error('请选择包含输入参数的稳行模型文件。');
     return data;
 }
+var ProjectSnapshots;
+(function (ProjectSnapshots) {
+    function forSave(input, pending) {
+        const snapshot = { ...calculationInput(structuredClone(input)), k1: FIXED_K1,
+            format: MODEL_FORMAT, schema_version: MODEL_VERSION, saved_at: new Date().toISOString() };
+        if (pending)
+            alignLayoutRows(snapshot);
+        WorkbenchApi.checkNumbers(snapshot);
+        return snapshot;
+    }
+    ProjectSnapshots.forSave = forSave;
+})(ProjectSnapshots || (ProjectSnapshots = {}));
 async function saveModel(saveAs = false) {
-    const snapshot = { ...calculationInput(structuredClone(model)), format: MODEL_FORMAT, schema_version: MODEL_VERSION, saved_at: new Date().toISOString() };
-    if (axleCountPending)
-        alignLayoutRows(snapshot);
-    const api = desktopProjects(), observed = editVersion;
+    const snapshot = ProjectSnapshots.forSave(editor.model, editor.axleCountPending);
+    const api = desktopProjects(), observed = editor.editVersion;
     if (!api) {
         download(projectFileStem(snapshot) + '.stab_model', snapshot);
         paintProjectState('请在下载位置核对文件');
         return false;
     }
-    const file = await api.save_project(snapshot, saveAs);
+    const file = await api.save_project(snapshot, saveAs, editor.projectLocation?.binding ?? null);
     if (!file)
         return false;
-    projectLocation = file;
-    if (observed === editVersion)
-        changed = false;
+    editor.saved(file, observed, FIXED_K1);
     paintProjectState();
-    if (!changed)
+    if (!editor.changed)
         await clearActiveRecovery();
-    return !changed;
+    return !editor.changed;
 }
 async function confirmProjectChange(action) {
-    if (!changed)
+    if (!editor.changed)
         return true;
     $('#project-unsaved-message').textContent = `${action}前是否保存修改？`;
     const choice = await new Promise(resolve => {
@@ -2457,34 +3049,48 @@ async function confirmProjectChange(action) {
     return choice === 'discard';
 }
 async function projectAction(work) {
-    if (projectBusy)
-        return;
-    projectBusy = true;
     try {
-        await work();
+        await editor.projectAction(work);
     }
     catch (error) {
         paintProjectState(friendlyError(error.message), true);
     }
-    finally {
-        projectBusy = false;
+}
+function prepareProject(input) {
+    const prepared = normalizeModel(checkOpenedProject(input));
+    // Only compare a supplied value on import. During live editing n2 is derived.
+    if (standardInput(prepared)) {
+        if (input.n2 != null && input.n2 !== '') {
+            const n2 = importedDecimal(input.n2);
+            if (n2 === undefined)
+                throw Error('n2 请填写有效数字');
+            if (prepared.n2 !== undefined && Number(n2) !== prepared.n2)
+                throw Error('编点轴数 n1 + n2 必须等于总轴数 n');
+        }
+        if (input.yg_mm != null && !['number', 'string'].includes(typeof input.yg_mm))
+            throw Error('yg_mm 请填写有效数字');
     }
+    return prepared;
 }
 function displayProject(input, location, recovered) {
+    installProject(prepareProject(input), location, recovered);
+}
+function installCopy(prepared, edited = false) {
+    return commitProjectSwitch(async () => desktopProjects()?.clear_project(), () => installProject(prepared, null, undefined, edited));
+}
+function installProject(input, location, recovered, edited = !!recovered) {
     inputIssuesRequested = false;
     paintInputIssues([]);
-    model = normalizeModel(input);
-    axleCountPending = false;
-    projectLocation = location;
+    editor.replaceModel(input, location, edited);
     recoverySource = recovered?.source_name ?? '';
     page = recovered && availablePages().includes(recovered.page) ? recovered.page : 0;
     overviewMode = false;
     invalidKeys = new Set();
     $('#toggle-view').textContent = '分组总览';
-    $('#back-input').click();
-    invalidate(!!recovered);
     if (!recovered)
         void clearActiveRecovery();
+    $('#back-input').click();
+    refreshModelView();
     $('#status').textContent = '待计算';
     $('#status').className = 'status';
     $('#page-error').hidden = true;
@@ -2495,24 +3101,45 @@ function newModel() {
     return projectAction(async () => {
         if (!await confirmProjectChange('新建模型'))
             return;
-        await desktopProjects()?.clear_project();
-        displayProject(blankModel(), null);
+        await installCopy(prepareProject(blankModel()));
         $('#field-case_name')?.focus();
     });
+}
+async function commitProjectSwitch(commit, install) {
+    const version = editor.editVersion;
+    const previous = document.body.inert;
+    document.body.inert = true;
+    try {
+        await commit();
+        if (version !== editor.editVersion)
+            throw Error('当前工程已修改，已保留修改，请另存为新文件。');
+        install();
+    }
+    finally {
+        document.body.inert = previous;
+    }
 }
 function openModel() {
     const api = desktopProjects();
     if (!api) {
-        if (!projectBusy)
+        if (!editor.projectBusy)
             $('#file').click();
         return;
     }
     return projectAction(async () => {
         if (!await confirmProjectChange('打开其他模型'))
             return;
-        const file = await api.open_project();
-        if (file)
-            displayProject(checkOpenedProject(file.model), file.as_copy ? null : file);
+        const version = editor.editVersion;
+        const file = await (api.preview_project && api.confirm_project ? api.preview_project() : api.open_project());
+        if (!file)
+            return;
+        if (version !== editor.editVersion)
+            throw Error('打开期间当前工程已修改，已取消切换。');
+        const input = prepareProject(file.model);
+        await commitProjectSwitch(async () => {
+            if ('token' in file)
+                await api.confirm_project(file.token);
+        }, () => installProject(input, file.as_copy ? null : file));
     });
 }
 function showRecoveryStatus(message = '', error = false) {
@@ -2553,7 +3180,7 @@ async function refreshRecovery(offer = false) {
             throw Error(response.error);
         recoveryItems = response;
         showRecoveryStatus(response.length ? '' : '没有待恢复的工程草稿。');
-        if (offer && response.length && !changed && !projectLocation && !projectBusy && !document.querySelector('dialog[open]') && $('#basis-modal').hidden) {
+        if (offer && response.length && !editor.changed && !editor.projectLocation && !editor.projectBusy && !document.querySelector('dialog[open]') && $('#basis-modal').hidden) {
             recoveryDialog.showModal();
         }
     }
@@ -2567,7 +3194,7 @@ async function refreshRecovery(offer = false) {
     }
 }
 function openProjectRecovery() {
-    if (projectBusy || recoveryDialog.open)
+    if (editor.projectBusy || recoveryDialog.open)
         return;
     $('#settings').focus();
     recoveryDialog.showModal();
@@ -2583,7 +3210,7 @@ $('#recovery-list').onclick = event => {
 $('#recovery-discard').onclick = () => projectAction(async () => {
     if (!recoveryDialog.open || !selectedRecovery || recoveryLoading)
         return;
-    const response = await desktopProjects()?.discard_recovery(selectedRecovery);
+    const response = await desktopProjects()?.discard_recovery(selectedRecovery, ...recoveryPage);
     if (response && 'cancelled' in response)
         return;
     if (response && 'error' in response) {
@@ -2609,18 +3236,38 @@ $('#recovery-restore').onclick = () => projectAction(async () => {
     recoveryDialog.showModal();
     try {
         await recoveryWork;
-        const record = await api.restore_recovery(key);
+        const preview = await api.preview_recovery(key);
+        if ('error' in preview)
+            throw Error(preview.error);
+        const input = prepareProject(preview.model);
+        const record = api.confirm_recovery
+            ? await api.restore_recovery(key, preview.digest, true)
+            : await api.restore_recovery(key, preview.digest);
         if ('error' in record)
             throw Error(record.error);
-        const input = checkOpenedProject(record.model);
-        recoveryDialog.close();
-        displayProject(input, null, record);
+        // Keep the modal edit barrier until the old draft can no longer replace a newer checkpoint.
+        try {
+            installProject(input, null, record);
+            if (api.confirm_recovery) {
+                stopRecoveryTimer();
+                const response = await api.confirm_recovery(key, preview.digest, ...recoveryPage);
+                if (response?.error)
+                    throw Error(response.error);
+            }
+        }
+        finally {
+            recoveryDialog.close();
+            scheduleRecovery();
+        }
         paintProjectState('已恢复草稿 · 待保存');
         $('#step-title')?.scrollIntoView({ block: 'nearest' });
     }
     catch (error) {
         scheduleRecovery();
-        showRecoveryStatus(String(error.message || '无法恢复工程草稿。'), true);
+        if (recoveryDialog.open)
+            showRecoveryStatus(String(error.message || '无法恢复工程草稿。'), true);
+        else
+            paintProjectState('草稿副本已载入，接管未确认，请另存为新文件。', true);
     }
     finally {
         recoveryLoading = false;
@@ -2628,7 +3275,7 @@ $('#recovery-restore').onclick = () => projectAction(async () => {
         updateRecoverySelection();
     }
 });
-recoveryDialog.addEventListener('cancel', event => { if (projectBusy)
+recoveryDialog.addEventListener('cancel', event => { if (editor.projectBusy)
     event.preventDefault(); });
 function showReviewVerifyStatus(message = '', error = false) {
     const status = $('#review-verify-status');
@@ -2636,7 +3283,7 @@ function showReviewVerifyStatus(message = '', error = false) {
     status.classList.toggle('error', error);
 }
 function openReviewVerify() {
-    if (projectBusy || reviewVerifyDialog.open)
+    if (editor.projectBusy || reviewVerifyDialog.open)
         return;
     verifiedReview = null;
     showReviewVerifyStatus();
@@ -2688,19 +3335,25 @@ $('#review-verify-choose').onclick = () => projectAction(async () => {
         choose.focus();
     }
 });
-reviewVerifyDialog.addEventListener('cancel', event => { if (projectBusy)
+reviewVerifyDialog.addEventListener('cancel', event => { if (editor.projectBusy)
     event.preventDefault(); });
 $('#review-verify-open').onclick = () => projectAction(async () => {
     if (!reviewVerifyDialog.open || !verifiedReview?.model)
         return;
-    const input = checkOpenedProject(verifiedReview.model);
+    let input;
+    try {
+        input = prepareProject(verifiedReview.model);
+    }
+    catch (error) {
+        showReviewVerifyStatus(friendlyError(error.message), true);
+        return;
+    }
     reviewVerifyDialog.close();
     if (!await confirmProjectChange('载入模型副本')) {
         reviewVerifyDialog.showModal();
         return;
     }
-    await desktopProjects()?.clear_project();
-    displayProject(input, null);
+    await installCopy(input);
     verifiedReview = null;
     paintProjectState('已载入模型副本');
     $('#field-case_name')?.focus();
@@ -2715,22 +3368,74 @@ $('#file').onchange = e => {
     if (!file)
         return;
     projectAction(async () => {
-        const data = checkOpenedProject(JSON.parse(await file.text()));
+        const data = prepareProject(await WorkbenchApi.readProject(file));
         if (await confirmProjectChange('打开其他模型'))
-            displayProject(data, null);
+            await installCopy(data);
     });
 };
-window.requestProjectClose = async () => {
-    if (projectBusy)
+let closingWindow = false;
+const reloadDraftKey = 'wenxing.pending-reload';
+window.requestProjectClose = async (nativeClose = false) => {
+    if (editor.projectBusy)
         return false;
     let allowed = false;
     await projectAction(async () => {
-        allowed = await confirmProjectChange('关闭工作台');
-        if (allowed)
-            await clearActiveRecovery();
+        const version = editor.editVersion;
+        if (!await confirmProjectChange('关闭工作台'))
+            return;
+        await clearActiveRecovery();
+        if (version !== editor.editVersion) {
+            scheduleRecovery();
+            paintProjectState('关闭期间出现新修改，已取消关闭。');
+            return;
+        }
+        // No more edits between returning permission and native destruction.
+        if (nativeClose) {
+            closingWindow = true;
+            document.body.inert = true;
+        }
+        allowed = true;
     });
     return allowed;
 };
+async function attachDocument(api) {
+    let pending = null;
+    try {
+        pending = sessionStorage.getItem(reloadDraftKey);
+    }
+    catch {
+        paintProjectState('重载暂存不可用，请在刷新前保存工程。', true);
+    }
+    // The desktop browsing context survives reloads, including when storage is disabled.
+    const sequence = Number(/^wenxing:(\d+)$/.exec(window.name)?.[1] || 0) + 1;
+    window.name = 'wenxing:' + sequence;
+    recoveryPage = [sequence + ':' + crypto.randomUUID()];
+    if (!pending) {
+        const reply = await api.project_ui_ready(null, ...recoveryPage);
+        if (reply?.error)
+            throw Error(reply.error);
+        return;
+    }
+    const draft = JSON.parse(pending);
+    await editor.projectAction(async () => {
+        document.body.inert = true;
+        try {
+            const reply = await api.project_ui_ready(draft, ...recoveryPage);
+            if (reply?.error)
+                return; // A newer document owns this handoff.
+            forgetReloadDraft();
+        }
+        catch {
+            // This is the previous editor snapshot, possibly still incomplete.
+            // Keep the handoff until a checkpoint, explicit save or discard succeeds.
+            installProject(checkOpenedProject(draft.model), null, draft, true);
+            paintProjectState('草稿移交失败，已保留最新修改，请另存工程。', true);
+        }
+        finally {
+            document.body.inert = false;
+        }
+    });
+}
 function connectProjectBridge() {
     const api = desktopProjects();
     $('#save-as').hidden = !api;
@@ -2739,7 +3444,7 @@ function connectProjectBridge() {
     if (!api || bridgeConnected)
         return;
     bridgeConnected = true;
-    api.project_ui_ready().then(() => {
+    attachDocument(api).then(() => {
         scheduleRecovery();
         return refreshRecovery(true);
     }).catch(error => paintProjectState(friendlyError(error.message), true));
@@ -2747,10 +3452,19 @@ function connectProjectBridge() {
 window.addEventListener('pywebviewready', connectProjectBridge);
 connectProjectBridge();
 window.addEventListener('beforeunload', event => {
-    if (changed && !desktopProjects()) {
-        event.preventDefault();
-        event.returnValue = '';
+    if (!editor.changed || closingWindow)
+        return;
+    if (desktopProjects()) {
+        try {
+            sessionStorage.setItem(reloadDraftKey, JSON.stringify(recoverySnapshot()));
+            return;
+        }
+        catch {
+            paintProjectState('重载前无法暂存修改，请手动保存。', true);
+        }
     }
+    event.preventDefault();
+    event.returnValue = '';
 });
 document.addEventListener('keydown', event => {
     if (!(event.ctrlKey || event.metaKey) || event.altKey || projectDialog.open || recoveryDialog.open || reviewVerifyDialog.open || practiceDialog.open || supportConversionDialog.open || routeImportDialog.open || !desktopProjects())
@@ -2769,7 +3483,7 @@ document.addEventListener('keydown', event => {
 const resultTabs = Array.from(document.querySelectorAll('#result-tabs [data-result-tab]'));
 const openedResultPanels = new Set();
 function openResultPanel(panel, drawing) {
-    if (!resultModel)
+    if (!editor.resultModel)
         return;
     const activeTab = resultTabs.find(tab => tab.dataset.resultTab === panel && !tab.hidden);
     if (!activeTab)
@@ -2785,11 +3499,11 @@ function openResultPanel(panel, drawing) {
     if (panel === 'drawings')
         requestAnimationFrame(fitDrawingArea);
     if (panel === 'drawings' && (firstVisit || drawing))
-        void showDrawing(drawing?.kind ?? 'support', resultModel, drawingToken, drawing);
+        void showDrawing(drawing?.kind ?? 'support', editor.resultModel, drawingCache.token, drawing);
     if (panel === 'engineering' && firstVisit)
-        renderEngineering(resultModel, revision, result.results.structural);
+        renderEngineering(editor.resultModel, editor.revision, editor.result.results.structural);
     if (panel === 'process' && firstVisit)
-        renderProcess(result.steps);
+        renderProcess(editor.result.steps, editor.result.results.calculation_basis);
     window.scrollTo(0, 0);
     activeTab.focus({ preventScroll: true });
 }
@@ -2805,176 +3519,12 @@ $('#result-tabs').addEventListener('keydown', (event) => {
     const index = offset ? (current + offset + tabs.length) % tabs.length : event.key === 'Home' ? 0 : tabs.length - 1;
     openResultPanel(tabs[index].dataset.resultTab);
 });
-const comparisonChoose = document.querySelector('#comparison-choose');
-const comparisonExample = document.querySelector('#comparison-example');
-const comparisonFile = document.querySelector('#comparison-file');
-const comparisonExport = document.querySelector('#comparison-export');
-const comparisonContent = document.querySelector('#comparison-content');
-const comparisonStatus = document.querySelector('#comparison-status');
-let comparisonRequest = 0;
-let comparisonResult = null;
-let comparisonLabels = { baseline: '', current: '' };
-function setComparisonStatus(message = '', error = false) {
-    comparisonStatus.textContent = message;
-    comparisonStatus.classList.toggle('error', error);
-}
-function setComparisonBusy(busy) {
-    comparisonChoose.disabled = comparisonExample.disabled = comparisonExport.disabled = busy;
-}
-function clearComparison() {
-    comparisonRequest++;
-    comparisonResult = null;
-    comparisonContent.replaceChildren();
-    comparisonExample.value = '';
-    comparisonExport.hidden = true;
-    setComparisonBusy(false);
-    setComparisonStatus();
-}
-function comparisonRating(value) {
-    return value === '不满足' ? '不合格' : value === '待核' ? '待核定' : value === '满足' ? '合格' : value;
-}
-function comparisonLabel(row) {
-    return row.key === 'failed' ? '不合格项目' : row.key === 'pending' ? '待核定项目' : row.label;
-}
-function formatComparison(value, digits, signed = false) {
-    if (value === null)
-        return '—';
-    if (typeof value === 'string')
-        return esc(professionalText(value));
-    const rounded = Number(value.toFixed(digits));
-    return (signed && rounded > 0 ? '+' : '') + rounded.toFixed(digits);
-}
-function exampleProjectName(value) {
-    return value === '教材例4-1 · 四托架与纵梁加强' ? '算例 4-1 · 四托架与纵梁加强' : value;
-}
-function comparisonPracticeTitle(input) {
-    return examples.find(example => example.name === input.training_case)?.lesson?.title || '';
-}
-function renderComparison(data, labels) {
-    const plan = (side, heading) => {
-        const name = side === 'baseline' ? data.baseline_name : data.current_name;
-        const label = labels[side];
-        return `<div><small>${heading}</small><strong>${esc(name)}</strong>${label && label !== name ? `<small>${esc(label)}</small>` : ''}</div>`;
-    };
-    const groups = data.groups.map(group => {
-        const rows = group.rows.map(row => {
-            const cell = (side) => {
-                const value = row[side];
-                const fail = value === '不满足' || value === '支承范围外' || value === '超过额定载荷' || value === '回路卸载并超载';
-                return `<td${fail ? ' class="comparison-failure"' : ''}>${formatComparison(row.key === 'verdict' ? comparisonRating(value) : value, row.digits)}${row[`${side}_note`] ? `<small class="comparison-cell-note">${esc(row[`${side}_note`])}</small>` : ''}</td>`;
-            };
-            return `<tr data-comparison-metric="${esc(row.key)}"><th scope="row">${esc(comparisonLabel(row))}${row.unit ? ` / ${esc(row.unit)}` : ''}</th>${cell('baseline')}${cell('current')}<td>${formatComparison(row.delta, row.digits, true)}</td></tr>`;
-        });
-        return `<div class="comparison-table-wrap"><table class="comparison-table"><caption>${esc(group.title)}</caption><thead><tr><th scope="col">项目</th><th scope="col">基准</th><th scope="col">当前</th><th scope="col">变化</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
-    });
-    comparisonContent.innerHTML = `<div class="comparison-plans">${plan('baseline', '基准方案')}${plan('current', '当前方案')}</div>
-  <p class="comparison-explanation">变化量为当前值减基准值，百分数之差按百分点读取。横线表示该项无有效结果或无可比差值。</p>
-  ${data.notices.map(message => `<p class="comparison-notice">${esc(message)}</p>`).join('')}${groups.join('')}`;
-}
-async function chooseComparison(load) {
-    if (!resultModel || comparisonChoose.disabled)
-        return;
-    const snapshot = resultModel, calculation = revision, request = ++comparisonRequest;
-    const active = () => request === comparisonRequest && revision === calculation;
-    const source = comparisonPracticeTitle(snapshot) || projectLocation?.name || '';
-    const label = [source, changed ? '含未保存修改' : ''].filter(Boolean).join(' · ');
-    setComparisonBusy(true);
-    setComparisonStatus();
-    try {
-        const reference = await load();
-        if (!reference || !active())
-            return;
-        setComparisonStatus('正在复算基准方案…');
-        const response = await fetch('/api/compare', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ baseline: reference.model, current: snapshot }) });
-        const data = await response.json();
-        if (!active())
-            return;
-        if (!response.ok)
-            throw Error(friendlyError(data.error || '无法比较这两份方案。'));
-        const displayName = (name, input) => name === '示例' ? comparisonPracticeTitle(input) || name : name;
-        comparisonResult = { ...data, baseline_name: displayName(data.baseline_name, reference.model),
-            current_name: displayName(data.current_name, snapshot) };
-        comparisonLabels = { baseline: reference.name, current: label };
-        renderComparison(comparisonResult, comparisonLabels);
-        comparisonExport.hidden = false;
-        setComparisonStatus();
-    }
-    catch (error) {
-        if (active())
-            setComparisonStatus(error instanceof TypeError ? '无法连接计算服务，请重试。' : String(error.message || error), true);
-    }
-    finally {
-        if (active())
-            setComparisonBusy(false);
-    }
-}
-comparisonChoose.onclick = () => {
-    const api = desktopProjects();
-    if (!api?.choose_reference_model) {
-        comparisonFile.click();
-        return;
-    }
-    void chooseComparison(async () => {
-        const selected = await api.choose_reference_model();
-        if (selected && 'error' in selected)
-            throw Error(selected.error);
-        return selected;
-    });
-};
-comparisonFile.onchange = () => {
-    const file = comparisonFile.files?.[0];
-    comparisonFile.value = '';
-    if (file)
-        void chooseComparison(async () => ({ name: file.name, model: JSON.parse((await file.text()).replace(/^\ufeff/, '')) }));
-};
-comparisonExample.onchange = () => {
-    const example = examples.find(item => item.name === comparisonExample.value);
-    comparisonExample.value = '';
-    if (example)
-        void chooseComparison(async () => ({ name: example.lesson?.title || example.name, model: example.model }));
-};
-comparisonExport.onclick = async () => {
-    if (!comparisonResult || comparisonExport.disabled)
-        return;
-    const compared = comparisonResult, request = comparisonRequest;
-    const csvValue = (value) => {
-        if (value === null)
-            return '';
-        if (typeof value === 'number')
-            return String(value);
-        const literal = /^[\s\u0000-\u001f]*[=+\-@＝＋－＠]/.test(value) || /^[\t\r\n]/.test(value) ? "'" + value : value;
-        return '"' + literal.replace(/"/g, '""') + '"';
-    };
-    const rows = [['基准方案', compared.baseline_name, comparisonLabels.baseline],
-        ['当前方案', compared.current_name, comparisonLabels.current], ['变化量为当前值减基准值，百分数之差按百分点读取。'],
-        ...compared.notices.map(message => [message]), ['分组', '项目', '单位', '基准', '基准工况', '当前', '当前工况', '变化']];
-    for (const group of compared.groups)
-        for (const row of group.rows)
-            rows.push([group.title, comparisonLabel(row), row.unit, row.key === 'verdict' ? comparisonRating(row.baseline) : row.baseline, row.baseline_note, row.key === 'verdict' ? comparisonRating(row.current) : row.current, row.current_note, row.delta]);
-    setComparisonBusy(true);
-    try {
-        const blob = new Blob(['\ufeff', rows.map(row => row.map(csvValue).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
-        const status = await saveExport(blob, projectFileStem(resultModel) + '-方案对比.csv');
-        if (request === comparisonRequest)
-            setComparisonStatus(status);
-    }
-    catch (error) {
-        if (request === comparisonRequest)
-            setComparisonStatus('导出失败，' + String(error.message || error), true);
-    }
-    finally {
-        if (request === comparisonRequest)
-            setComparisonBusy(false);
-    }
-};
 async function run() {
     const button = $('#calculate');
     if (button.disabled)
         return;
-    navigationId++;
+    editor.nextNavigation();
     commitAxleCount();
-    syncDerivedStandard();
     inputIssuesRequested = true;
     const issues = collectInputIssues();
     if (issues.length) {
@@ -2982,29 +3532,29 @@ async function run() {
         return;
     }
     paintInputIssues([]);
-    const current = ++revision, snapshot = calculationInput(structuredClone(model));
+    const current = editor.beginCalculation(), snapshot = calculationInput(structuredClone(editor.model));
     clearDrawings();
     button.disabled = true;
     $('#input-error').hidden = true;
     button.textContent = '检查输入…';
     try {
         const preflight = await semanticInputIssues(snapshot);
-        if (current !== revision)
+        if (current !== editor.revision)
             return;
         if (preflight.length) {
             paintInputIssues(preflight, true);
             return;
         }
         button.textContent = '计算中…';
-        const response = await fetch('/api/calculate-presentation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot) });
+        const response = await WorkbenchApi.post('/api/calculate-presentation', snapshot);
         const data = await response.json();
-        if (current !== revision)
+        if (current !== editor.revision)
             return;
         if (!response.ok)
             throw Error(friendlyError(data.error || '计算失败'));
         inputIssuesRequested = false;
-        result = data;
-        resultModel = snapshot;
+        if (!editor.acceptCalculation(current, snapshot, data))
+            return;
         showResult();
         prepareDrawings();
         $('#result-project-name').textContent = [exampleProjectName(snapshot.case_name || '未命名项目'), snapshot.vehicle_name].filter(Boolean).join(' · ');
@@ -3015,7 +3565,7 @@ async function run() {
         openResultPanel('overview');
     }
     catch (err) {
-        if (current !== revision)
+        if (current !== editor.revision)
             return;
         const message = String(err.message);
         let index = /第 \d+ 路段|路段工况/.test(message) ? 7 : fields.findIndex(group => group.fields.some(field => message.includes(field[1])));
@@ -3033,7 +3583,7 @@ async function run() {
             index = 7;
         if (index >= 0) {
             const target = visibleFields(fields[index]).find(field => message.includes(field[1]));
-            const fallback = index === 3 ? (explicitLayout() ? 'suspension_grid' : model.manual ? 'mp_xA' : 'xg_mm') :
+            const fallback = index === 3 ? (explicitLayout() ? 'suspension_grid' : editor.model.manual ? 'mp_xA' : 'xg_mm') :
                 visibleFields(fields[index])[0]?.[0];
             paintInputIssues([{ page: index, key: target?.[0] ?? fallback ?? '', label: target?.[1] ?? fields[index].title, message }], true);
             return;
@@ -3050,16 +3600,16 @@ async function run() {
 function showResult() {
     $('#review-export').disabled = false;
     $('#review-export-status').textContent = '';
-    const r = result.results;
+    const r = editor.result.results;
     renderPracticeResult(r);
     if (r.hydraulic) {
         showHydraulicResult(r);
         return;
     }
     const state = assessmentStyle(r.assessment.state);
-    let metric = (label, key, unit) => `<div class="metric">${label}<strong>${typeof r[key] === 'number' ? r[key].toFixed(2) : '—'} ${unit}</strong></div>`;
+    let metric = (label, key, unit) => `<div class="metric" data-result-key="${esc(key)}">${label}<strong>${typeof r[key] === 'number' ? r[key].toFixed(2) : '—'} ${unit}</strong></div>`;
     setVerdict(r.assessment);
-    $('#result').innerHTML = `${assessmentHTML(r.assessment)}<div class="result-level ${state}"><small>稳定性评价</small><br><strong>${esc(r.level === '不足' ? '稳定性不足' : (r.level || '—') + ' 级')}</strong><p>${esc(professionalText(r.level_desc))}</p></div>${r.lateral_ok === false ? '<div class="warnings"><strong>当前道路横坡未满足计算条件，请检查运输条件并复核方案。</strong></div>' : ''}<div class="metrics">${metric('允许横坡', 'ak_deg', '°')}${metric('允许横倾角', 'psik_deg', '°')}${metric('给定横坡下实际ψ', 'actual_psi_deg', '°')}${metric('β1', 'beta1_deg', '°')}${metric('β2', 'beta2_deg', '°')}${metric('组合重心高度', 'H_mm', 'mm')}${metric('几何稳定角', 'phi_deg', '°')}${metric('塌点临界重心高度', 'Hp_mm', 'mm')}${metric('塌点后倾斜角', 'theta_deg', '°')}</div>${r.beta_calibration_note ? `<p class="axle-load-note">横坡倾角标定：${esc(professionalText(r.beta_calibration_note))}（口径：${esc(professionalText(r.lateral_beta_mode || '—'))}）</p>` : ''}${r.actual_lateral ? `<p class="axle-load-note">给定横坡下：α=${r.actual_lateral.alpha_deg?.toFixed(3) ?? '—'}°，β1=${r.actual_lateral.beta1_deg?.toFixed(3) ?? '—'}°，β2=${r.actual_lateral.beta2_deg?.toFixed(3) ?? '—'}°，ψ实际=${r.actual_lateral.psi_deg?.toFixed(3) ?? '—'}°，实际车板倾角（不含β0）=${r.actual_lateral.deck_tilt_deg?.toFixed(3) ?? '—'}°</p>` : ''}<div class="collapse-result ${r.collapse_ok === true ? 'ok' : 'warn'}"><strong>塌点校核：${r.collapse_ok === true ? '满足' : r.collapse_ok === false ? '不满足' : '无法判定'}</strong><span>按 C 回路外端第 ${r.collapse_axle} 轴右侧限位假设计算。</span></div>${result.warnings.length ? `<div class="warnings"><strong>计算提示</strong><ul>${result.warnings.map(w => `<li>${esc(friendlyError(w).replace(/β1/g, '轮胎变形角').replace(/β2/g, '储能器倾斜角'))}</li>`).join('')}</ul></div>` : ''}${beamOverview(r.structural)}<div class="result-advice">${(r.level_advice || []).length ? `<strong>控制建议</strong><ul>${r.level_advice.map(a => `<li>${esc(professionalText(a))}</li>`).join('')}</ul>` : ''}</div><div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`;
+    $('#result').innerHTML = `${assessmentHTML(r.assessment)}<div class="result-level ${state}"><small>稳定性评价</small><br><strong>${esc(r.level === '不足' ? '稳定性不足' : (r.level || '—') + ' 级')}</strong><p>${esc(professionalText(r.level_desc))}</p></div>${r.lateral_ok === false ? '<div class="warnings"><strong>当前道路横坡未满足计算条件，请检查运输条件并复核方案。</strong></div>' : ''}<div class="metrics">${metric('允许横坡', 'ak_deg', '°')}${metric('允许横倾角', 'psik_deg', '°')}${metric('给定横坡下实际ψ', 'actual_psi_deg', '°')}${metric('β1', 'beta1_deg', '°')}${metric('β2', 'beta2_deg', '°')}${metric('组合重心高度', 'H_mm', 'mm')}${metric('几何稳定角', 'phi_deg', '°')}${metric('塌点临界重心高度', 'Hp_mm', 'mm')}${metric('塌点后倾斜角', 'theta_deg', '°')}</div>${r.beta_calibration_note ? `<p class="axle-load-note">横坡倾角标定：${esc(professionalText(r.beta_calibration_note))}（口径：${esc(professionalText(r.lateral_beta_mode || '—'))}）</p>` : ''}${r.actual_lateral ? `<p class="axle-load-note">给定横坡下：α=${r.actual_lateral.alpha_deg?.toFixed(3) ?? '—'}°，β1=${r.actual_lateral.beta1_deg?.toFixed(3) ?? '—'}°，β2=${r.actual_lateral.beta2_deg?.toFixed(3) ?? '—'}°，ψ实际=${r.actual_lateral.psi_deg?.toFixed(3) ?? '—'}°，实际车板倾角（不含β0）=${r.actual_lateral.deck_tilt_deg?.toFixed(3) ?? '—'}°</p>` : ''}<div class="collapse-result ${r.collapse_ok === true ? 'ok' : 'warn'}"><strong>塌点校核：${r.collapse_ok === true ? '满足' : r.collapse_ok === false ? '不满足' : '无法判定'}</strong><span>按 C 回路外端第 ${r.collapse_axle} 轴右侧限位假设计算。</span></div>${editor.result.warnings.length ? `<div class="warnings"><strong>计算提示</strong><ul>${editor.result.warnings.map(w => `<li>${esc(friendlyError(w).replace(/β1/g, '轮胎变形角').replace(/β2/g, '储能器倾斜角'))}</li>`).join('')}</ul></div>` : ''}${beamOverview(r.structural)}<div class="result-advice">${(r.level_advice || []).length ? `<strong>控制建议</strong><ul>${r.level_advice.map(a => `<li>${esc(professionalText(a))}</li>`).join('')}</ul>` : ''}</div><div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`;
     $('#export-result').onclick = saveCalculationData;
     document.querySelectorAll('#result [data-export]').forEach(b => b.onclick = () => exportFile(b));
 }
@@ -3079,6 +3629,8 @@ function hydraulicStabilityPanel(h) {
     const low = g.low_side || {};
     const side = g.side || {};
     const fmt = (v, n = 2) => typeof v === 'number' ? v.toFixed(n) : '—';
+    const limits = g.directional_limits;
+    const directions = limits ? ['左', '右'].map(key => key + '坡 ' + fmt(limits[key].ak_deg, 4) + '°').join('，') + '。' + esc(g.slope_direction_basis) : '';
     const psiActual = typeof a.psi_deg === 'number' ? `${a.psi_deg.toFixed(3)}°` : (a.state || '未求得');
     const loaded = (low.loaded_circuits || []).map((x) => `${esc(x.group)} ${fmt(x.force_kN, 1)} kN（${(x.share * 100).toFixed(1)}%）`).join('、');
     const cal = (g.calibration && g.calibration.notes || []).join('；');
@@ -3093,9 +3645,10 @@ function hydraulicStabilityPanel(h) {
    <div class="metric">给定横坡下实际 ψ实际<strong>${psiActual}</strong></div>
    <div class="metric">实际车板倾角（不含β0）<strong>${typeof a.deck_tilt_deg === 'number' ? a.deck_tilt_deg.toFixed(3) + '°' : '—'}</strong></div>
    <div class="metric">β1 / β2<strong>${fmt(g.beta1_deg)}° / ${fmt(g.beta2_deg)}°</strong></div>
-   <div class="metric">β0 装载误差角<strong>${fmt(g.beta0_deg)}°</strong></div>
+   <div class="metric">实际 β0 装载误差角<strong>${fmt(a.beta0_deg)}°</strong></div>
   </div>
-  <p class="axle-load-note">等效左右受力点：左 ${esc(JSON.stringify(side.left_point_m || []))} m（${fmt(side.left_count, 0)} 架），右 ${esc(JSON.stringify(side.right_point_m || []))} m（${fmt(side.right_count, 0)} 架），等效 b=${fmt(side.b_eff_mm, 1)} mm；${esc(g.slope_direction_basis || '')}</p>
+  <p class="axle-load-note">${directions}</p>
+  <p class="axle-load-note">等效左右受力点：左 ${esc(JSON.stringify(side.left_point_m || []))} m（${fmt(side.left_count, 0)} 架），右 ${esc(JSON.stringify(side.right_point_m || []))} m（${fmt(side.right_count, 0)} 架），等效 b=${fmt(side.b_eff_mm, 1)} mm</p>
   ${g.triangle_points_m ? `<p class="axle-load-note">回路合力点 / 支承三角形：${Object.entries(g.triangle_points_m).map(([k, p]) => `${esc(k)}(${Number(p[0]).toFixed(3)}, ${Number(p[1]).toFixed(3)}) m`).join('；')}</p>` : ''}
   <p class="axle-load-note">几何低侧：${esc(low.slope_low_side || '—')}；实际重载侧：${esc(low.acting_low_side || '—')}；承载最大回路：${esc(low.heaviest_circuit || '—')}${loaded ? `；反力排序：${loaded}` : ''}</p>
   <p class="axle-load-note">${esc(low.rule || '')}</p>
@@ -3130,7 +3683,7 @@ function showHydraulicResult(r) {
   ${(groups.length === 4 || groups.length === 6) ? fourCircuitInputs(h.circuits) : `<div class="support-table"><table><caption>单回路失压静态筛查</caption><thead><tr><th scope="col">失压回路</th><th scope="col">投影距剩余支承线段 / mm</th></tr></thead><tbody>${Object.entries(h.loss_distance_m).map(([key, v]) => `<tr><th scope="row">${esc(key)}</th><td>${(v * 1000).toFixed(1)}</td></tr>`).join('')}</tbody></table></div>`}</div>
   ${(groups.length === 4 || groups.length === 6) ? fourCircuitFailure(h.failure_cases, groups) : ''}
   ${collapseSummary(h)}
-  <div class="warnings"><strong>计算范围</strong><ul>${result.warnings.map((message) => `<li>${esc(professionalText(message))}</li>`).join('')}</ul></div>
+  <div class="warnings"><strong>计算范围</strong><ul>${editor.result.warnings.map((message) => `<li>${esc(professionalText(message))}</li>`).join('')}</ul></div>
   ${beamOverview(r.structural)}
   <div class="export-actions"><button class="text-button" id="export-result">导出计算数据 ↓</button><button class="text-button" data-export="report">导出计算报告 ↓</button></div><p id="export-message" aria-live="polite"></p>`;
     $('#export-result').onclick = saveCalculationData;
@@ -3388,9 +3941,9 @@ function exportPath(kind, circuit = '', section = 0) {
     return '/api/export/' + kind + (query.size ? `?${query}` : '');
 }
 async function exportFile(button, circuit = '') {
-    if (!resultModel || !button.dataset.export)
+    if (!editor.resultModel || !button.dataset.export)
         return;
-    const kind = button.dataset.export, snapshot = structuredClone(resultModel), current = revision;
+    const kind = button.dataset.export, snapshot = structuredClone(editor.resultModel), current = editor.revision;
     const message = button.closest('[data-export-scope]')?.querySelector('[data-export-status]') ?? $('#export-message');
     const isCad = kind.endsWith('_dxf');
     const namedFiles = { report: '计算报告.docx', route_csv: '路段工况明细.csv', beam_csv: '纵梁截面明细.csv', settled_csv: '失压静载明细.csv', axle_csv: '逐轴与逐悬架静载.csv', review_zip: '复核资料.zip' };
@@ -3398,24 +3951,24 @@ async function exportFile(button, circuit = '') {
     button.disabled = true;
     message.textContent = kind === 'review_zip' ? '正在汇集报告与图纸…' : '正在生成文件…';
     try {
-        const response = await fetch(exportPath(kind, circuit), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot) });
+        const response = await WorkbenchApi.post(exportPath(kind, circuit), snapshot);
         if (!response.ok) {
             const data = await response.json();
             throw Error(String(data.error || '导出失败').includes('导出需要安装') ? '缺少出图组件，请参阅使用手册。' : friendlyError(data.error || '导出失败'));
         }
         const blob = await response.blob();
-        if (current !== revision)
+        if (current !== editor.revision)
             return;
         const status = await saveExport(blob, projectFileStem(snapshot) + (circuit ? `-${circuit}回路` : '') + '-' + filename);
-        if (current === revision)
+        if (current === editor.revision)
             message.textContent = status;
     }
     catch (error) {
-        if (current === revision)
+        if (current === editor.revision)
             message.textContent = '导出失败：' + error.message;
     }
     finally {
-        if (kind !== 'review_zip' || current === revision)
+        if (kind !== 'review_zip' || current === editor.revision)
             button.disabled = false;
     }
 }
@@ -3445,18 +3998,18 @@ async function savePreview(control, url, filename) {
     if (control.getAttribute('aria-disabled') === 'true')
         return;
     const message = control.closest('[data-export-scope]')?.querySelector('[data-export-status]');
-    const current = revision;
+    const current = editor.revision;
     control.setAttribute('aria-disabled', 'true');
     try {
         const response = await fetch(url);
         if (!response.ok)
             throw Error('请重新打开图纸预览。');
         const status = await saveExport(await response.blob(), filename);
-        if (current === revision)
+        if (current === editor.revision)
             message.textContent = status;
     }
     catch (error) {
-        if (current === revision)
+        if (current === editor.revision)
             message.textContent = '导出失败：' + error.message;
     }
     finally {
@@ -3474,21 +4027,21 @@ function linkPreview(link, url, filename) {
     };
 }
 async function saveCalculationData(event) {
-    if (!resultModel)
+    if (!editor.resultModel)
         return;
-    const current = revision;
+    const current = editor.revision;
     const button = event.currentTarget;
     const message = $('#export-message');
-    const { drawing_catalog: _drawingCatalog, ...data } = result;
+    const { drawing_catalog: _drawingCatalog, ...data } = editor.result;
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     button.disabled = true;
     try {
-        const status = await saveExport(blob, projectFileStem(resultModel) + '-计算结果.json');
-        if (current === revision)
+        const status = await saveExport(blob, projectFileStem(editor.resultModel) + '-计算结果.json');
+        if (current === editor.revision)
             message.textContent = status;
     }
     catch (error) {
-        if (current === revision)
+        if (current === editor.revision)
             message.textContent = '导出失败：' + error.message;
     }
     finally {
@@ -3576,13 +4129,13 @@ function renderEngineering(snapshot, current, structural) {
         const cad = card.querySelector('[data-beam-dxf]');
         cad.onclick = () => exportFile(cad);
         try {
-            const response = await fetch('/api/export/' + kind, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot) });
+            const response = await WorkbenchApi.post('/api/export/' + kind, snapshot);
             if (!response.ok) {
                 const data = await response.json();
                 throw Error(data.error || '生成失败');
             }
             const blob = await response.blob();
-            if (current !== revision)
+            if (current !== editor.revision)
                 return;
             const url = URL.createObjectURL(blob);
             engineeringUrls.push(url);
@@ -3607,24 +4160,22 @@ function renderEngineering(snapshot, current, structural) {
             preview.disabled = false;
         }
         catch (e) {
-            if (current === revision)
+            if (current === editor.revision)
                 message.textContent = '生成失败：' + friendlyError(e.message);
         }
     });
 }
 function drawingSpec(kind) {
-    return result?.drawing_catalog?.find(entry => entry.kind === kind);
+    return editor.result?.drawing_catalog?.find(entry => entry.kind === kind);
 }
 let drawingKind = 'support', drawingCircuit = '', drawingSection = 0;
-let drawingUrls = {}, drawingToken = 0;
 const drawingCircuitSelect = document.querySelector('#drawing-circuit');
 const drawingRouteSelect = document.querySelector('#drawing-route');
-const displayedDrawings = new Map();
 const drawingImage = document.querySelector('#drawing-image');
 const drawingPng = document.querySelector('#drawing-png');
 const retryDrawing = document.querySelector('#retry-drawing');
 function drawingGroups(kind) {
-    const hydraulic = result?.results.hydraulic;
+    const hydraulic = editor.result?.results.hydraulic;
     if (!hydraulic)
         return [];
     if (kind === 'failure')
@@ -3640,10 +4191,7 @@ function clearDrawings() {
     openedResultPanels.clear();
     clearComparison();
     clearEngineering();
-    drawingToken++;
-    Object.values(drawingUrls).forEach(url => URL.revokeObjectURL(url));
-    drawingUrls = {};
-    displayedDrawings.clear();
+    drawingCache.clear();
     drawingCircuit = '';
     drawingSection = 0;
     drawingImage.removeAttribute('src');
@@ -3653,19 +4201,11 @@ function clearDrawings() {
     $('#process-content').replaceChildren();
     $('#drawing-export-status').textContent = '';
 }
-function renderProcess(steps) {
-    const groups = {};
-    for (const step of steps) {
-        const name = step.block || '其他';
-        (groups[name] || (groups[name] = [])).push(step);
-    }
-    $('#process-content').innerHTML = Object.entries(groups).map(([name, items], i) => `<details class="process-group" ${i === 0 ? 'open' : ''}><summary>${esc(professionalText(name))} <span>（${items.length} 项）</span></summary><div class="process-list">${items.map(s => `<div class="process-step"><strong>${esc(professionalText(plainTitle(s.title)))}</strong>${s.formula ? `<div class="process-row"><span>计算公式</span><span>${esc(professionalText(s.formula))}</span></div>` : ''}${s.substituted ? `<div class="process-row"><span>数值代入</span><span>${esc(professionalText(s.substituted))}</span></div>` : ''}${s.value !== null ? `<div class="process-row value"><span>计算结果</span><span>${esc(s.value)} ${esc(s.unit)}</span></div>` : ''}${s.note ? `<div class="process-row"><span>说明</span><span>${esc(professionalText(s.note))}</span></div>` : ''}</div>`).join('')}</div></details>`).join('');
-}
 function resetView() { drawingScale = 1; drawingX = 0; drawingY = 0; applyView(); }
 function applyView() { $('#drawing-image').style.transform = `translate(${drawingX}px,${drawingY}px) scale(${drawingScale})`; }
 function setZoom(factor) { drawingScale = Math.max(.5, Math.min(5, drawingScale * factor)); applyView(); }
 async function requestDrawing(kind, circuit, section, snapshot) {
-    const response = await fetch(exportPath(kind, circuit, section), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot) });
+    const response = await WorkbenchApi.post(exportPath(kind, circuit, section), snapshot);
     if (!response.ok) {
         const { error } = await response.json();
         throw Error(String(error || '生成失败').includes('导出需要安装') ? '缺少绘图组件，请参阅使用手册。' : friendlyError(error || '生成失败'));
@@ -3684,7 +4224,7 @@ async function showDrawing(kind, snapshot, token, selection = { circuit: drawing
         return;
     }
     const groups = drawingGroups(kind);
-    const h = result?.results.hydraulic;
+    const h = editor.result?.results.hydraulic;
     const routeSections = kind === 'route_forces' ? h?.route_sections?.sections ?? [] : [];
     drawingKind = kind;
     drawingCircuit = groups.includes(selection.circuit ?? '') ? selection.circuit : '';
@@ -3718,34 +4258,28 @@ async function showDrawing(kind, snapshot, token, selection = { circuit: drawing
     drawingImage.alt = (selectedCircuit ? `${selectedCircuit} 回路 · ` : '') + $('#drawing-title').textContent;
     drawingPng.disabled = true;
     retryDrawing.hidden = true;
-    if (drawingUrls[key]) {
-        displayDrawing(drawingUrls[key]);
+    const cached = drawingCache.get(key);
+    if (cached) {
+        displayDrawing(cached);
         return;
     }
     $('#drawing-message').textContent = '正在生成图纸…';
-    const pending = displayedDrawings.get(key) ?? requestDrawing(kind, selectedCircuit, selectedSection, snapshot);
-    displayedDrawings.set(key, pending);
     try {
-        const blob = await pending;
-        if (token !== drawingToken)
+        const url = await drawingCache.load(key, token, () => requestDrawing(kind, selectedCircuit, selectedSection, snapshot));
+        if (!url || token !== drawingCache.token)
             return;
-        const url = drawingUrls[key] ?? (drawingUrls[key] = URL.createObjectURL(blob));
         if (drawingKey(drawingKind, drawingCircuit, drawingSection) === key)
             displayDrawing(url);
     }
     catch (error) {
-        if (token === drawingToken && drawingKey(drawingKind, drawingCircuit, drawingSection) === key) {
+        if (token === drawingCache.token && drawingKey(drawingKind, drawingCircuit, drawingSection) === key) {
             $('#drawing-message').textContent = '图纸生成失败：' + error.message;
             retryDrawing.hidden = false;
         }
     }
-    finally {
-        if (displayedDrawings.get(key) === pending)
-            displayedDrawings.delete(key);
-    }
 }
 function prepareDrawings() {
-    const loss = result.results.hydraulic;
+    const loss = editor.result.results.hydraulic;
     $('[data-drawing="route_forces"]').hidden = !loss?.road_loads && !loss?.route_sections?.sections?.length;
     $('[data-drawing="collapse"]').hidden = !loss?.collapse.length;
     $('[data-drawing="failure"]').hidden = !loss?.failure_cases.length;
@@ -3756,24 +4290,24 @@ function prepareDrawings() {
             button.textContent = spec.label;
     });
 }
-document.querySelectorAll('[data-drawing]').forEach(b => b.onclick = () => { if (resultModel)
-    showDrawing(b.dataset.drawing, resultModel, drawingToken); });
+document.querySelectorAll('[data-drawing]').forEach(b => b.onclick = () => { if (editor.resultModel)
+    showDrawing(b.dataset.drawing, editor.resultModel, drawingCache.token); });
 $('#zoom-in').onclick = () => setZoom(1.25);
 $('#zoom-out').onclick = () => setZoom(.8);
 $('#zoom-reset').onclick = resetView;
-drawingCircuitSelect.onchange = () => { if (resultModel)
-    showDrawing(drawingKind, resultModel, drawingToken, { circuit: drawingCircuitSelect.value }); };
-drawingRouteSelect.onchange = () => { if (resultModel)
-    showDrawing('route_forces', resultModel, drawingToken, { section: Number(drawingRouteSelect.value) }); };
-retryDrawing.onclick = () => { if (resultModel)
-    void showDrawing(drawingKind, resultModel, drawingToken); };
+drawingCircuitSelect.onchange = () => { if (editor.resultModel)
+    showDrawing(drawingKind, editor.resultModel, drawingCache.token, { circuit: drawingCircuitSelect.value }); };
+drawingRouteSelect.onchange = () => { if (editor.resultModel)
+    showDrawing('route_forces', editor.resultModel, drawingCache.token, { section: Number(drawingRouteSelect.value) }); };
+retryDrawing.onclick = () => { if (editor.resultModel)
+    void showDrawing(drawingKind, editor.resultModel, drawingCache.token); };
 drawingPng.onclick = () => {
-    const url = drawingUrls[drawingKey(drawingKind, drawingCircuit, drawingSection)];
-    if (!resultModel || !url)
+    const url = drawingCache.get(drawingKey(drawingKind, drawingCircuit, drawingSection));
+    if (!editor.resultModel || !url)
         return;
     const circuit = drawingCircuit ? `-${drawingCircuit}回路` : '';
     const title = drawingSection ? routeFigureName(drawingSection) : drawingFileName(drawingKind);
-    void savePreview(drawingPng, url, `${projectFileStem(resultModel)}${circuit}-${title}.png`);
+    void savePreview(drawingPng, url, `${projectFileStem(editor.resultModel)}${circuit}-${title}.png`);
 };
 $('#drawing-export').onclick = () => {
     const button = $('#drawing-export');
@@ -3795,8 +4329,6 @@ viewport.addEventListener('pointermove', (e) => { if (dragging) {
 function endDrag() { dragging = false; viewport.classList.remove('dragging'); }
 viewport.addEventListener('pointerup', endDrag);
 viewport.addEventListener('pointercancel', endDrag);
-$('#back-input').onclick = () => { $('#results-page').hidden = true; $('#input-page').hidden = false; document.body.classList.remove('results-mode'); window.scrollTo(0, 0); };
-$('#calculate').onclick = run;
 const practiceDialog = document.querySelector('#practice-dialog');
 let practiceIndex = 0, practiceError = '';
 function trainingModel(input) {
@@ -3834,13 +4366,13 @@ function lessonValues(lesson, calculated) {
     return `<table class="practice-values"><thead><tr><th scope="col">指标</th><th scope="col">原案例</th>${calculated ? '<th scope="col">本次计算</th>' : ''}</tr></thead><tbody>${rows}</tbody></table>`;
 }
 function renderPracticeNotice() {
-    const active = trainingModel(model), example = currentPractice(model);
+    const active = trainingModel(editor.model), example = currentPractice(editor.model);
     $('#practice-notice').hidden = !active;
-    $('#practice-notice-title').textContent = example ? exampleTitle(example) : String(model.case_name || '练习模型');
+    $('#practice-notice-title').textContent = example ? exampleTitle(example) : String(editor.model.case_name || '练习模型');
     $('#practice-input-help').hidden = !example;
 }
 function renderPracticeResult(calculated) {
-    const active = trainingModel(resultModel), lesson = currentPractice(resultModel)?.lesson;
+    const active = trainingModel(editor.resultModel), lesson = currentPractice(editor.resultModel)?.lesson;
     $('#practice-result').open = false;
     $('#practice-result').hidden = !active;
     $('#practice-result-help').hidden = !lesson;
@@ -3887,9 +4419,9 @@ function renderPractice() {
     renderPracticeDetail();
 }
 function openPractice() {
-    if (projectBusy || practiceDialog.open)
+    if (editor.projectBusy || practiceDialog.open)
         return;
-    const selected = examples.findIndex(example => example.name === model.training_case);
+    const selected = examples.findIndex(example => example.name === editor.model.training_case);
     if (selected >= 0)
         practiceIndex = selected;
     renderPractice();
@@ -3910,16 +4442,38 @@ $('#practice-load').onclick = () => projectAction(async () => {
     const item = examples[practiceIndex];
     if (!item || !practiceDialog.open)
         return;
+    const input = prepareProject({ ...structuredClone(item.model), training_case: item.name });
     practiceDialog.close();
     if (!await confirmProjectChange('载入练习')) {
         practiceDialog.showModal();
         $('#practice-load').focus();
         return;
     }
-    await desktopProjects()?.clear_project();
-    displayProject({ ...structuredClone(item.model), training_case: item.name }, null);
+    await installCopy(input);
     $('#field-case_name')?.focus();
 });
+function loadExamples() {
+    fetch('/api/examples').then(async (response) => {
+        const data = await response.json();
+        if (!response.ok || !Array.isArray(data) || !data.length)
+            throw Error(data.error || '未找到练习案例，请检查项目文件是否齐全。');
+        examples = data;
+        comparisonExample.append(...examples.map(example => {
+            const state = example.lesson?.preview?.state;
+            return new Option((example.lesson?.title || example.name) + (state ? ' · 预期' + state : ''), example.name);
+        }));
+        comparisonExample.hidden = false;
+        renderPracticeNotice();
+        if (practiceDialog.open)
+            renderPractice();
+        if (editor.resultModel && editor.result?.results && !$('#results-page').hidden)
+            renderPracticeResult(editor.result.results);
+    }).catch(error => {
+        practiceError = error instanceof TypeError ? '无法读取练习案例。' : String(error.message);
+        if (practiceDialog.open)
+            renderPractice();
+    });
+}
 const basisDocs = (window.STABILITY_DOCS || []);
 let basisIndex = 0;
 let lastModalFocus = null;
@@ -4036,30 +4590,11 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') {
     closeBasis();
     closeMenu();
 } });
-let checkTimer;
-let checkRequest = 0;
-model = normalizeModel(blankModel());
+$('#back-input').onclick = () => { $('#results-page').hidden = true; $('#input-page').hidden = false; document.body.classList.remove('results-mode'); window.scrollTo(0, 0); };
+$('#calculate').onclick = run;
+editor.replaceModel(normalizeModel(blankModel()));
 render();
-fetch('/api/examples').then(async (response) => {
-    const data = await response.json();
-    if (!response.ok || !Array.isArray(data) || !data.length)
-        throw Error(data.error || '未找到练习案例，请检查项目文件是否齐全。');
-    examples = data;
-    comparisonExample.append(...examples.map(example => {
-        const state = example.lesson?.preview?.state;
-        return new Option((example.lesson?.title || example.name) + (state ? ' · 预期' + state : ''), example.name);
-    }));
-    comparisonExample.hidden = false;
-    renderPracticeNotice();
-    if (practiceDialog.open)
-        renderPractice();
-    if (resultModel && result?.results && !$('#results-page').hidden)
-        renderPracticeResult(result.results);
-}).catch(error => {
-    practiceError = error instanceof TypeError ? '无法读取练习案例。' : String(error.message);
-    if (practiceDialog.open)
-        renderPractice();
-});
+loadExamples();
 // The same assessment rows are used by Word and the comparison service.
 function assessmentStyle(state) {
     return state === '不满足' ? 'fail' : state === '待核' ? 'warn' : state === '满足' ? 'ok' : 'off';
@@ -4102,18 +4637,18 @@ function scheduleCheck() {
             box.className = state;
             box.textContent = text;
         };
-        if (!changed)
+        if (!editor.changed)
             return;
         const issues = fields.flatMap(group => missingOf(group));
-        const error = issues.find(f => String(model[f[0]] ?? '').trim() !== '');
+        const error = issues.find(f => String(editor.model[f[0]] ?? '').trim() !== '');
         if (error) {
             message(error[1] + ' · ' + fieldProblem(error), 'warn');
             return;
         }
-        if (!explicitLayout() && !model.manual) {
+        if (!explicitLayout() && !editor.model.manual) {
             const [n, n1, n2, pitch, x] = ['n', 'n1', 'n2', 'a_m', 'xg_mm'].map(enteredNumber);
-            if (model.mode && n1 + n2 === n && n1 > 0 && n2 > 0 && pitch > 0 && Number.isFinite(x)) {
-                const sign = model.mode === '三点·一点在前两点在后' ? 1 : -1;
+            if (editor.model.mode && n1 + n2 === n && n1 > 0 && n2 > 0 && pitch > 0 && Number.isFinite(x)) {
+                const sign = editor.model.mode === '三点·一点在前两点在后' ? 1 : -1;
                 const limits = [sign * n2 * pitch * 500, -sign * n1 * pitch * 500].sort((a, b) => a - b);
                 if (x <= limits[0] || x >= limits[1]) {
                     message(`重心投影不在支承内部 · 纵向偏移应在 ${limits[0]} 与 ${limits[1]} mm 之间`, 'fail');
@@ -4126,7 +4661,7 @@ function scheduleCheck() {
             return;
         }
         try {
-            const reply = await fetch('/api/calculate-presentation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(calculationInput()) });
+            const reply = await WorkbenchApi.post('/api/calculate-presentation', calculationInput());
             const data = await reply.json();
             if (!reply.ok) {
                 message(friendlyError(data.error), 'fail');
@@ -4190,7 +4725,7 @@ async function refreshLibrary() {
     renderLibrary();
 }
 function openLibrary(kind) {
-    if (projectBusy || libraryBusy || libraryDialog.open)
+    if (editor.projectBusy || libraryBusy || libraryDialog.open)
         return;
     const vehicle = kind === 'vehicle';
     libraryKind = kind;
@@ -4198,7 +4733,7 @@ function openLibrary(kind) {
     $('#library-vehicle-filter').hidden = !vehicle;
     $('#library-title').textContent = vehicle ? '车辆参数库' : '工程版本';
     $('#library-note').textContent = vehicle ? '旧库车型只供参考。请用已核过的轴数、整车质量和标定数据另存实车配置。套用不改变本工程的货物、重心或路线。' : '各版本独立保存在本机。打开版本会创建副本，原文件保持不变。';
-    $('#library-name').value = vehicle ? String(model.vehicle_name || '') : String(model.case_name || '');
+    $('#library-name').value = vehicle ? String(editor.model.vehicle_name || '') : String(editor.model.case_name || '');
     $('#library-label').textContent = vehicle ? '车型与配置名称' : '工程版本名称';
     $('#library-query').value = '';
     $('#library-confirm').hidden = true;
@@ -4247,8 +4782,8 @@ function confirmLibrary(question, detail, apply) {
 $('#library-cancel').onclick = () => { $('#library-confirm').hidden = true; };
 function previewVehicle(title, source, training, category = 'project_file') {
     // The library whitelist is authoritative. Applying a profile never copies project data.
-    const before = revision, previousPage = overviewMode ? 0 : page;
-    const candidate = { ...model };
+    const before = editor.revision, previousPage = overviewMode ? 0 : page;
+    const candidate = { ...editor.model };
     for (const key of libraryKeys) {
         delete candidate[key];
         if (Object.prototype.hasOwnProperty.call(source, key))
@@ -4258,7 +4793,7 @@ function previewVehicle(title, source, training, category = 'project_file') {
         candidate.vehicle_name = title.slice(0, 160);
     candidate.vehicle_reference_kind = category;
     candidate.vehicle_reference_training = training;
-    const next = normalizeModel(candidate);
+    const next = prepareProject(candidate);
     const format = (value) => {
         if (value === undefined || value === null || String(value).trim() === '')
             return '未填';
@@ -4267,8 +4802,8 @@ function previewVehicle(title, source, training, category = 'project_file') {
         const text = typeof value === 'object' ? JSON.stringify(value) : String(value);
         return text.length > 145 ? text.slice(0, 144) + '…' : text;
     };
-    const changes = libraryKeys.filter(k => JSON.stringify(model[k]) !== JSON.stringify(next[k]))
-        .map(key => `${fieldNames[key] || key}　${format(model[key])} → ${format(next[key])}`);
+    const changes = libraryKeys.filter(k => JSON.stringify(editor.model[k]) !== JSON.stringify(next[k]))
+        .map(key => `${fieldNames[key] || key}　${format(editor.model[key])} → ${format(next[key])}`);
     const missing = ['n', 'm2_t', 'a_m', 'd_m', 'H2_m', 'H0_m'].filter(key => format(next[key]) === '未填');
     const notes = [
         category === 'legacy_reference' ? '旧库只供参考。没有记录的轴数、整车质量等不会从当前车辆继承。' : '只替换车辆参数，不改货物、重心、路线，也不改库里任何已保存的记录。',
@@ -4279,20 +4814,18 @@ function previewVehicle(title, source, training, category = 'project_file') {
         changes.join('\n') || '车辆参数相同。'
     ];
     confirmLibrary('套用车型「' + title + '」并替换当前车辆配置？', notes.filter(Boolean).join('\n'), async () => {
-        if (before !== revision) {
+        if (before !== editor.revision) {
             libraryStatus('当前参数已改变，请重新预览后再套用。');
             return;
         }
-        model = next;
-        axleCountPending = false;
+        editor.replaceModel(next, editor.projectLocation, true);
         page = availablePages().includes(previousPage) ? previousPage : 2;
         overviewMode = false;
         $('#toggle-view').textContent = '分组总览';
         invalidKeys.clear();
-        navigationId++;
         libraryDialog.close();
         $('#back-input').click();
-        invalidate();
+        refreshModelView();
         render();
         paintProjectState('已套用 ' + title + ' · 未保存');
     });
@@ -4321,14 +4854,12 @@ $('#library-list').onclick = event => libraryWork(async () => {
         });
     }
     else if (item.kind === 'project') {
-        const input = checkOpenedProject(item.model);
+        const input = prepareProject(item.model);
         libraryDialog.close();
         await projectAction(async () => {
             if (!await confirmProjectChange('打开工程版本'))
                 return;
-            await libraryApi().clear_project();
-            displayProject(input, null);
-            invalidate();
+            await installCopy(input, true);
             paintProjectState('版本副本 · 未保存');
         });
     }
@@ -4348,14 +4879,14 @@ async function measurementAction(action, file) {
     const panel = $('#result .measure');
     const status = $('#measure-status');
     const save = $('[data-measure=save]');
-    if (!panel || !resultModel || panel.hasAttribute('aria-busy'))
+    if (!panel || !editor.resultModel || panel.hasAttribute('aria-busy'))
         return;
     if (action === 'open') {
         $('#measured-file').click();
         return;
     }
     panel.setAttribute('aria-busy', 'true');
-    const current = resultModel;
+    const current = editor.resultModel;
     try {
         const stem = projectFileStem(current);
         if (action === 'save') {
@@ -4371,9 +4902,9 @@ async function measurementAction(action, file) {
             $('#measure-table').replaceChildren();
             request.table = await file.text();
         }
-        const reply = await fetch('/api/measure', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) });
+        const reply = await WorkbenchApi.post('/api/measure', request);
         const data = await reply.json();
-        if (!panel.isConnected || resultModel !== current)
+        if (!panel.isConnected || editor.resultModel !== current)
             return;
         if (!reply.ok)
             throw Error(data.error || '实测对照失败');

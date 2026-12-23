@@ -12,7 +12,7 @@ from app.drawing_catalog import (
     ARCHIVE_OPTIONAL_DRAWINGS, BASE_DRAWINGS, DRAWINGS_BY_KIND, ROAD_DRAWING, archive_member,
 )
 from app.paths import resource_root
-from app.project_file import MODEL_FORMAT, MODEL_VERSION, check_project
+from app.project_file import MODEL_FORMAT, MODEL_VERSION, check_editable_project
 from app.rendering.axle_csv import AXLE_FILENAME
 from app.rendering.beam_csv import SECTION_FILENAME
 from app.rendering.settled_trace import SETTLED_FILENAME, settled_cases
@@ -139,7 +139,7 @@ def verify_review_archive(path):
               'same_engine':manifest['engine_sha256']==_engine_digest(),
               'replay':'unavailable','differences':[],'reason':'','model':None}
     try:
-        check_project(model)
+        check_editable_project(model)
         if model.get('format')!=MODEL_FORMAT:
             raise ValueError('包内缺少有效的稳行模型')
     except ValueError as error:
@@ -153,6 +153,8 @@ def verify_review_archive(path):
         # Compare JSON representations so ordered coordinate tuples from the solver match archived arrays.
         differences = [label for key, label in sections.items() if
                        json.dumps(recalculated[key], sort_keys=True) != json.dumps(archived.get(key), sort_keys=True)]
+        if 'calculation_basis' in manifest and manifest['calculation_basis'] != recalculated['results']['calculation_basis']:
+            differences.append('计算版本与参数来源')
         if manifest.get('project') != params['case']:
             differences.append('项目资料')
         output.update(replay='different' if differences else 'match', differences=differences)
@@ -201,6 +203,7 @@ def export_review_archive(model, params, out, render):
         'project': params['case'],
         'exported_at_utc': datetime.now(timezone.utc).isoformat(timespec='seconds'),
         'engine_sha256': _engine_digest(),
+        'calculation_basis': out['results']['calculation_basis'],
         'files': {name: {'bytes': len(data), 'sha256': sha256(data).hexdigest()} for name, data in files.items()},
     }
     result = BytesIO()

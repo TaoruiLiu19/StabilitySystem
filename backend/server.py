@@ -1,9 +1,11 @@
 """Local HTTP interface. Binds to loopback only and serves the standalone client."""
 import json
 import mimetypes
+import unicodedata
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+from config import K1
 from app.comparison import compare_models
 from app.paths import resource_root
 from app.route_table import parse_route_table, route_table_template
@@ -16,6 +18,10 @@ FRONTEND = ROOT / 'frontend'
 EXAMPLE_DIR = ROOT / 'examples'
 EXAMPLES = sorted(EXAMPLE_DIR.glob('*.stab_model'))
 MAX_REQUEST_BYTES = 100000
+# Unicode decimal digits are contiguous runs of 0..9. Share the runtime's
+# repertoire with WebView2, whose Unicode version can differ from Python's.
+DECIMAL_ZEROS = ','.join(str(i) for i in range(128, 0x110000)
+                         if unicodedata.decimal(chr(i), None) == 0).encode('ascii')
 
 class Handler(BaseHTTPRequestHandler):
     def send_data(self, code, data, content_type):
@@ -62,7 +68,11 @@ class Handler(BaseHTTPRequestHandler):
         if path not in files:
             self.send_error(404); return
         file = FRONTEND / files[path]
-        self.send_data(200, file.read_bytes(), (mimetypes.guess_type(file.name)[0] or 'text/plain') + '; charset=utf-8')
+        data = file.read_bytes()
+        if path == '/':
+            data = data.replace(b'__K1__', f'{K1:g}'.encode('ascii'))
+            data = data.replace(b'__DECIMAL_ZEROS__', DECIMAL_ZEROS)
+        self.send_data(200, data, (mimetypes.guess_type(file.name)[0] or 'text/plain') + '; charset=utf-8')
 
     def do_POST(self):
         from app.core.beam import convert_support_coordinates
@@ -73,7 +83,7 @@ class Handler(BaseHTTPRequestHandler):
                         '/api/calculate-presentation': calculate_with_presentation, '/api/layout-preview': preview_hydraulic_layout,
                         '/api/manual-layout-check': check_manual_layout, '/api/beam-input-check': check_beam_input,
                         '/api/beam-support-conversion': convert_support_coordinates, '/api/compare': compare_models}
-        allowed = calculations.keys() | {'/api/route-table'} | {f'/api/export/{kind}' for kind in EXPORT_KINDS}
+        allowed = calculations.keys() | {'/api/route-table','/api/read-project'} | {f'/api/export/{kind}' for kind in EXPORT_KINDS}
         if target.path not in allowed:
             self.send_error(404); return
         host = self.headers.get('Host', '')
@@ -92,6 +102,14 @@ class Handler(BaseHTTPRequestHandler):
                 return
             limit = 2*MAX_REQUEST_BYTES+80 if target.path in ('/api/compare','/api/measure') else MAX_REQUEST_BYTES
             if not 0 < length <= limit: raise ValueError('请求大小无效')
+            if target.path == '/api/read-project':
+                from app.project_file import editor_model, decode_project
+                if target.query:
+                    raise ValueError('模型导入地址无效')
+                opened = decode_project(self.rfile.read(length))
+                opened = editor_model(opened)
+                self.json_response(200, opened)
+                return
             model = json.loads(self.rfile.read(length))
             if not isinstance(model, dict): raise ValueError('模型必须是 JSON 对象')
             query = parse_qs(target.query, keep_blank_values=True, strict_parsing=True) if target.query else {}

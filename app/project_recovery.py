@@ -1,13 +1,14 @@
 """Local recovery copies for interrupted desktop editing sessions."""
 from datetime import datetime, timezone
 import errno
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import re
 from uuid import uuid4
 
-from .project_file import check_project, staged_file
+from .project_file import check_coefficient, check_editable_project, editor_model, staged_file
 
 
 def recovery_folder():
@@ -69,7 +70,7 @@ class ProjectRecovery:
                 self._remove_lock_file(self._key)
 
     def checkpoint(self, model, page, source_name):
-        check_project(model)
+        check_editable_project(model)
         if type(page) is not int or page<0 or not isinstance(source_name,str):
             raise ValueError('工程草稿记录无效')
         record = {'version':1, 'saved_at':datetime.now(timezone.utc).isoformat(timespec='seconds'),
@@ -82,19 +83,19 @@ class ProjectRecovery:
     def clear(self):
         self._file(self._key).unlink(missing_ok=True)
 
-    def _read(self, path):
+    def _read(self, path, raw=None):
         try:
-            record = json.loads(path.read_text(encoding='utf-8'))
+            record = json.loads((path.read_bytes() if raw is None else raw).decode('utf-8'))
             json.dumps(record,allow_nan=False)
         except (ValueError,RecursionError):
             raise ValueError('无法读取这份工程草稿') from None
         if not isinstance(record,dict) or record.get('version')!=1:
             raise ValueError('此草稿由其他版本生成，请用对应版本打开')
-        check_project(record.get('model'))
+        record['model'] = editor_model(record.get('model'))
         page, source = record.get('page'), record.get('source_name')
         try:
-            saved_at = datetime.fromisoformat(record.get('saved_at'))
-        except (TypeError,ValueError):
+            saved_at = datetime.fromisoformat(record['saved_at'])
+        except (KeyError,TypeError,ValueError):
             raise ValueError('工程草稿记录不完整') from None
         if type(page) is not int or page<0 or not isinstance(source,str) or not saved_at.tzinfo:
             raise ValueError('工程草稿记录不完整')
@@ -120,15 +121,27 @@ class ProjectRecovery:
                 continue
         return sorted(entries,key=lambda item:item.get('saved_at',''),reverse=True)
 
-    def restore(self, key):
+    def preview(self, key, digest=None):
+        return self._load(key, claim=False, digest=digest)
+
+    def restore(self, key, digest=None):
+        return self._load(key, claim=True, digest=digest)
+
+    def _load(self, key, *, claim, digest=None):
         path = self._file(key)
         if key==self._key or not path.is_file():
             raise ValueError('这份草稿已处理，请刷新列表')
-        own = self._own()
         with self._lock(key):
             try:
-                record = self._read(path)
-                os.replace(path,own)
+                raw = path.read_bytes()
+                fingerprint = sha256(raw).hexdigest()
+                if digest is not None and digest != fingerprint:
+                    raise ValueError('草稿已改变，请刷新列表')
+                record = self._read(path, raw)
+                check_coefficient(record['model'])
+                if not claim:
+                    return dict(record, digest=fingerprint)
+                os.replace(path, self._own())
             except FileNotFoundError:
                 raise ValueError('这份草稿已处理，请刷新列表') from None
         self._remove_lock_file(key)

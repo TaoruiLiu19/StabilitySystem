@@ -21,6 +21,27 @@ def sample():
     return json.loads(EXAMPLES[0].read_text(encoding='utf-8-sig'))
 
 class ServiceTests(unittest.TestCase):
+    @unittest.skipUnless(all(importlib.util.find_spec(m) for m in ('docx', 'ezdxf', 'matplotlib')),
+                         'Word export dependencies not installed')
+    def test_strict_word_matches_allowable_steps_and_curve_source(self):
+        from docx import Document
+        from backend.export import render
+        path = next((ROOT/'examples').glob('例3-1*.stab_model'))
+        model = json.loads(path.read_text(encoding='utf-8-sig'))
+        model.update(beta1_mode='严格口径', tyre_curve='0:0,50:62.5')
+        del model['Kp_mm_per_kN']
+        doc = Document(io.BytesIO(render(model, 'report')))
+        cells = {row.cells[i].text: row.cells[i+1].text for table in doc.tables
+                 for row in table.rows for i in range(0,len(row.cells)-1,2)}
+        self.assertEqual(cells['轮胎斜率 Kp'], '采用实测曲线')
+        self.assertEqual(cells['允许状态轮胎角 β1'], '0.73°')
+        self.assertEqual(cells['允许状态储能器角 β2'], '0.00°')
+        self.assertEqual(cells['倾覆允许横坡 αk1'], '3.29°')
+        self.assertEqual(cells['允许横坡 αk'], '3.29°')
+        text = [p.text for p in doc.paragraphs]
+        self.assertIn('代入\tmin(3.29, 10.34)', text)
+        self.assertGreaterEqual(text.count('结果\t3.29 °'), 2)
+
     @unittest.skipUnless(importlib.util.find_spec('docx') and importlib.util.find_spec('ezdxf')
                          and importlib.util.find_spec('matplotlib'),
                          'Word export dependencies not installed')
@@ -38,6 +59,8 @@ class ServiceTests(unittest.TestCase):
         params, _ = calculate_raw(changed)
         self.assertTrue(evidence.items()<=params['case'].items())
         doc = Document(io.BytesIO(render(changed,'report')))
+        from config import SOLVER_VERSION
+        self.assertTrue(any(SOLVER_VERSION in p.text for p in doc.paragraphs))
         summary = [[cell.text for cell in row.cells] for row in doc.tables[0].rows]
         self.assertEqual(summary[1],['给定横坡','给定 +5.00%（+2.86°），允许 1.04°','不合格'])
         self.assertIn('方案 QA-03 Rev.2',[paragraph.text for paragraph in doc.paragraphs])
@@ -448,6 +471,11 @@ class HttpTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'缺少文件.*计算报告'):
                 verify_review_archive(rebuilt)
             manifest = json.loads(files['文件清单.json'])
+            self.assertEqual(manifest['calculation_basis'],
+                             json.loads(files['计算结果.json'])['results']['calculation_basis'])
+            changed = {**manifest, 'calculation_basis': {}}
+            write_archive({**files,'文件清单.json':json.dumps(changed).encode()})
+            self.assertIn('计算版本与参数来源', verify_review_archive(rebuilt)['differences'])
             manifest['engine_sha256'] = '0'*64
             write_archive({**files,'文件清单.json':json.dumps(manifest).encode()})
             checked = verify_review_archive(rebuilt)

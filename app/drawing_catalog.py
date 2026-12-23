@@ -92,3 +92,15 @@ def available_faults(hydraulic):
         'collapse': bool(collapse),
         'settled': any('support_m' in case.get('settled', {}) for case in collapse),
     }
+
+
+def report_drawings(results):
+    """Report render order. Per-section route figures keep their own indices."""
+    yield from BASE_DRAWINGS
+    hydraulic = results.get('hydraulic', {})
+    faults = available_faults(hydraulic)
+    yield from (item for item in FAULT_DRAWINGS if faults[item.kind])
+    if results.get('structural'):
+        yield from BEAM_DRAWINGS
+    if hydraulic.get('road_loads'):
+        yield ROAD_DRAWING

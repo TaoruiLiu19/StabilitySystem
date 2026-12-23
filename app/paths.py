@@ -23,7 +23,7 @@ def executable_dir():
 
 
 def resource_root():
-    """Root that holds frontend/, examples/, docs/, app/, backend/, config.py.
+    """Root that holds frontend/, examples/, docs/, app/, config.py.
 
     Source mode: the repository root.
     Frozen mode: ``<exe_dir>/resources`` (see tools/build_green.py).

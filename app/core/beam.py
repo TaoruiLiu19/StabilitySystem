@@ -1,9 +1,10 @@
 """Longitudinal cargo-load analysis with negligible transverse torsion."""
 import math
 import re
+from typing import Literal, cast, overload
 from config import g
 from .support import MODE_3P_FRONT
-from .hydraulic_layout import OFF
+from .hydraulic_layout import OFF, ThreeCircuitEquilibrium
 from .experimental_beam import RigiditySegment, solve_piecewise_beam, solve_rigid_cargo_contact
 
 
@@ -181,7 +182,107 @@ def _rigidity_segments(length, base, zones):
     return segments
 
 
+def _cargo_axles(p, w, xg, cargo_xg):
+    n, a = p['n'], p['a_m']
+    if 'hydraulic_layout' in p:
+        layout = p['hydraulic_layout']
+        eq = layout.equilibrium()
+        if layout.springs:
+            tare = p['m2_t']*g
+            combined = w+tare
+            cg_x,cg_y = p['xg_mm']/1000,p['yg_mm']/1000
+            tare_x,tare_y = (combined*cg_x-w*cargo_xg/1000)/tare,combined*cg_y/tare
+            loaded = eq.shares(cg_x,cg_y,combined)
+            empty = eq.shares(tare_x,tare_y,tare)
+            if min(loaded.values()) < -1e-9 or min(empty.values()) < -1e-9:
+                raise ValueError('车架受力计算：装货或空车重心超出四回路支承范围，请核对组合重心与货物重心')
+            reactions = {key:combined*loaded[key]-tare*empty[key] for key in loaded}
+            load_formula = '车货反力减空车反力，得到居中货物产生的反力增量，再合成轴线荷载'
+        else:
+            shares = cast(ThreeCircuitEquilibrium, eq).shares(cargo_xg/1000,0.)
+            if min(shares.values()) < -1e-9:
+                raise ValueError('货物重心超出液压回路支承范围，无法计算车架受力')
+            reactions = {group:max(0.,share)*w for group,share in shares.items()}
+            load_formula = '仅施加居中的货物荷载，按实际回路平衡后逐悬架分配，再合成轴线荷载'
+        forces = {group:force / eq.counts[group] for group,force in reactions.items()}
+        forces[OFF] = 0.
+        for i, row in enumerate(layout.grid, 1):
+            torque = math.fsum(forces[group] * y for group,y in zip(row,layout.column_y))
+            if abs(torque) > 1e-8 * w * (layout.column_y[-1] - layout.column_y[0]):
+                raise ValueError(f'车架受力计算：第 {i} 条轴线两侧货载产生净扭矩，需采用含扭转的模型')
+        axle = [math.fsum(forces[group] for group in row) for row in layout.grid]
+        load_text = '；'.join(f'{group} 回路 {force:.2f} kN' for group,force in reactions.items())
+    else:
+        n1, n2 = p['n1'], p['n2']
+        single_front = p['mode'] == MODE_3P_FRONT
+        single_indices = list(range(n1)) if single_front else list(range(n-n1, n))
+        dual_indices = [i for i in range(n) if i not in single_indices]
+        xa = sum((i+.5)*a for i in single_indices)/n1
+        xb = sum((i+.5)*a for i in dual_indices)/n2
+        ra = w*(xg-xb)/(xa-xb)
+        if ra < -1e-8 or ra > w+1e-8:
+            raise ValueError('货物重心超出液压回路支承范围，无法按当前静力模型计算')
+        ra = min(w, max(0., ra))
+        axle = [ra/n1 if i in single_indices else (w-ra)/n2 for i in range(n)]
+        load_text = f'一点组 {ra:.2f} kN；两点组合计 {w-ra:.2f} kN'
+        load_formula = '按回路力和力矩平衡，并按回路轴数分配'
+    return axle, load_text, load_formula
+
+
+def _bracket_contact(length, upward, w, xg, brackets, segments, camber, front, rear):
+    if len(brackets) == 2:
+        reactions = [w*(rear-xg)/(rear-front), w*(xg-front)/(rear-front)]
+        gaps = [0.,0.]
+    else:
+        contact = solve_rigid_cargo_contact(length, upward, w, xg, brackets, segments, camber)
+        reactions = [max(0.,v) for v in contact['bracket_forces_kN']]
+        gaps = [max(0.,v) for v in contact['clearances_m']]
+    fa, fb = reactions[0], reactions[-1]
+    supports = [{'x_m':x,'offset_mm':z*1000,'force_kN':f,'gap_mm':gap*1000}
+                for (x,z),f,gap in zip(brackets,reactions,gaps)]
+    return reactions, supports, fa, fb
+
+
+def _shear_envelope(positions, forces):
+    shear_steps = []
+    for x in positions:
+        left = math.fsum(f for pos,f in forces if pos < x)
+        right = left+math.fsum(f for pos,f in forces if pos == x)
+        shear_steps.append({'x':x,'left_kN':left,'right_kN':right})
+    shear_sections = [(s['x'],s[f'{side}_kN'],side) for s in shear_steps for side in ('left','right')]
+    shear_max = max(shear_sections,key=lambda item:item[1])
+    shear_min = min(shear_sections,key=lambda item:item[1])
+    shear = max(abs(shear_min[1]),abs(shear_max[1]))
+    return shear_steps, shear_sections, shear_max, shear_min, shear
+
+
+def _deflection_profile(beam, length, camber_mm):
+    at = beam['at']
+    candidates = beam['displacement_extrema']()
+    elastic_samples = [(x,at(x)['elastic_m']*1000) for x in candidates]
+    max_deflection = max(elastic_samples,key=lambda item:abs(item[1]))
+    profile_points = []
+    profile_extremes = []
+    if camber_mm:
+        def camber_slope(x):
+            return camber_mm / 1000 * 4 / length * (1-2*x/length)
+        profile_points = beam['displacement_extrema'](camber_slope)
+        profile_samples = [(x,at(x)['total_m']*1000) for x in profile_points]
+        profile_extremes = [_displacement_record(profile_samples, select(profile_samples,key=lambda item:item[1]))
+                            for select in (max,min)]
+    sample = sorted(set(candidates+profile_points+[length*(i/200) for i in range(1,200)]))
+    curve = []
+    for x in sample:
+        v = at(x)
+        curve.append({'x':x,'moment':v['moment_kNm'],'deflection':v['elastic_m']*1000,'loaded_profile_mm':v['total_m']*1000})
+    return elastic_samples, max_deflection, profile_extremes, curve
+
+
 def calculate_beam(p, model, log):
+    @overload
+    def number(key: str, name: str, optional: Literal[False] = False) -> float: ...
+    @overload
+    def number(key: str, name: str, optional: Literal[True]) -> float | None: ...
     def number(key, name, optional=False):
         value = model.get(key)
         if optional and (value is None or str(value).strip() == ''):
@@ -210,6 +311,10 @@ def calculate_beam(p, model, log):
     length = n*a
     # Treat decimal dimensions on the axle grid as the same station, even
     # when multiplication and decimal input differ by floating-point noise.
+    @overload
+    def snap_to_grid(position: float) -> float: ...
+    @overload
+    def snap_to_grid(position: None) -> None: ...
     def snap_to_grid(position):
         if position is None or not math.isfinite(position) or not 0 <= position <= length + 1e-10:
             return position
@@ -236,97 +341,24 @@ def calculate_beam(p, model, log):
         if any(value is not None for value in legacy):
             start, end, added = legacy
             start, end = snap_to_grid(start), snap_to_grid(end)
-            if any(value is None for value in legacy) or not 0 <= start < end <= length:
+            if start is None or end is None or added is None or not 0 <= start < end <= length:
                 raise ValueError('加强区须填写起点、终点和抗弯刚度，且全段位于车架范围内')
             zones = [(start,end,added)]
     ei = e*inertia*1e-9
     segments = _rigidity_segments(length, ei, zones)
     def camber(x):
         return camber_mm/1000 * 4*(x/length)*(1-x/length)
-    if 'hydraulic_layout' in p:
-        layout = p['hydraulic_layout']
-        eq = layout.equilibrium()
-        if layout.springs:
-            tare = p['m2_t']*g
-            combined = w+tare
-            cg_x,cg_y = p['xg_mm']/1000,p['yg_mm']/1000
-            tare_x,tare_y = (combined*cg_x-w*cargo_xg/1000)/tare,combined*cg_y/tare
-            loaded = eq.shares(cg_x,cg_y,combined)
-            empty = eq.shares(tare_x,tare_y,tare)
-            if min(loaded.values()) < -1e-9 or min(empty.values()) < -1e-9:
-                raise ValueError('车架受力计算：装货或空车重心超出四回路支承范围，请核对组合重心与货物重心')
-            reactions = {key:combined*loaded[key]-tare*empty[key] for key in loaded}
-            load_formula = '车货反力减空车反力，得到居中货物产生的反力增量，再合成轴线荷载'
-        else:
-            shares = eq.shares(cargo_xg/1000,0.)
-            if min(shares.values()) < -1e-9:
-                raise ValueError('货物重心超出液压回路支承范围，无法计算车架受力')
-            reactions = {group:max(0.,share)*w for group,share in shares.items()}
-            load_formula = '仅施加居中的货物荷载，按实际回路平衡后逐悬架分配，再合成轴线荷载'
-        forces = {group:force / eq.counts[group] for group,force in reactions.items()}
-        forces[OFF] = 0.
-        for i, row in enumerate(layout.grid, 1):
-            torque = math.fsum(forces[group] * y for group,y in zip(row,layout.column_y))
-            if abs(torque) > 1e-8 * w * (layout.column_y[-1] - layout.column_y[0]):
-                raise ValueError(f'车架受力计算：第 {i} 条轴线两侧货载产生净扭矩，需采用含扭转的模型')
-        axle = [math.fsum(forces[group] for group in row) for row in layout.grid]
-        load_text = '；'.join(f'{group} 回路 {force:.2f} kN' for group,force in reactions.items())
-    else:
-        n1, n2 = p['n1'], p['n2']
-        single_front = p['mode'] == MODE_3P_FRONT
-        single_indices = list(range(n1)) if single_front else list(range(n-n1, n))
-        dual_indices = [i for i in range(n) if i not in single_indices]
-        xa = sum((i+.5)*a for i in single_indices)/n1
-        xb = sum((i+.5)*a for i in dual_indices)/n2
-        ra = w*(xg-xb)/(xa-xb)
-        if ra < -1e-8 or ra > w+1e-8:
-            raise ValueError('货物重心超出液压回路支承范围，无法按当前静力模型计算')
-        ra = min(w, max(0., ra))
-        axle = [ra/n1 if i in single_indices else (w-ra)/n2 for i in range(n)]
-        load_text = f'一点组 {ra:.2f} kN；两点组合计 {w-ra:.2f} kN'
-        load_formula = '按回路力和力矩平衡，并按回路轴数分配'
+    axle, load_text, load_formula = _cargo_axles(p, w, xg, cargo_xg)
     cross = [axle[0]/2] + [(axle[i-1]+axle[i])/2 for i in range(1,n)] + [axle[-1]/2]
     upward = [(i*a, f) for i,f in enumerate(cross)]
-    if len(brackets) == 2:
-        reactions = [w*(rear-xg)/(rear-front), w*(xg-front)/(rear-front)]
-        gaps = [0.,0.]
-    else:
-        contact = solve_rigid_cargo_contact(length, upward, w, xg, brackets, segments, camber)
-        reactions = [max(0.,v) for v in contact['bracket_forces_kN']]
-        gaps = [max(0.,v) for v in contact['clearances_m']]
-    fa, fb = reactions[0], reactions[-1]
-    supports = [{'x_m':x,'offset_mm':z*1000,'force_kN':f,'gap_mm':gap*1000}
-                for (x,z),f,gap in zip(brackets,reactions,gaps)]
+    reactions, supports, fa, fb = _bracket_contact(
+        length, upward, w, xg, brackets, segments, camber, front, rear)
     beam = solve_piecewise_beam(length, upward+[(x,-f) for (x,_),f in zip(brackets,reactions)], segments, camber)
     positions, at = beam['breakpoints'], beam['at']
     moments = [(x,at(x)['moment_kNm']) for x in positions]
     posmax = max(moments, key=lambda z:z[1]); negmin = min(moments, key=lambda z:z[1])
-    shear_steps = []
-    for x in positions:
-        left = math.fsum(f for pos,f in beam['forces'] if pos < x)
-        right = left+math.fsum(f for pos,f in beam['forces'] if pos == x)
-        shear_steps.append({'x':x,'left_kN':left,'right_kN':right})
-    shear_sections = [(s['x'],s[f'{side}_kN'],side) for s in shear_steps for side in ('left','right')]
-    shear_max = max(shear_sections,key=lambda item:item[1])
-    shear_min = min(shear_sections,key=lambda item:item[1])
-    shear = max(abs(shear_min[1]),abs(shear_max[1]))
-    candidates = beam['displacement_extrema']()
-    elastic_samples = [(x,at(x)['elastic_m']*1000) for x in candidates]
-    max_deflection = max(elastic_samples,key=lambda item:abs(item[1]))
-    profile_points = []
-    profile_extremes = []
-    if camber_mm:
-        def camber_slope(x):
-            return camber_mm / 1000 * 4 / length * (1-2*x/length)
-        profile_points = beam['displacement_extrema'](camber_slope)
-        profile_samples = [(x,at(x)['total_m']*1000) for x in profile_points]
-        profile_extremes = [_displacement_record(profile_samples, select(profile_samples,key=lambda item:item[1]))
-                            for select in (max,min)]
-    sample = sorted(set(candidates+profile_points+[length*(i/200) for i in range(1,200)]))
-    curve = []
-    for x in sample:
-        v = at(x)
-        curve.append({'x':x,'moment':v['moment_kNm'],'deflection':v['elastic_m']*1000,'loaded_profile_mm':v['total_m']*1000})
+    shear_steps, shear_sections, shear_max, shear_min, shear = _shear_envelope(positions, beam['forces'])
+    elastic_samples, max_deflection, profile_extremes, curve = _deflection_profile(beam, length, camber_mm)
     checks = {key: None if limit is None else value <= limit for key, limit, value in (
         ('positive',limits['positive_limit'],max(0,posmax[1])),
         ('negative',limits['negative_limit'],max(0,-negmin[1])),

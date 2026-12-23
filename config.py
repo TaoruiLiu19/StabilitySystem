@@ -9,6 +9,8 @@ import os
 # ===== 软件名称与版本号 =====
 APP_NAME = "公路大件运输稳定性检测系统"
 APP_VERSION = "V1.0"
+SOLVER_VERSION = "2026.12.22.2"
+K1 = 3.0  # 原大件系统 [n]，所有倾覆分支共用
 WINDOW_TITLE = APP_NAME + APP_VERSION
 
 # 工具菜单 - 计算方法说明

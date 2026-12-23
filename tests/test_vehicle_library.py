@@ -43,6 +43,19 @@ class VehicleLibraryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 library.add('vehicle','未定义净距',{**vehicle,'twin_clear_gap_m':0})
 
+    def test_initialized_listing_does_not_request_a_write_lock(self):
+        with TemporaryDirectory() as path:
+            library = Library(path)
+            key = library.add('project', '工程', dict(case_name='大工程', notes='x' * 50000))
+            before = library.list()
+            with closing(library._connect()) as writer:
+                writer.execute('BEGIN IMMEDIATE')
+                self.assertEqual(Library(path).list(), before)
+                writer.rollback()
+            project = next(row for row in before['records'] if row['id']==key)
+            self.assertNotIn('payload', project)
+            self.assertEqual(len(library.read(key)['model']['notes']), 50000)
+
     def test_clean_seed_is_inserted_once_and_respects_removal(self):
         with TemporaryDirectory() as path:
             library = Library(path)

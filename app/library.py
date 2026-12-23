@@ -7,12 +7,13 @@ import math
 import sqlite3
 import threading
 import time
+from weakref import WeakValueDictionary
 from uuid import uuid4
 
 from .core.calibration import CURVE_KEYS, parse_calibration
 from .core.hydraulic_layout import circuit_groups
 from .core.multicircuit import parse_interconnects
-from .project_file import check_project
+from .project_file import check_editable_project, editor_model, project_snapshot
 from .vehicle_reference_seed import REFERENCE_TRAILERS, SEED_MARKER, SEED_SOURCE
 
 VEHICLE_KEYS = frozenset("""
@@ -33,7 +34,8 @@ LEGACY_VEHICLE_KEYS = frozenset(('vehicle_name','column_count','a_m','b_m','d_m'
                                 'q_tyre','case_vehicle_source'))
 VEHICLE_BASE_KEYS = ('n','a_m','m2_t','d_m','H2_m','H0_m')
 LEGACY_TITLE_SUFFIX = '｜旧库参考'
-_SCHEMA_LOCK = threading.Lock()
+_LOCKS = WeakValueDictionary()
+_LOCKS_GUARD = threading.Lock()
 
 
 def _legacy_reference(row):
@@ -58,25 +60,30 @@ def _vehicle_info(record, model):
 
 class Library:
     def __init__(self, directory):
-        self.directory = Path(directory)
+        self.directory = Path(directory).resolve()
+        # Windows file creation must be serialized only for the same database.
+        with _LOCKS_GUARD:
+            self._schema_lock = _LOCKS.setdefault(self.directory, threading.Lock())
 
-    def _connect(self):
+    def _connect(self) -> sqlite3.Connection:
         self.directory.mkdir(parents=True,exist_ok=True)
         path = self.directory/'library.sqlite3'
-        for attempt in range(20):
+        attempt = 0
+        while True:
             db = None
             try:
                 # Serialize connection setup and the initial schema write:
                 # on Windows two connections racing to create/open a brand-new
                 # sqlite file can make one fail with "readonly database".
-                with _SCHEMA_LOCK:
+                with self._schema_lock:
                     if not path.exists():
                         path.touch()
-                    db = sqlite3.connect(path)
+                    db = sqlite3.connect(path, timeout=5)
                     db.row_factory = sqlite3.Row
                     db.execute("""CREATE TABLE IF NOT EXISTS records (
                                id TEXT PRIMARY KEY, kind TEXT, title TEXT, revision TEXT, created TEXT,
                                training INTEGER, details TEXT, payload TEXT)""")
+                    db.execute('CREATE TABLE IF NOT EXISTS library_seeds (name TEXT PRIMARY KEY)')
                 return db
             except (sqlite3.OperationalError, PermissionError) as exc:
                 if db is not None:
@@ -86,10 +93,14 @@ class Library:
                                      and not isinstance(exc, PermissionError)):
                     raise
                 time.sleep(0.02 * (attempt + 1))
+                attempt += 1
 
     @staticmethod
     def _seed_vehicle_references(db):
-        db.execute('CREATE TABLE IF NOT EXISTS library_seeds (name TEXT PRIMARY KEY)')
+        # The common read path must not acquire a SQLite writer lock. The
+        # transactional INSERT below still arbitrates between processes.
+        if db.execute('SELECT 1 FROM library_seeds WHERE name=?', (SEED_MARKER,)).fetchone():
+            return
         with db:
             # Claim this seed once, atomically with its records. Later deletions
             # are respected, and concurrent windows cannot duplicate the entries.
@@ -115,9 +126,10 @@ class Library:
 
     def list(self):
         with closing(self._connect()) as db:
-            with _SCHEMA_LOCK:
+            with self._schema_lock:
                 self._seed_vehicle_references(db)
-            rows = db.execute("""SELECT id,kind,title,revision,created,training,details,payload
+            rows = db.execute("""SELECT id,kind,title,revision,created,training,details,
+                                        CASE WHEN kind='vehicle' THEN payload END AS payload
                                  FROM records ORDER BY rowid DESC""")
             records = []
             for row in rows:
@@ -131,9 +143,11 @@ class Library:
     def add(self, kind, title, model):
         if kind not in ('vehicle','project') or not isinstance(title,str) or not 1<=len(title.strip())<=100:
             raise ValueError('请填写 1 至 100 字的车型或工程名称')
-        check_project(model)
-        data = model
-        if kind=='vehicle':
+        if kind=='project':
+            check_editable_project(model)
+            data = project_snapshot(model)
+        else:
+            check_editable_project(model)
             data = {k:model[k] for k in VEHICLE_KEYS if k in model}
             for key in ('n','a_m','m2_t'):
                 try:
@@ -155,6 +169,8 @@ class Library:
                 if raw in (None, '') and (not twin or key not in dimensions):
                     continue
                 try:
+                    if raw is None:
+                        raise ValueError
                     value = float(raw)
                     if (isinstance(raw, bool) or not math.isfinite(value) or
                         (key in dimensions and value <= 0) or (key in coupling[:2] and value < 0)):
@@ -194,7 +210,7 @@ class Library:
             result['model'] = json.loads(result.pop('payload'))
             if result['kind']=='vehicle':
                 result['model'] = _vehicle_info(result, result['model'])
-            check_project(result['model'])
+            result['model'] = editor_model(result['model'])
             return result
 
     def remove(self, key):

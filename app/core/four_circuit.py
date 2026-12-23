@@ -21,8 +21,8 @@ def parse_circuit_springs(model, groups):
         raise ValueError('回路刚度：四回路或六回路须填写每组等效竖向刚度')
     springs = {}
     for key in groups:
-        row = source.get(key)
         try:
+            row = source[key]
             raw_k = row['stiffness_kN_mm']
             raw_h = row.get('rest_offset_mm')
             if isinstance(raw_k,bool) or isinstance(raw_h,bool):
@@ -59,7 +59,7 @@ class FourCircuitEquilibrium:
         null_vector[remainder] = 1.
         return cls(points,counts,springs,basis,null_vector)
 
-    def shares(self, x, y, normal, *, compression_only=True):
+    def shares(self, x: float, y: float, normal: float, *, compression_only: bool = True) -> dict[str, float]:
         """Return reaction fractions using the given normal load in kN.
 
         The equilibrium equations leave one unknown reaction. Compatibility

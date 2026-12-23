@@ -4,7 +4,6 @@
 # algorithm sources are copied next to the exe under resources/ by
 # tools/build_green.py after this build finishes (see app/paths.py::resource_root).
 import os
-from PyInstaller.utils.hooks import collect_data_files
 
 root = os.path.dirname(os.path.abspath(SPEC))
 
@@ -31,9 +30,12 @@ a = Analysis(
     datas=[],
     hiddenimports=hidden,
     hookspath=[],
-    hooksconfig={},
+    hooksconfig={'matplotlib': {'backends': ['Agg']}},
     runtime_hooks=[],
-    excludes=['PyQt5', 'PySide6', 'tkinter'],
+    # Desktop uses WebView2. Charts and report figures only need PNG.
+    excludes=['PyQt5', 'PyQt6', 'PySide2', 'PySide6', 'tkinter',
+              'PIL.AvifImagePlugin', 'PIL._avif', 'PIL.WebPImagePlugin', 'PIL._webp',
+              'PIL.ImageTk', 'PIL._imagingtk', 'PIL.ImageCms', 'PIL._imagingcms'],
     noarchive=False,
     optimize=0,
 )

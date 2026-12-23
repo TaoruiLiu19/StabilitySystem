@@ -4,6 +4,7 @@ import math
 
 from ezdxf.enums import TextEntityAlignment as Align
 
+from .drawing_data import circuit_points_m
 from .cad import CadSheet, dimension_mm, dimension_trailer_outline
 from .settled_trace import settled_supports
 from ..core.plane import convex_hull
@@ -42,7 +43,7 @@ def _position(stop):
 
 
 def _panels(hydraulic, kind):
-    points = {c['group']:(c['x_m'],c['y_m']) for c in hydraulic['circuits']}
+    points = circuit_points_m(hydraulic)
     ratings = hydraulic_ratings(hydraulic)
     if kind=='failure':
         for case in hydraulic['failure_cases']:

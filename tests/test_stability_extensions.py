@@ -29,6 +29,171 @@ def state_base():
     }
 
 
+class GradingRegressionTests(unittest.TestCase):
+    def test_strict_steps_follow_both_branches(self):
+        for name, expected in [('例3-1', 3.29), ('措施后', 2.24), ('例4-1', 4.27)]:
+            with self.subTest(name=name):
+                output = calculate(dict(load(name), beta1_mode='严格口径'))
+                r = output['results']
+                self.assertAlmostEqual(r['ak_deg'], expected, delta=.005)
+                for index in (1, 2):
+                    step, = [s for s in output['steps'] if s['title'].endswith(f'横坡角 αk{index}')]
+                    self.assertEqual(step['value'], round(r[f'ak{index}_deg'], 2))
+                    self.assertIn('严格口径', step['note'])
+                combined, = [s for s in output['steps'] if s['title'] == '挂车允许横坡角 αk']
+                self.assertEqual(combined['value'], expected)
+                if r['lateral_overload_valid']:
+                    self.assertEqual(combined['substituted'], f"min({r['ak1_deg']:.2f}, {r['ak2_deg']:.2f})")
+                self.assertIn(f"{r['beta1_deg']:.6f}", next(s['substituted'] for s in output['steps']
+                              if s['title'].endswith('横坡角 αk1')))
+
+    def test_accumulator_two_equilibria_cannot_pass(self):
+        initial = dict(load('例3-3初算'), beta1_mode='严格口径')
+        old = calculate(dict(initial, k1=2))['results']
+        output = calculate(dict(initial, k1=3))
+        r = output['results']
+        self.assertEqual(old['ak1_deg'], r['ak1_deg'])
+        check = r['strict_state']['checks']['overturn']
+        self.assertAlmostEqual(check['target_deg'], (r['psi1_deg'] - r['beta0_deg'])/3 + r['beta0_deg'])
+        self.assertAlmostEqual(r['ak1_deg']+r['beta1_deg']+r['beta2_deg']+r['beta0_deg'], check['target_deg'])
+        self.assertGreater(check['difference_deg'], .2)
+        self.assertIn('多个平衡解', ' '.join(output['warnings']))
+        self.assertLess(r['ak_deg'], 0)
+        self.assertFalse(r['lateral_ok'])
+        self.assertEqual(r['assessment']['state'], '不满足')
+        self.assertIsNone(r['actual_psi_deg'])
+        self.assertIn('负支反力', r['actual_lateral']['state'])
+
+    def test_ambiguous_positive_limit_is_rejected(self):
+        from app.core.lateral import strict_allowable
+        # At alpha=.1 both .1 and .2 solve psi = alpha + beta(psi).
+        def beta(angle):
+            return (0.0 if angle < .15 else .1, 0.0)
+        with self.assertRaisesRegex(ValueError, '多个平衡解'):
+            strict_allowable(.2, 1, math.atan, beta, 0)
+
+    def test_limits_and_flags_are_checked_for_both_layouts(self):
+        from app.service import parse_model
+        initial = load('例3-3初算')
+        explicit = load('练习_三纵列_三回路')
+        for key in ('p0_MPa', 'V0_L', 'D_mm', 'hyd_c', 'hyd_lambda', 'i_acc'):
+            explicit[key] = initial[key]
+        for model in (initial, explicit):
+            for key, values in {'q_tyre': [3.8, .5, 0, True], 'i_acc': ['1.1', .5, 0],
+                                'acc_on': ['false', 0, None], 'wind_level': ['6.2级', 200],
+                                'k1': [.999], 'k2': [0], 'kc': [0], 'eps_pct': [-1]}.items():
+                for bad in values:
+                    with self.subTest(key=key, bad=bad, layout=model.get('column_count')):
+                        with self.assertRaises(ValueError):
+                            parse_model({**model, 'acc_on': True, key: bad})
+            p = parse_model(dict(model, q_tyre='4.0', i_acc='2', acc_on=True, eps_pct=0))
+            self.assertEqual((p['q_tyre'], p['i_acc']), (4, 2))
+
+    def test_legacy_defaults_and_measured_curves_are_traceable(self):
+        from config import SOLVER_VERSION
+        model = load('练习_三纵列_三回路')
+        for key in ('k1', 'acc_on', 'beta1_mode', 'Kp_mm_per_kN'):
+            model.pop(key, None)
+        basis = calculate(dict(model, tyre_curve='0:0,50:80'))['results']['calculation_basis']
+        self.assertEqual(basis['solver_version'], SOLVER_VERSION)
+        self.assertEqual(basis['parameters']['k1'], 3)
+        self.assertTrue({'k1', 'acc_on', 'beta1_mode'} <= set(basis['defaults']))
+        self.assertEqual(basis['curves']['Kp_mm_per_kN'], 'tyre_curve')
+        self.assertNotIn('Kp_mm_per_kN', basis['parameters'])
+        old = calculate(dict(model, k1=2))['results']['calculation_basis']
+        self.assertEqual(old['parameters']['k1'], 3)
+        self.assertEqual(old['original_k1'], 2)
+        self.assertNotIn('k1', old['defaults'])
+
+
+    def test_fixed_coefficient_and_comparison(self):
+        from app.comparison import compare_models
+        from app.service import parse_model
+        from app.core.stability import StabilitySolver
+        for name in ('例3-1', '练习_三纵列_三回路'):
+            model = load(name)
+            model.pop('k1', None)
+            self.assertEqual(parse_model(model)['k1'], 3)
+            legacy = dict(model, k1=2)
+            out = calculate(legacy)
+            self.assertEqual(legacy['k1'], 2)
+            self.assertIn('原模型 k1=2', ' '.join(out['warnings']))
+            current = calculate(dict(model, k1=3))['results']
+            for key in ('ak_deg', 'assessment'):
+                self.assertEqual(out['results'][key], current[key])
+            diff = compare_models({'baseline':legacy, 'current':model})
+            keys = {row['key'] for group in diff['groups'] for row in group['rows']}
+            self.assertTrue({'k1', 'allowable_cross'} <= keys)
+            self.assertIn('k1', ' '.join(diff['notices']))
+        self.assertEqual(StabilitySolver(dict(parse_model(load('例3-1')), k1=2)).p['k1'], 3)
+
+    def test_exact_limit_roundtrip(self):
+        model = dict(load('例3-1'), beta1_mode='严格口径')
+        limit = 100*math.tan(math.radians(calculate(model)['results']['ak_deg']))
+        self.assertEqual([calculate(dict(model, tan_alpha_pct=limit+d))['results']['lateral_ok']
+                          for d in (-1e-5, 0, 1e-5)], [True, True, False])
+
+    def test_mirrored_circuits(self):
+        model = load('练习_三纵列_三回路')
+        for mode in ('严格口径', '原书口径'):
+            for eps in (0, 20):
+                def mirror(sign):
+                    return calculate(dict(model, yg_mm=250*sign, tan_alpha_pct=10*sign, eps_pct=eps,
+                                          beta1_mode=mode, suspension_limit_kN=250))['results']['stability']
+                right, left = mirror(1), mirror(-1)
+                self.assertAlmostEqual(right['ak_deg'], left['ak_deg'])
+                self.assertEqual(right['lateral_ok'], left['lateral_ok'])
+                self.assertEqual([g['branches']['overturn']['critical_circuit'] for g in (right, left)], ['B','C'])
+                for g, sign in ((right, 1), (left, -1)):
+                    a = g['actual']
+                    self.assertEqual(a['beta0_deg'], sign*g['beta0_deg'])
+                    self.assertAlmostEqual(a['psi_deg'], a['deck_tilt_deg'] + a['beta0_deg'])
+                for x, y in zip('ABC', 'ACB'):
+                    self.assertAlmostEqual(right['actual']['reactions_kN'][x], left['actual']['reactions_kN'][y])
+                if not eps and mode == '严格口径':
+                    self.assertAlmostEqual(right['ak_deg'], 4.231894, places=5)
+
+    def test_directional_ratings_and_zero_slope(self):
+        model = dict(load('练习_三纵列_三回路'), beta1_mode='严格口径', eps_pct=0)
+        def solve(slope, b, c):
+            return calculate(dict(model, tan_alpha_pct=slope,
+                                  circuit_suspension_limits_kN={'B':b,'C':c}))['results']['stability']
+        pos, neg, zero = solve(2,125,180), solve(-2,125,180), solve(0,125,180)
+        self.assertNotAlmostEqual(pos['ak_deg'], neg['ak_deg'])
+        self.assertAlmostEqual(pos['ak_deg'], solve(-2,180,125)['ak_deg'])
+        self.assertEqual(zero['ak_deg'], min(pos['ak_deg'], neg['ak_deg']))
+        for name in ('四回路与支承高差', '横向拼车'):
+            for slope, key in [(-2, '左'), (2, '右')]:
+                g = calculate(dict(load(name), tan_alpha_pct=slope))['results']['stability']
+                self.assertEqual(g['direction'], key)
+                self.assertEqual(g['ak_deg'], g['directional_limits'][key]['ak_deg'])
+
+    def test_negative_reaction_never_uses_limit_loads(self):
+        model = dict(load('练习_三纵列_三回路'), beta1_mode='严格口径', eps_pct=0,
+                     yg_mm=-750, tan_alpha_pct=-5, suspension_limit_kN=300)
+        r = calculate(model)['results']
+        self.assertIn('负支反力', r['actual_lateral']['state'])
+        self.assertFalse(r['lateral_ok'])
+        self.assertIsNone(r['actual_psi_deg'])
+        self.assertEqual(r['low_side']['loaded_circuits'], [])
+        self.assertIsNone(r['low_side']['heaviest_circuit'])
+        for step in calculate(model)['steps']:
+            if step['title']=='低侧与承载较大回路判定':
+                self.assertNotIn('None', step['substituted'])
+        lateral = next(row for row in r['assessment']['rows'] if row['key']=='lateral')
+        self.assertEqual((lateral['state'], r['assessment']['state']), ('不满足', '不满足'))
+
+    def test_actual_solve_failure_blocks_pass_inside_limit(self):
+        from unittest.mock import patch
+        for name in ('例3-1','练习_三纵列_三回路'):
+            model = dict(load(name), tan_alpha_pct=0, beta1_mode='原书口径')
+            self.assertTrue(calculate(model)['results']['lateral_ok'])
+            with patch('app.core.lateral.solve_actual_state', side_effect=ValueError('未收敛')):
+                r = calculate(model)['results']
+            self.assertFalse(r['lateral_ok'])
+            self.assertEqual(r['assessment']['state'], '不满足')
+
+
 class CalibrationTests(unittest.TestCase):
     def test_tyre_curve_changes_beta1_and_allowable_slope(self):
         model = load('例3-3措施后')
