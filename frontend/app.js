@@ -1313,7 +1313,7 @@ function normalizeModel(input) {
         if (m[key] == null || m[key] === '')
             continue;
         // Some older files kept the inactive axle group's label after switching.
-        if (key === 'n1' && m[key] === '不用') {
+        if (key === 'n1' && typeof m[key] === 'string' && ['不用', '未填'].includes(trimDecimal(m[key]))) {
             m[key] = '';
             continue;
         }

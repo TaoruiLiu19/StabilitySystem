@@ -162,7 +162,7 @@ function normalizeModel(input: Model): Model {
   for(const key of standard?['n','n1']:['n']){
     if(m[key]==null||m[key]==='')continue;
     // Some older files kept the inactive axle group's label after switching.
-    if(key==='n1'&&m[key]==='不用'){m[key]='';continue}
+    if(key==='n1'&&typeof m[key]==='string'&&['不用','未填'].includes(trimDecimal(m[key]))){m[key]='';continue}
     const decimal=importedDecimal(m[key]);
     if(decimal===undefined)throw Error(key+' 请填写有效数字');
     m[key]=decimal;

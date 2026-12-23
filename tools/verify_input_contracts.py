@@ -100,6 +100,18 @@ class BrowserInputs(unittest.TestCase):
         self.assertTrue(self.page.evaluate('async()=>{await run();return !!editor.resultModel}'))
 
 
+    def test_legacy_axle_reopen(self):
+        self.connect_files()
+        for label in ('未填','不用',' 未填 '):
+            raw = dict(load('例3-1'),case_name='legacy '+label,n1=label)
+            self.open_fixture(raw)
+            self.assertIn('n1',self.page.evaluate('collectInputIssues().map(i=>i.key)'))
+            self.assertFalse(self.page.evaluate('async()=>{await run();return !!editor.resultModel}'))
+            self.page.evaluate('openInputPage(3)')
+            self.page.fill('#field-n1',str(load('例3-1')['n1']))
+            self.assertEqual(calculate(self.save_reopen()),calculate(dict(raw,n1=load('例3-1')['n1'],k1=3)))
+
+
     def connect_files(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
