@@ -64,6 +64,32 @@ class DifferentialContracts(unittest.TestCase):
         self.assertFalse(cb.fixed_coefficient_save(path,2.0,3.0))
         self.assertFalse(cb.fixed_coefficient_save('$.output.results.k1',missing,3.0))
 
+    def test_cli_stdout_files_and_distinct_inputs(self):
+        model = load('例3-1')
+        data = json.dumps(model).encode()
+        original = cb.cli_file_operations(data)
+        run = cb.subprocess.run
+        def corrupt(args,**options):
+            result = run(args,**options)
+            if '-o' in args:
+                result.stdout = 'unexpected output'
+            return result
+        with patch.object(cb.subprocess,'run',side_effect=corrupt):
+            changed = cb.cli_file_operations(data)
+        self.assertTrue(original!=changed,"未检测到 CLI 标准输出变化")
+        for key in ('compare','convert-supports','import-route-table','export'):
+            self.assertIn('$.stdout',[path for path,_,_ in cb.differences(original[key],changed[key])])
+            self.assertTrue(original[key]['output_exists'])
+            self.assertEqual(original[key]['body'],changed[key]['body'])
+        comparison = original['compare']['body']
+        self.assertEqual(comparison['baseline_name'],model['case_name'])
+        self.assertNotEqual(comparison['current_name'],comparison['baseline_name'])
+        self.assertTrue(any(row['delta'] for group in comparison['groups'] for row in group['rows']))
+        route = json.dumps(dict(load('三纵列_坡面'),case_name='shared fixture')).encode()
+        name = next(n for n in cb.expected_hashes() if '例3-1' in n)
+        row = cb.run(cb.ROOT,{name:model},route)[name]['commands']['import-route-table']
+        self.assertEqual(row['body']['case_name'],'shared fixture')
+
     def test_reference_case_includes_real_cli_file_operations(self):
         name=next(n for n in cb.expected_hashes() if '例3-1' in n)
         row=cb.run(cb.ROOT,{name:load(name)})[name]

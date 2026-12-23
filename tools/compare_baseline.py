@@ -143,7 +143,7 @@ def local_server(handler):
             thread.join()
 
 
-def cli_file_operations(data):
+def cli_file_operations(data, route_bytes=None):
     """Exercise non-interactive file commands in each archive's own interpreter."""
     rows = {}
     with TemporaryDirectory() as tmp:
@@ -152,7 +152,14 @@ def cli_file_operations(data):
         standard.write_bytes(data)
         legacy = folder/'legacy.json'
         legacy.write_text(json.dumps(dict(n=12,a_m=1.5,beam_cargo_xg_mm=0,column_count=2.0)),encoding='utf8')
-        route = next(Path('examples').glob('*三纵列_坡面*.stab_model'))
+        route = folder/'route-input.stab_model'
+        if route_bytes is None:
+            route_bytes = next((ROOT/'examples').glob('*三纵列_坡面*.stab_model')).read_bytes()
+        route.write_bytes(route_bytes)
+        changed = folder/'changed.json'
+        model = json.loads(data)
+        changed.write_text(json.dumps(dict(model,case_name='质量调整方案',m1_t=float(model['m1_t'])+1)),
+                           encoding='utf8')
         survey = folder/'survey.csv'
         survey.write_text('路段名称,纵坡 / %,横坡 / %\n测试段,1,-2\n',encoding='utf-8-sig')
         broken = folder/'broken.zip'
@@ -167,11 +174,19 @@ def cli_file_operations(data):
             if output and output.is_file():
                 body = (json.loads(output.read_bytes()) if output.suffix=='.json'
                         else output.read_bytes().decode('utf8'))
-            rows[label] = dict(exit=proc.returncode,stderr=proc.stderr,body=body)
+            # Keep output channels independent, including an absent or empty file.
+            args_record = [str(arg.relative_to(folder)) if isinstance(arg,Path) else arg
+                           for arg in command[5:]]
+            # The generated route.json is already compared field by field above export.
+            inputs = {str(arg.relative_to(folder)):sha256(arg.read_bytes()).hexdigest()
+                      for arg in args if isinstance(arg,Path) and arg.is_file() and arg!=folder/'route.json'}
+            rows[label] = dict(exit=proc.returncode,stdout=proc.stdout,stderr=proc.stderr,body=body,
+                               arguments=args_record,inputs=inputs,
+                               output_exists=output.is_file() if output else None)
 
         capture('convert-supports',legacy,'--reference','center','--position-unit','m',
                 '--positions','1,-1',output=folder/'supports.json')
-        capture('compare',standard,standard,output=folder/'comparison.json')
+        capture('compare',standard,changed,output=folder/'comparison.json')
         capture('compare-invalid',legacy,standard)
         capture('measure',standard)
         capture('import-route-table',route,survey,'--mode','replace',output=folder/'route.json')
@@ -185,7 +200,9 @@ def worker():
     from app.service import calculate, calculate_raw
     from backend.server import Handler
     with local_server(Handler) as server:
-        for name, model in json.load(sys.stdin).items():
+        request = json.load(sys.stdin)
+        route_bytes = bytes.fromhex(request.pop('__route_bytes__','')) or None
+        for name, model in request.items():
             try:
                 data = json.dumps(model, ensure_ascii=False).encode()
                 failure = patch('app.core.lateral.solve_actual_state', side_effect=ValueError('未收敛'))
@@ -195,7 +212,7 @@ def worker():
                     row['raw'] = invocation(calculate_raw, json.loads(data), raw=True)
                 row['cli'], row['http'] = adapters(data, server.server_port)
                 if name.startswith('例3-1_'):
-                    row['commands'] = cli_file_operations(data)
+                    row['commands'] = cli_file_operations(data,route_bytes)
                 line = json.dumps([name, row], allow_nan=False)
             except Exception as exc:
                 line = json.dumps([name, {'worker_error': {'message': repr(exc), 'exit': None}}])
@@ -207,13 +224,16 @@ class WorkerRows(dict):
     process_error = None
 
 
-def run(root, cases):
+def run(root, cases, route_bytes=None):
+    request = dict(cases)
+    if route_bytes is not None:
+        request['__route_bytes__'] = route_bytes.hex()
     env = os.environ.copy()
     env.pop('PYTHONPATH', None)
     rows = WorkerRows()
     try:
         proc = subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8', str(Path(__file__).resolve()), '--worker'],
-                              cwd=root, env=env, input=json.dumps(cases), encoding='utf-8',
+                              cwd=root, env=env, input=json.dumps(request), encoding='utf-8',
                               capture_output=True, timeout=90*len(cases)+30)
         output = proc.stdout
         error = {'exit': proc.returncode, 'message': proc.stderr[-2000:] or 'missing worker result'}
@@ -291,8 +311,9 @@ def compare(base, candidate, pattern, commit):
     cases = {k: v for k, v in fixtures(examples, limit).items() if pattern in k}
     if not cases:
         raise ValueError('没有匹配的算例')
-    old = run(base, cases)
-    new = run(candidate, cases)
+    route = next((base/'examples').glob('*三纵列_坡面*.stab_model')).read_bytes()
+    old = run(base, cases, route)
+    new = run(candidate, cases, route)
     hashes = {k: digest(old[k]['output']) for k in cases if k in examples and 'output' in old[k]}
     diffs = []
     save_changes = []
