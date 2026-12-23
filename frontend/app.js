@@ -1315,6 +1315,11 @@ function normalizeModel(input) {
     for (const key of standard ? ['n', 'n1'] : ['n']) {
         if (m[key] == null || m[key] === '')
             continue;
+        // Some older files kept the inactive axle group's label after switching.
+        if (key === 'n1' && m[key] === '不用') {
+            m[key] = '';
+            continue;
+        }
         const decimal = importedDecimal(m[key]);
         if (decimal === undefined)
             throw Error(key + ' 请填写有效数字');
@@ -2530,6 +2535,10 @@ function bindFormEvents(editor) {
             if (key === 'collapse_gap_mm')
                 document.querySelectorAll('[data-stop-station]').forEach(input => input.placeholder = e.target.value || '—');
         }
+        // A previously ignored placeholder must not become a hidden invalid
+        // required field when switching from an explicit grid to standard support.
+        if (!standardInput(editor.model) && standardInput(next) && next.n1 != null)
+            next.n1 = importedDecimal(next.n1) ?? '';
         syncDerivedStandard(next);
         if (!standardInput(next) && next.route_loads_enabled && !windMethods.includes(next.route_wind_mode))
             next.route_wind_mode = pendingWind;

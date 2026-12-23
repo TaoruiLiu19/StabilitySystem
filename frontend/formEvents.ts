@@ -136,6 +136,10 @@ $('#form').oninput=e=>{
   }
   if(key==='collapse_gap_mm')document.querySelectorAll<HTMLInputElement>('[data-stop-station]').forEach(input=>input.placeholder=e.target.value||'—');
  }
+ // A previously ignored placeholder must not become a hidden invalid
+ // required field when switching from an explicit grid to standard support.
+ if(!standardInput(editor.model)&&standardInput(next)&&next.n1!=null)
+   next.n1=importedDecimal(next.n1)??'';
  syncDerivedStandard(next);
  if(!standardInput(next)&&next.route_loads_enabled&&!windMethods.includes(next.route_wind_mode))
    next.route_wind_mode=pendingWind;

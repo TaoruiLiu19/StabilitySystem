@@ -625,6 +625,20 @@ class BrowserInputs(unittest.TestCase):
             catch(e){return true}
         }"""))
 
+    def test_inactive_axle_placeholder_can_be_saved_after_switch(self):
+        self.connect_files()
+        raw=dict(load('三纵列_三回路'),n1='不用',case_name='switch')
+        calculate(raw)
+        self.open_fixture(raw)
+        self.edit_choice('column_count','2纵列')
+        self.edit_choice('explicit_layout','false')
+        self.save_reopen()
+        self.assertIn('n1',self.page.evaluate('collectInputIssues().map(i=>i.key)'))
+        self.page.evaluate('openInputPage(3)')
+        self.page.fill('#field-n1','1')
+        saved=self.save_reopen()
+        self.assertEqual(saved['n2'],int(saved['n'])-1)
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive
