@@ -639,6 +639,27 @@ class BrowserInputs(unittest.TestCase):
         saved=self.save_reopen()
         self.assertEqual(saved['n2'],int(saved['n'])-1)
 
+    def test_twin_track_edit_roundtrip(self):
+        self.connect_files()
+        raw=load('横向拼车')
+        conflict=dict(raw,twin_left_track_m='1.9')
+        with self.assertRaisesRegex(ValueError,'不一致'):
+            calculate(conflict)
+        self.assertEqual(self.page.evaluate('m=>prepareProject(m).column_gaps_m',conflict),raw['column_gaps_m'])
+        self.open_fixture(raw)
+        for key,value in [('twin_left_track_m','1.9'),('twin_clear_gap_m','0.7'),('twin_right_track_m','1.85')]:
+            self.page.evaluate('openInputPage(2)')
+            self.page.fill('#field-'+key,value)
+            raw[key]=value
+            expected=dict(raw,k1=3)
+            del expected['column_gaps_m']
+            saved=self.save_reopen()
+            self.assertEqual(calculate(saved),calculate(expected))
+            sent=self.page.evaluate('async()=>{await run();return editor.resultModel}')
+            self.assertIsNotNone(sent)
+            self.assertEqual(calculate(sent),calculate(expected))
+            self.page.click('#back-input')
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive

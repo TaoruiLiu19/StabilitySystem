@@ -47,6 +47,7 @@ $('#nav').onclick=e=>{
  }
  void openInputPage(Number(button.dataset.page));
 };
+const twinGapKeys=['twin_left_track_m','twin_clear_gap_m','twin_right_track_m'];
 $('#form').oninput=e=>{
  const next:Model={...editor.model};
  let key=e.target.dataset.key;
@@ -126,6 +127,12 @@ $('#form').oninput=e=>{
     Object.assign(next,twinLayout); next.explicit_layout=true;
     if(!next.hydraulic_interconnects)next.hydraulic_interconnects='';
     alignLayoutRows(next);
+  }
+  // Only an explicit geometry edit supersedes a legacy redundant measurement.
+  if(next.twin_trailer_enabled&&twinGapKeys.includes(key)){
+    const gaps=twinGapKeys.map(k=>next[k]);
+    if(gaps.every(v=>Number.isFinite(Number(v))&&Number(v)>0))
+      next.column_gaps_m=gaps.join('，');
   }
   if(key==='circuit_count'&&next[key]==='6回路'){next.column_count='4纵列';next.explicit_layout=true;alignLayoutRows(next);}
   if(key==='n'&&Number(previous)!==Number(next.n))editor.axleCountPending=true;
