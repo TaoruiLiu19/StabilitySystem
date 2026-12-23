@@ -12,7 +12,7 @@ from app.drawing_catalog import (
     ARCHIVE_OPTIONAL_DRAWINGS, BASE_DRAWINGS, DRAWINGS_BY_KIND, ROAD_DRAWING, archive_member,
 )
 from app.paths import resource_root
-from app.project_file import MODEL_FORMAT, MODEL_VERSION, check_project
+from app.project_file import MODEL_FORMAT, MODEL_VERSION, check_editable_project
 from app.rendering.axle_csv import AXLE_FILENAME
 from app.rendering.beam_csv import SECTION_FILENAME
 from app.rendering.settled_trace import SETTLED_FILENAME, settled_cases
@@ -139,7 +139,7 @@ def verify_review_archive(path):
               'same_engine':manifest['engine_sha256']==_engine_digest(),
               'replay':'unavailable','differences':[],'reason':'','model':None}
     try:
-        check_project(model)
+        check_editable_project(model)
         if model.get('format')!=MODEL_FORMAT:
             raise ValueError('包内缺少有效的稳行模型')
     except ValueError as error:

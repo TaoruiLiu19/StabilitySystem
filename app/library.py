@@ -13,7 +13,7 @@ from uuid import uuid4
 from .core.calibration import CURVE_KEYS, parse_calibration
 from .core.hydraulic_layout import circuit_groups
 from .core.multicircuit import parse_interconnects
-from .project_file import check_project, project_snapshot
+from .project_file import check_editable_project, project_snapshot
 from .vehicle_reference_seed import REFERENCE_TRAILERS, SEED_MARKER, SEED_SOURCE
 
 VEHICLE_KEYS = frozenset("""
@@ -146,7 +146,7 @@ class Library:
         if kind=='project':
             data = project_snapshot(model)
         else:
-            check_project(model)
+            check_editable_project(model)
             data = {k:model[k] for k in VEHICLE_KEYS if k in model}
             for key in ('n','a_m','m2_t'):
                 try:
@@ -209,7 +209,7 @@ class Library:
             result['model'] = json.loads(result.pop('payload'))
             if result['kind']=='vehicle':
                 result['model'] = _vehicle_info(result, result['model'])
-            check_project(result['model'])
+            check_editable_project(result['model'])
             return result
 
     def remove(self, key):

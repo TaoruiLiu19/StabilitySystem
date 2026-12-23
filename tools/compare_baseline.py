@@ -28,6 +28,10 @@ def fixtures(examples, limit):
         return next(value for key, value in examples.items() if name in key)
 
     standard, explicit = get('例3-1'), get('三纵列_三回路')
+    cases['layout/column-float'] = dict(standard,column_count=2.0)
+    cases['layout/circuit-float'] = dict(standard,circuit_count=3.0)
+    cases['layout/first-error'] = dict(standard,explicit_layout=None,circuit_count=3.0)
+    cases['layout/explicit-errors'] = dict(explicit,k1=False,circuit_count=3.0)
     strict = dict(explicit, beta1_mode='严格口径', eps_pct=0)
     for i, model in enumerate((standard, explicit)):
         for k in (None, 2, 3, .999, True, '', '3', 0, 'nan'):
