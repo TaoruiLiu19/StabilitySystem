@@ -154,6 +154,11 @@ function normalizeModel(input: Model): Model {
   if([null,'',0].includes(m.twin_trailer_enabled)||
      (groups!=='6'&&['0','false'].includes(m.twin_trailer_enabled)))m.twin_trailer_enabled=false;
   const standard=standardInput(m);
+  if(!standard){
+    for(const key of ['shape','terrain']){
+      if(typeof m[key]==='string'&&trimDecimal(m[key]))m[key]=trimDecimal(m[key]);
+    }
+  }
   for(const key of standard?['n','n1']:['n']){
     if(m[key]==null||m[key]==='')continue;
     // Some older files kept the inactive axle group's label after switching.

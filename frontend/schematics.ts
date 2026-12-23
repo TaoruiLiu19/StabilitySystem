@@ -288,7 +288,7 @@ function renderTrailerSchematic(m: SchModel, problems?: Set<string>): string {
     gapFields = ['twin_left_track_m', 'twin_clear_gap_m', 'twin_right_track_m'];
   } else if (count === 2) {
     if (explicitTwo) {
-      const rawGap = Number(String(m.column_gaps_m ?? '').split(/[,，\s]+/).filter(Boolean)[0]);
+      const rawGap = columnGaps(m.column_gaps_m)[0];
       gapVals = [Number.isFinite(rawGap) && rawGap > 0 ? rawGap : 2.0];
       gapFields = ['column_gaps_m'];
     } else {
@@ -296,7 +296,7 @@ function renderTrailerSchematic(m: SchModel, problems?: Set<string>): string {
       gapFields = ['b_m'];
     }
   } else {
-    const raw = String(m.column_gaps_m ?? '').split(/[,，\s]+/).map(Number).filter(v => Number.isFinite(v) && v > 0);
+    const raw = columnGaps(m.column_gaps_m).filter(v => Number.isFinite(v) && v > 0);
     gapVals = raw.length === count - 1 ? raw : Array(count - 1).fill(1.8);
     gapFields = Array(count - 1).fill('column_gaps_m');
   }
@@ -419,7 +419,7 @@ function renderBeamSchematic(m: SchModel, problems?: Set<string>): string {
     if (extraText) {
       let brackets = '';
       for (const token of extraText.split(/[,，;；\n]+/)) {
-        const pos = Number(token.trim().split(/[:：]/)[0]);
+        const pos = compositeNumber(token.split(/[:：]/)[0]);
         if (!Number.isFinite(pos) || pos < 0 || pos > L) continue;
         const bxPos = x0 + pos * sx;
         brackets += `<path d="M${schR(bxPos - 6)} ${yB - 3}L${schR(bxPos)} ${yB - 13}L${schR(bxPos + 6)} ${yB - 3}Z" fill="#fff" stroke="#2b7482" stroke-width="1.1" stroke-linejoin="round"/>`;

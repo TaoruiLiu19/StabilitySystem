@@ -660,6 +660,22 @@ class BrowserInputs(unittest.TestCase):
             self.assertEqual(calculate(sent),calculate(expected))
             self.page.click('#back-input')
 
+    def test_legacy_composite_text_and_explicit_choices(self):
+        g=load('三纵列_三回路')
+        beam=load('四托架_两段')
+        fw=str.maketrans('0123456789','０１２３４５６７８９')
+        for key,model in [
+                ('column_gaps_m',dict(g,column_gaps_m='１.８，１.８')),
+                ('beam_extra_supports',dict(beam,beam_extra_supports=beam['beam_extra_supports'].translate(fw))),
+                ('shape',dict(g,shape=' '+load('例3-1')['shape']+' '))]:
+            with self.subTest(key=key):
+                result=calculate(model)
+                sent=self.page.evaluate('async m=>{displayProject(m,null);await run();return editor.resultModel}',model)
+                self.assertIsNotNone(sent)
+                self.assertEqual(calculate(sent),result)
+                if key!='shape':
+                    self.assertEqual(sent[key],model[key])
+
     def test_review_roundtrip_matches_solver(self):
         from backend.export import render
         from backend.review_archive import verify_review_archive

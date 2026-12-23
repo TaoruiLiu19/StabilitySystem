@@ -335,7 +335,7 @@ function renderTrailerSchematic(m, problems) {
     }
     else if (count === 2) {
         if (explicitTwo) {
-            const rawGap = Number(String(m.column_gaps_m ?? '').split(/[,，\s]+/).filter(Boolean)[0]);
+            const rawGap = columnGaps(m.column_gaps_m)[0];
             gapVals = [Number.isFinite(rawGap) && rawGap > 0 ? rawGap : 2.0];
             gapFields = ['column_gaps_m'];
         }
@@ -345,7 +345,7 @@ function renderTrailerSchematic(m, problems) {
         }
     }
     else {
-        const raw = String(m.column_gaps_m ?? '').split(/[,，\s]+/).map(Number).filter(v => Number.isFinite(v) && v > 0);
+        const raw = columnGaps(m.column_gaps_m).filter(v => Number.isFinite(v) && v > 0);
         gapVals = raw.length === count - 1 ? raw : Array(count - 1).fill(1.8);
         gapFields = Array(count - 1).fill('column_gaps_m');
     }
@@ -466,7 +466,7 @@ function renderBeamSchematic(m, problems) {
         if (extraText) {
             let brackets = '';
             for (const token of extraText.split(/[,，;；\n]+/)) {
-                const pos = Number(token.trim().split(/[:：]/)[0]);
+                const pos = compositeNumber(token.split(/[:：]/)[0]);
                 if (!Number.isFinite(pos) || pos < 0 || pos > L)
                     continue;
                 const bxPos = x0 + pos * sx;
@@ -1312,6 +1312,12 @@ function normalizeModel(input) {
         (groups !== '6' && ['0', 'false'].includes(m.twin_trailer_enabled)))
         m.twin_trailer_enabled = false;
     const standard = standardInput(m);
+    if (!standard) {
+        for (const key of ['shape', 'terrain']) {
+            if (typeof m[key] === 'string' && trimDecimal(m[key]))
+                m[key] = trimDecimal(m[key]);
+        }
+    }
     for (const key of standard ? ['n', 'n1'] : ['n']) {
         if (m[key] == null || m[key] === '')
             continue;
@@ -1438,8 +1444,11 @@ function enteredNumber(key) {
     const value = editor.model[key];
     return String(value ?? '').trim() === '' ? NaN : Number(value);
 }
+function compositeNumber(text) {
+    return Number(importedDecimal(text));
+}
 function columnGaps(value) {
-    return String(value ?? '').trim().split(/[,，\s]+/).map(Number);
+    return trimDecimal(String(value ?? '')).split(/[,，\p{White_Space}]+/u).map(compositeNumber);
 }
 function fieldProblem(field) {
     const [key, , type] = field, value = fieldValue(key);
@@ -1531,9 +1540,9 @@ function fieldProblem(field) {
         if (entries.length > 6)
             return '最多填写 6 个中间托架';
         for (const entry of entries) {
-            const parts = entry.split(/[:：]/);
-            const x = Number(parts[0]);
-            if (parts.length > 2 || parts.some(part => !part.trim() || !Number.isFinite(Number(part))) || x <= Number(editor.model.beam_front_m) || x >= Number(editor.model.beam_rear_m) || seen.has(x))
+            const parts = entry.split(/[:：]/).map(compositeNumber);
+            const x = parts[0];
+            if (parts.length > 2 || !parts.every(Number.isFinite) || x <= Number(editor.model.beam_front_m) || x >= Number(editor.model.beam_rear_m) || seen.has(x))
                 return '请检查托架格式、位置和重复项';
             seen.add(x);
         }

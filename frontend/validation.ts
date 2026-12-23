@@ -38,8 +38,11 @@ function enteredNumber(key:string):number{
  const value=editor.model[key];
  return String(value??'').trim()===''?NaN:Number(value);
 }
+function compositeNumber(text:string):number {
+ return Number(importedDecimal(text));
+}
 function columnGaps(value: unknown): number[] {
- return String(value??'').trim().split(/[,，\s]+/).map(Number);
+ return trimDecimal(String(value??'')).split(/[,，\p{White_Space}]+/u).map(compositeNumber);
 }
 function fieldProblem(field: Field): string {
  const [key,,type]=field, value=fieldValue(key);
@@ -110,8 +113,8 @@ function fieldProblem(field: Field): string {
    const entries=String(value).trim().split(/[,，;；\n]/); const seen=new Set<number>();
    if(entries.length>6)return '最多填写 6 个中间托架';
    for(const entry of entries){
-     const parts=entry.split(/[:：]/); const x=Number(parts[0]);
-     if(parts.length>2||parts.some(part=>!part.trim()||!Number.isFinite(Number(part)))||x<=Number(editor.model.beam_front_m)||x>=Number(editor.model.beam_rear_m)||seen.has(x))return '请检查托架格式、位置和重复项';
+     const parts=entry.split(/[:：]/).map(compositeNumber); const x=parts[0];
+     if(parts.length>2||!parts.every(Number.isFinite)||x<=Number(editor.model.beam_front_m)||x>=Number(editor.model.beam_rear_m)||seen.has(x))return '请检查托架格式、位置和重复项';
      seen.add(x);
    }
  }
