@@ -27,6 +27,9 @@ def variant(archive, path, changed, refresh=True):
 class Installation(unittest.TestCase):
     def test_switch(self):
         package = manager.build()
+        with ZipFile(package[0]) as z:
+            self.assertTrue(all(i.date_time==(1980,1,1,0,0,0) for i in z.infolist()))
+        self.assertEqual(manager.build(),package)
         with TemporaryDirectory() as folder:
             host = Path(folder)
             protected = ['project.stab_model','settings.json','main.py']

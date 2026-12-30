@@ -11,7 +11,7 @@ import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from zipfile import ZipFile, ZIP_DEFLATED
+from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT/'output'/'release'
@@ -102,7 +102,11 @@ def build():
         with ZipFile(archive,'w',ZIP_DEFLATED) as z:
             for p in sorted(stage.rglob('*')):
                 if p.is_file():
-                    z.writestr(p.relative_to(stage).as_posix(),p.read_bytes())
+                    # Stable DOS epoch, platform and permissions for a repeatable archive pin.
+                    entry = ZipInfo(p.relative_to(stage).as_posix())
+                    entry.create_system = 3
+                    entry.external_attr = 0o100644 << 16
+                    z.writestr(entry,p.read_bytes(),compress_type=ZIP_DEFLATED)
         pin = digest(archive)
         os.replace(archive,target)
         print(target,'SHA-256',pin,flush=True)
