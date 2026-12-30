@@ -14,8 +14,10 @@ from app.service import calculate, check_beam_input, check_manual_layout, previe
 from app.training import read_lessons
 
 ROOT = resource_root()
-FRONTEND = ROOT / 'frontend'
-EXAMPLE_DIR = ROOT / 'examples'
+PACKAGED = ROOT.name=='engine' and (ROOT/'REVISION').is_file()
+FRONTEND = ROOT.parent/'ui' if PACKAGED else ROOT/'frontend'
+DATA = ROOT.parent/'data' if PACKAGED else ROOT
+EXAMPLE_DIR = DATA/'examples'
 EXAMPLES = sorted(EXAMPLE_DIR.glob('*.stab_model'))
 MAX_REQUEST_BYTES = 100000
 # Unicode decimal digits are contiguous runs of 0..9. Share the runtime's
@@ -44,7 +46,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path.startswith('/docs-images/'):
             name = path.removeprefix('/docs-images/')
-            image = ROOT / 'docs' / 'images' / name
+            image = DATA / 'docs' / 'images' / name
             if name not in {f'fig{i:02d}_{suffix}.png' for i, suffix in enumerate(
                 ('scene', 'three_points', 'stool', 'load_flow', 'tip_angle',
                  'hidden_effects', 'collapse', 'beam', 'software'), 1)} or not image.is_file():
