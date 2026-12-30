@@ -14,8 +14,10 @@ from app.service import calculate, check_beam_input, check_manual_layout, previe
 from app.training import read_lessons
 
 ROOT = resource_root()
-FRONTEND = ROOT / 'frontend'
-EXAMPLE_DIR = ROOT / 'examples'
+PACKAGED = ROOT.name=='engine' and (ROOT/'REVISION').is_file()
+FRONTEND = ROOT.parent/'ui' if PACKAGED else ROOT/'frontend'
+DATA = ROOT.parent/'data' if PACKAGED else ROOT
+EXAMPLE_DIR = DATA/'examples'
 EXAMPLES = sorted(EXAMPLE_DIR.glob('*.stab_model'))
 MAX_REQUEST_BYTES = 100000
 # Unicode decimal digits are contiguous runs of 0..9. Share the runtime's
@@ -44,7 +46,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path.startswith('/docs-images/'):
             name = path.removeprefix('/docs-images/')
-            image = ROOT / 'docs' / 'images' / name
+            image = DATA / 'docs' / 'images' / name
             if name not in {f'fig{i:02d}_{suffix}.png' for i, suffix in enumerate(
                 ('scene', 'three_points', 'stool', 'load_flow', 'tip_angle',
                  'hidden_effects', 'collapse', 'beam', 'software'), 1)} or not image.is_file():
@@ -65,11 +67,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_data(200, route_table_template(), 'text/csv; charset=utf-8')
             return
         files = {'/': 'index.html', '/app.js': 'app.js', '/docs.js': 'docs.js', '/style.css': 'style.css'}
+        if path in ('/stability-panel.js','/embedded.css'):
+            files[path] = path[1:]
         if path not in files:
             self.send_error(404); return
         file = FRONTEND / files[path]
         data = file.read_bytes()
         if path == '/':
+            if parse_qs(urlparse(self.path).query).get('embedded')==['1']:
+                data = data.replace(b'</head>',b'<link rel="stylesheet" href="/embedded.css"></head>')
             data = data.replace(b'__K1__', f'{K1:g}'.encode('ascii'))
             data = data.replace(b'__DECIMAL_ZEROS__', DECIMAL_ZEROS)
         self.send_data(200, data, (mimetypes.guess_type(file.name)[0] or 'text/plain') + '; charset=utf-8')
@@ -83,6 +89,11 @@ class Handler(BaseHTTPRequestHandler):
                         '/api/calculate-presentation': calculate_with_presentation, '/api/layout-preview': preview_hydraulic_layout,
                         '/api/manual-layout-check': check_manual_layout, '/api/beam-input-check': check_beam_input,
                         '/api/beam-support-conversion': convert_support_coordinates, '/api/compare': compare_models}
+        api = getattr(self.server,'workbench',None)
+        if api is not None:
+            from app.assessment_presentation import present
+            calculations['/api/calculate'] = api.calculate
+            calculations['/api/calculate-presentation'] = lambda case: present(api.calculate(case))
         allowed = calculations.keys() | {'/api/route-table','/api/read-project'} | {f'/api/export/{kind}' for kind in EXPORT_KINDS}
         if target.path not in allowed:
             self.send_error(404); return
@@ -127,7 +138,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 from backend.export import render
                 kind = target.path.rsplit('/', 1)[-1]
-                data = render(model, kind, circuit=circuit, section=section)
+                data = (api.render if api else render)(model, kind, circuit=circuit, section=section)
                 content_type = {'report':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
                                 'route_csv':'text/csv; charset=utf-8','beam_csv':'text/csv; charset=utf-8',
                                 'settled_csv':'text/csv; charset=utf-8','axle_csv':'text/csv; charset=utf-8',
@@ -141,7 +152,9 @@ class Handler(BaseHTTPRequestHandler):
             self.json_response(400, {'error': f'计算或导出失败：{type(e).__name__}: {e}'})
 
 def serve(port=8765, open_browser=False):
+    from app.module_api import StabilityAPI
     server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    server.workbench = StabilityAPI()
     print(f'本地工作台：http://127.0.0.1:{server.server_port}', flush=True)
     if open_browser:
         import webbrowser

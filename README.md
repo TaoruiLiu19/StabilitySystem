@@ -4,6 +4,96 @@
 
 详细步骤、参数解释与常见问题请参阅[桌面版用户手册](docs/用户手册.md)。
 
+## 独立运行与 COSCO Harness 集成
+
+独立仓库是唯一源码。综合系统只安装构建产物。正式菜单、统一工程和宿主交付由后续接入阶段实施。模块名为 `stability`。开发时在仓库根目录使用 Python 3.10+、Node 和 Git，Windows 桌面需要 WebView2。先在项目开发虚拟环境安装 `python -m pip install -r requirements.txt playwright`，准备 Edge 和 `npm ci`。构建绿色版需要在独立构建环境安装 `requirements.txt` 和 `pyinstaller>=6,<7`。不要用宿主解释器安装构建工具。
+
+### 七个本地入口
+
+| Windows 入口 | 对应 python -B -m integration.module 子命令 | 行为 |
+|---|---|---|
+| 01_运行开发版.cmd | dev | 重编译前端，运行原桌面窗口 |
+| 02_运行回归测试.cmd | test | 固定基准、Python、Node、Edge、WebView2、交付与历史对照，隔离安装测试和模块验证 |
+| 03_生成集成模块.cmd | build | 输出 ZIP 并在临时目录验证 |
+| 04_同步至综合验算系统.cmd | sync | 构建或读取指定包，验证后激活 |
+| 05_生成独立安装包.cmd | desktop | 在临时源码副本中打包 Windows 绿色版，执行 EXE 自检再交付 ZIP |
+| 06_一键发布.cmd | release | 先回归，再构建独立版和模块。指定目标才同步，不上传 GitHub |
+| 07_回退模块.cmd | rollback | 复验 previous，成功后原子对调版本指针 |
+
+`STABILITY_PY` 可指定开发解释器。独立版依次使用 `STABILITY_BUILD_PY`、仓库 `.tooling/harness-build/Scripts/python.exe` 或开发解释器。使用 `STABILITY_BROWSER` 指定 Playwright 嵌入探针的浏览器通道，默认 msedge。完整验收需本地保留 Git 提交 6acea11、桌面环境与 Edge。发布前提交改动，使用干净工作树。构建按 Git 跟踪清单复制工作树，产物位于 `output/release`，清单的 dirty 表示工作树状态。
+
+### 计算和数据
+
+`app/service.py` 仍负责求解，`backend/export.py` 负责渲染，`app/module_api.py` 管理私有会话。模块 ZIP 解压根含 engine、ui、data、contracts、worker.py、manifest.json、regression.json、requirements.txt、README.md 和 CHANGELOG.md。源码直接导入，安装版使用独立解释器，将所选版本的 engine 放在 Python 搜索路径首位。多模块宿主优先使用子进程隔离同名包。不要在同一个解释器中切换已经导入的版本。
+
+```python
+import json
+from pathlib import Path
+from app.module_api import StabilityAPI
+
+api = StabilityAPI(capacity=8)
+model = json.loads(next(Path("examples").glob("例3-1*.stab_model")).read_bytes())
+case = api.migrate_case(model, kind="case")
+assert api.validate_case(case)["valid"]
+response = api.calculate(case)
+drawings = api.get_drawings(case)
+png = api.export_drawing(case, "geometry")
+docx = api.export_report(case)
+```
+
+| action / 同名方法 | 输入与返回 |
+|---|---|
+| get_version | software、kernel、database、api、project 和 git。源码取 Git HEAD，交付版本取 REVISION，无来源时为 unversioned |
+| get_models | vehicles、source、tables、materials。返回历史参考车型、来源和教材性能表。本项目没有独立材料目录，materials 为空，不虚构参数 |
+| migrate_case | case 与可选 kind。保留未知字段和 case_name、case_author，升级为原生 wenxing-stability-model 第 6 版，stability_kind 为 draft 或 case。未标记旧工程默认 draft；指定 case 必须能计算 |
+| validate_case | case，返回 valid 及失败时的 error。执行实际工程检查，超限的可计算模型仍为 valid，校核结论另读 assessment.state |
+| calculate | case，返回 results、steps、warnings。原有单位、计算口径、k1=3 沿用 |
+| get_drawings | case，返回适用图种、cad 能力和可用路段，图种目录覆盖失压与纵梁 |
+| export_drawing | case、kind、format（png 或 dxf）、可选 circuit 或从 1 开始的 section，返回 name、Base64 content |
+| export_report | case，返回 Word 文件名和 Base64 content。文档属性的备注记录 kernel、database 和 input_sha256 |
+
+工程保存为 UTF-8 JSON。草稿允许未完成，计算时对所有输入重新校验，未来版本或未知状态明确报错。指纹为补齐原生格式标识及当前 schema_version 后按键排序、无额外空格、保留 Unicode 的 UTF-8 JSON 的 SHA-256。版本、数据库和回归依据分别维护于 config.py、车型参考种子与性能表、regression.json。变更参考数据时同时更新数据库版本及 CHANGELOG。
+
+从源码或模块目录启动 `python -I -B -X utf8 worker.py`。发送一行一个请求，例如 `{"action":"get_version"}` 或 `{"action":"calculate","case":{...}}`（用完整工程替换占位内容）。每行返回 `{"ok":true,"result":...}` 或 `{"ok":false,"error":"..."}`。会话按完整输入指纹缓存最近 8 个成功快照，验证、求解、绘图与 Word 共享。复用同一进程并传入同一 case，关闭进程释放缓存。每个工程使用独立会话。见 contracts 下的请求和工程 JSON Schema。
+
+### 嵌入工作台
+
+宿主为每个工程启动一次 `python -I -B -X utf8 worker.py --serve`，从标准输出首行读取 JSON 的 url（随机本地回环端口），保留进程并接收或重定向 stderr。加载该 URL 下的 stability-panel.js。组件在 iframe 中复用完整工作台，样式和事件独立，使用 MessageChannel 注入宿主通信，宿主负责页面高度、全局导航、工程保存和关闭确认。仅信任所选本地模块服务，禁止将服务暴露到外网。
+
+```js
+const panel = window.mountStability(container, {
+  url, initial: project, header: false, navigation: false,
+  changed: state => host.trackDraft(state.model)
+})
+const initial = await panel.ready
+await panel.page(initial.pages[0])
+const result = await panel.calculate()
+const report = await panel.export('report') // Blob，图纸可传 'geometry'、'support_dxf' 等
+const current = await panel.state()
+await host.save(current.model)
+panel.destroy()
+```
+
+可用 `await panel.load(project)` 切换工程，宿主先确认未保存修改。state 提供 model、changed、revision、page、pages，页码从 0 开始。宿主自行保存 revision 对照脏状态。输入不完整时 calculate 拒绝并展示校验清单。destroy 销毁页面与端口，宿主随后结束该工程的服务进程。控制器类型见 contracts/host.ts。
+
+### 安装、验收与回退
+
+通过 `--target` 或 `STABILITY_TARGET` 指定已存在的宿主根目录。验证使用 `--python` 指定的解释器，缺省优先目标 runtime/venv，再使用开发解释器。安装程序只检查依赖，不会运行 pip。外部包必须提供由可信发布方通过独立渠道确认的 ZIP SHA-256。请勿从未核实的包自行计算并信任摘要。清单散列只校验完整性，宿主须对模块目录和指针设置写权限。开发机直接构建的包基于本机可信源码。
+
+```powershell
+$demo = New-Item -ItemType Directory -Force .\output\demo-host
+.\06_一键发布.cmd --target $demo.FullName
+python -B -m integration.active $demo.FullName
+# 使用外部包时，通过单独可信渠道设置 $trustedSha256
+.\04_同步至综合验算系统.cmd --target $demo.FullName --archive $zip --sha256 $trustedSha256
+# 已激活两个不同版本后
+.\07_回退模块.cmd --target $demo.FullName
+```
+
+仅写入 modules/stability。独占目录锁防止交叉更新。临时目录检查清单、依赖和版本，目标解释器复算 20 个固定算例并验证图纸、Word、进程协议及真实页面。全部通过后将目录封存至 versions/清单散列，使用同卷替换 active.json。active 与 previous 分别指向当前和上一版本，重复同步保留 previous。运行中工程固定使用打开时解析的版本，旧版本目录保留。异常断电遗留 .sync-lock 时先确认没有更新任务，再移除该空目录。
+
+单独验收可运行 `python -B -m integration.regression`、`python -B -m integration.verify_update`、`python -B -m integration.module verify --archive 包路径 --sha256 可信摘要`。基准取自 05d3cc5，包含 15 个内置案例、临界三点、超限和非法输入。测试从不改写预期。改变基准须独立核查并经代码审查。几何图逐像素检查要求字体和渲染环境匹配，差异将阻止激活。
+
 ## 本次更新
 
 左侧「工程版本」「车辆参数库」可保存独立版本及复用挂车配置。结果页、方案对比与 Word 使用同一份综合校核。实测对照支持桌面模板或命令行，详见[计算与验证记录](docs/四阶段验证记录.md)。

@@ -39,6 +39,7 @@
     "practice.ts",
     "manual.ts",
     "app.ts",
-    "workbench.ts"
+    "workbench.ts",
+    "embedded.ts"
   ]
 }

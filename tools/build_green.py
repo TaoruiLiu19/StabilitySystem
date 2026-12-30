@@ -28,6 +28,8 @@ EXE_NAME = '稳行稳定性工作台.exe'
 
 # Keep the same source set as backend.review_archive._engine_digest.
 def runtime_files():
+    if (ROOT/'REVISION').is_file():
+        yield Path('REVISION')
     for name in ('config.py', 'app/service.py', 'examples/lessons.json',
                  'frontend/index.html', 'frontend/app.js', 'frontend/docs.js', 'frontend/style.css'):
         yield Path(name)

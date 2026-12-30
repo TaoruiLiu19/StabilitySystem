@@ -94,11 +94,24 @@ def _tags(data):
         yield code, value
 
 
-def compare_member(name, a, b):
+def compare_member(name, a, b, *, report_source=None):
     if a == b:
         return
     if name.endswith('.docx'):
         x, y = word_parts(a), word_parts(b)
+        if report_source is not None:
+            from app.module_version import provenance
+            key = 'docProps/core.xml'
+            old, new = (etree.fromstring(parts[key]) for parts in (x,y))
+            tag = '{http://purl.org/dc/elements/1.1/}description'
+            if new.findtext(tag) != provenance(report_source):
+                raise ValueError('计算书版本或输入指纹不匹配')
+            # Compare all other properties, including title, author and revision.
+            if old.find(tag) is None:
+                new.remove(new.find(tag))
+            else:
+                new.find(tag).text = old.findtext(tag)
+            x[key], y[key] = etree.tostring(old), etree.tostring(new)
         bad = [key for key in x.keys() | y.keys() if x.get(key) != y.get(key)]
         if bad:
             raise ValueError(f'{name}: {bad}')
@@ -154,7 +167,7 @@ def main(base, candidate):
                 raise ValueError(case)
             for name in x.namelist():
                 if name != '文件清单.json':
-                    compare_member(name, x.read(name), y.read(name))
+                    compare_member(name, x.read(name), y.read(name),report_source=verified['model'])
                     counts[Path(name).suffix] += 1
         print(case, 'match')
     print(dict(counts))

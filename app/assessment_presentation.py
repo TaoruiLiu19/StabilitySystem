@@ -116,7 +116,10 @@ def assessment_for_display(results):
 
 def calculate_with_presentation(model):
     from app.service import calculate
-    out = calculate(model)
+    return present(calculate(model))
+
+
+def present(out):
     out['results']['assessment'] = assessment_for_display(out['results'])
     out['drawing_catalog'] = drawing_catalog_payload()
     if 'level_advice' in out['results']:
