@@ -83,6 +83,11 @@ class Handler(BaseHTTPRequestHandler):
                         '/api/calculate-presentation': calculate_with_presentation, '/api/layout-preview': preview_hydraulic_layout,
                         '/api/manual-layout-check': check_manual_layout, '/api/beam-input-check': check_beam_input,
                         '/api/beam-support-conversion': convert_support_coordinates, '/api/compare': compare_models}
+        api = getattr(self.server,'workbench',None)
+        if api is not None:
+            from app.assessment_presentation import present
+            calculations['/api/calculate'] = api.calculate
+            calculations['/api/calculate-presentation'] = lambda case: present(api.calculate(case))
         allowed = calculations.keys() | {'/api/route-table','/api/read-project'} | {f'/api/export/{kind}' for kind in EXPORT_KINDS}
         if target.path not in allowed:
             self.send_error(404); return
@@ -127,7 +132,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 from backend.export import render
                 kind = target.path.rsplit('/', 1)[-1]
-                data = render(model, kind, circuit=circuit, section=section)
+                data = (api.render if api else render)(model, kind, circuit=circuit, section=section)
                 content_type = {'report':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
                                 'route_csv':'text/csv; charset=utf-8','beam_csv':'text/csv; charset=utf-8',
                                 'settled_csv':'text/csv; charset=utf-8','axle_csv':'text/csv; charset=utf-8',
@@ -141,7 +146,9 @@ class Handler(BaseHTTPRequestHandler):
             self.json_response(400, {'error': f'计算或导出失败：{type(e).__name__}: {e}'})
 
 def serve(port=8765, open_browser=False):
+    from app.module_api import StabilityAPI
     server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    server.workbench = StabilityAPI()
     print(f'本地工作台：http://127.0.0.1:{server.server_port}', flush=True)
     if open_browser:
         import webbrowser

@@ -35,7 +35,9 @@ def main():
     except ImportError:
         print('缺少桌面窗口依赖，请先运行：python -m pip install -r requirements-desktop.txt', file=sys.stderr)
         return 1
+    from app.module_api import StabilityAPI
     server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    server.workbench = StabilityAPI()
     thread = threading.Thread(target=server.serve_forever, daemon=True, name='local-api')
     thread.start()
     try:

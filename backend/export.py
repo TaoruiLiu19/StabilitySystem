@@ -29,7 +29,7 @@ _FAULT_UNAVAILABLE = {
 }
 
 
-def render(model, kind, *, circuit=None, section=None):
+def render(model, kind, *, circuit=None, section=None, snapshot=None):
     if circuit is not None:
         if kind.removesuffix('_dxf') not in FAULT_EXPORT_KINDS and kind != 'settled_csv':
             raise ValueError('仅失压图纸和静载明细可指定回路')
@@ -37,7 +37,7 @@ def render(model, kind, *, circuit=None, section=None):
             raise ValueError('请选择 A、B、C 或 D 回路')
     if section is not None and (kind not in ('forces', ROAD_DRAWING.kind) or type(section) is not int or section < 1):
         raise ValueError('仅力学工况图可指定从 1 开始的路段序号')
-    params, out = calculate_raw(model)
+    params, out = snapshot if snapshot is not None else calculate_raw(model)
     if section is not None:
         route = out['results'].get('hydraulic', {}).get('route_sections')
         if not route or section > len(route['sections']):
