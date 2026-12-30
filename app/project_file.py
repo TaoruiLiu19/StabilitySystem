@@ -82,6 +82,8 @@ def check_project(model):
         raise ValueError('模型格式无效')
     if model.get('format') not in (None,'',MODEL_FORMAT):
         raise ValueError('请选择稳行模型文件')
+    if model.get('stability_kind','draft') not in ('draft','case'):
+        raise ValueError('不支持的工程状态')
     raw = model.get('schema_version',1)
     try:
         version = float(raw)

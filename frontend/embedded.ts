@@ -8,7 +8,7 @@ function connectEmbedded(){
   const port=event.ports[0];
   document.body.classList.toggle('host-header',event.data.header);
   document.body.classList.toggle('host-nav',event.data.navigation);
-  const state=()=>({model:recoverySnapshot().model,changed:editor.changed,
+  const state=()=>({model:{...recoverySnapshot().model,stability_kind:editor.resultModel?'case':'draft'},changed:editor.changed,
                     revision:editor.editVersion,page,pages:availablePages()});
   const load=(input:Model)=>{
     displayProject(input,null);

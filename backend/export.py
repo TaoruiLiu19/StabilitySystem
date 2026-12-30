@@ -42,6 +42,9 @@ def render(model, kind, *, circuit=None, section=None, snapshot=None):
         route = out['results'].get('hydraulic', {}).get('route_sections')
         if not route or section > len(route['sections']):
             raise ValueError('所选路段不在本次计算结果中')
+    if kind in ('review_zip','report'):
+        from app.module_version import provenance
+        params = dict(params,report_provenance=provenance(model))
     if kind == 'review_zip':
         from backend.review_archive import export_review_archive
         return export_review_archive(model, params, out, _render_calculated)
@@ -123,7 +126,10 @@ def _report_payload(params, out, folder, companion_images):
             companion_images['route_figures'] = {index: png for index, _, png in route_figures}
 
     data = BytesIO()
-    build_report(params, out, drawings, route_figures=route_figures).save(data)
+    document = build_report(params, out, drawings, route_figures=route_figures)
+    if 'report_provenance' in params:
+        document.core_properties.comments = params['report_provenance']
+    document.save(data)
     return data.getvalue()
 
 

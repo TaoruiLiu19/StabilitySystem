@@ -66,6 +66,7 @@ function clearActiveRecovery(){
 function checkOpenedProject(data:Model):Model {
  if(!data||Array.isArray(data)||typeof data!=='object')throw Error('模型格式无效');
  if(data.format!=null&&data.format!==''&&data.format!==MODEL_FORMAT)throw Error('请选择稳行模型文件');
+ if('stability_kind' in data&&!['draft','case'].includes(data.stability_kind))throw Error('不支持的工程状态');
  const version='schema_version' in data?Number(importedDecimal(data.schema_version)):1;
  if(!Number.isInteger(version)||version<1)throw Error('模型版本信息无效');
  if(version>MODEL_VERSION)throw Error('此模型由更新版本保存，请升级软件后打开');
@@ -76,6 +77,7 @@ namespace ProjectSnapshots {
   export function forSave(input:Model, pending:boolean) {
     const snapshot={...calculationInput(structuredClone(input)), k1:FIXED_K1,
       format:MODEL_FORMAT, schema_version:MODEL_VERSION, saved_at:new Date().toISOString()};
+    if('stability_kind' in snapshot)snapshot.stability_kind=editor.resultModel&&input===editor.model?'case':'draft';
     if(pending) alignLayoutRows(snapshot);
     WorkbenchApi.checkNumbers(snapshot);
     return snapshot;

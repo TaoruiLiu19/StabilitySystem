@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "稳行工程（规范输出）",
+  "type": "object",
+  "required": [
+    "format",
+    "schema_version",
+    "stability_kind"
+  ],
+  "properties": {
+    "format": {
+      "const": "wenxing-stability-model"
+    },
+    "schema_version": {
+      "const": 6
+    },
+    "stability_kind": {
+      "enum": [
+        "draft",
+        "case"
+      ]
+    },
+    "case_name": {
+      "type": "string"
+    },
+    "case_author": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": true
+}

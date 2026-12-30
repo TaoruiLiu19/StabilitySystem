@@ -2,7 +2,7 @@
 from base64 import b64encode
 from collections import OrderedDict
 from copy import deepcopy
-from hashlib import sha256
+from app.module_version import fingerprint, get_version
 import json
 from threading import RLock
 
@@ -10,18 +10,8 @@ import config
 from app import service
 from app.drawing_catalog import drawing_catalog_payload, report_drawings, ROAD_DRAWING
 from app.project_file import MODEL_FORMAT, MODEL_VERSION, check_project, check_coefficient
-from app.vehicle_reference_seed import REFERENCE_TRAILERS, SEED_SOURCE, SEED_MARKER
+from app.vehicle_reference_seed import REFERENCE_TRAILERS, SEED_SOURCE
 from backend.export import render
-
-
-def fingerprint(case):
-    encoded = json.dumps(case, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(',', ':'))
-    return sha256(encoded.encode()).hexdigest()
-
-
-def get_version():
-    return dict(software=config.APP_VERSION, kernel=config.SOLVER_VERSION,
-                database=SEED_MARKER, api=1, project=MODEL_VERSION)
 
 
 def get_models():
@@ -30,16 +20,22 @@ def get_models():
                                      source=SEED_SOURCE, tables=tables, materials=[])))
 
 
-def migrate_case(case):
-    check_project(case)
-    check_coefficient(case)
-    return dict(deepcopy(case), format=MODEL_FORMAT, schema_version=MODEL_VERSION)
-
-
 class StabilityAPI:
     get_version = staticmethod(get_version)
     get_models = staticmethod(get_models)
-    migrate_case = staticmethod(migrate_case)
+
+    def migrate_case(self, case, kind=None):
+        check_project(case)
+        check_coefficient(case)
+        fingerprint(case)
+        mode = kind if kind is not None else case.get('stability_kind','draft')
+        if mode not in ('draft','case'):
+            raise ValueError('不支持的工程状态')
+        model = dict(deepcopy(case), format=MODEL_FORMAT, schema_version=MODEL_VERSION,
+                     stability_kind=mode)
+        if mode=='case':
+            self._snapshot(model)
+        return model
 
     def __init__(self, capacity=8):
         if type(capacity) is not int or capacity < 1:

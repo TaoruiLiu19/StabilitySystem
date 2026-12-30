@@ -2988,6 +2988,8 @@ function checkOpenedProject(data) {
         throw Error('模型格式无效');
     if (data.format != null && data.format !== '' && data.format !== MODEL_FORMAT)
         throw Error('请选择稳行模型文件');
+    if ('stability_kind' in data && !['draft', 'case'].includes(data.stability_kind))
+        throw Error('不支持的工程状态');
     const version = 'schema_version' in data ? Number(importedDecimal(data.schema_version)) : 1;
     if (!Number.isInteger(version) || version < 1)
         throw Error('模型版本信息无效');
@@ -3002,6 +3004,8 @@ var ProjectSnapshots;
     function forSave(input, pending) {
         const snapshot = { ...calculationInput(structuredClone(input)), k1: FIXED_K1,
             format: MODEL_FORMAT, schema_version: MODEL_VERSION, saved_at: new Date().toISOString() };
+        if ('stability_kind' in snapshot)
+            snapshot.stability_kind = editor.resultModel && input === editor.model ? 'case' : 'draft';
         if (pending)
             alignLayoutRows(snapshot);
         WorkbenchApi.checkNumbers(snapshot);
@@ -4978,7 +4982,7 @@ function connectEmbedded() {
         const port = event.ports[0];
         document.body.classList.toggle('host-header', event.data.header);
         document.body.classList.toggle('host-nav', event.data.navigation);
-        const state = () => ({ model: recoverySnapshot().model, changed: editor.changed,
+        const state = () => ({ model: { ...recoverySnapshot().model, stability_kind: editor.resultModel ? 'case' : 'draft' }, changed: editor.changed,
             revision: editor.editVersion, page, pages: availablePages() });
         const load = (input) => {
             displayProject(input, null);

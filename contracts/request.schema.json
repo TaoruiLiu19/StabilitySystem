@@ -1,0 +1,80 @@
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "enum": [
+        "get_version",
+        "get_models",
+        "validate_case",
+        "calculate",
+        "get_drawings",
+        "export_drawing",
+        "export_report",
+        "migrate_case"
+      ]
+    },
+    "case": {
+      "type": "object"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "format": {
+      "enum": [
+        "png",
+        "dxf"
+      ]
+    },
+    "section": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "circuit": {
+      "enum": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ]
+    }
+  },
+  "required": [
+    "action"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "not": {
+              "enum": [
+                "get_version",
+                "get_models"
+              ]
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "case"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "export_drawing"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "kind"
+        ]
+      }
+    }
+  ],
+  "additionalProperties": false
+}
