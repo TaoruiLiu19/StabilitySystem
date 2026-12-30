@@ -65,11 +65,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_data(200, route_table_template(), 'text/csv; charset=utf-8')
             return
         files = {'/': 'index.html', '/app.js': 'app.js', '/docs.js': 'docs.js', '/style.css': 'style.css'}
+        if path in ('/stability-panel.js','/embedded.css'):
+            files[path] = path[1:]
         if path not in files:
             self.send_error(404); return
         file = FRONTEND / files[path]
         data = file.read_bytes()
         if path == '/':
+            if parse_qs(urlparse(self.path).query).get('embedded')==['1']:
+                data = data.replace(b'</head>',b'<link rel="stylesheet" href="/embedded.css"></head>')
             data = data.replace(b'__K1__', f'{K1:g}'.encode('ascii'))
             data = data.replace(b'__DECIMAL_ZEROS__', DECIMAL_ZEROS)
         self.send_data(200, data, (mimetypes.guess_type(file.name)[0] or 'text/plain') + '; charset=utf-8')

@@ -9,6 +9,7 @@ class WorkbenchSession {
   private dirty = false;
   private location: ProjectLocation|null = null;
   private busy = false;
+  onChange?:()=>void;
   axleCountPending = false;
 
   get model():Readonly<Model>{return this.input}
@@ -61,6 +62,7 @@ class WorkbenchSession {
     this.edits++;
     this.dirty = edited;
     this.calculation = null;
+    this.onChange?.();
   }
 
   saved(location: ProjectLocation, observed: number, coefficient: number){

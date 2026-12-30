@@ -138,7 +138,7 @@ function connectProjectBridge(){
 window.addEventListener('pywebviewready',connectProjectBridge);
 connectProjectBridge();
 window.addEventListener('beforeunload',event=>{
- if(!editor.changed||closingWindow)return;
+ if(!editor.changed||closingWindow||document.body.classList.contains('hosted'))return;
  if(desktopProjects()){
   try{sessionStorage.setItem(reloadDraftKey,JSON.stringify(recoverySnapshot()));return}
   catch{paintProjectState('重载前无法暂存修改，请手动保存。',true)}

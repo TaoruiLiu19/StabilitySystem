@@ -1,0 +1,5 @@
+body.hosted:not(.host-header) { --bar: 0px }
+.hosted:not(.host-header) .top, .hosted:not(.host-nav) .layout > aside,
+.hosted .library-tools, .hosted #pick-vehicle, .hosted .top-actions > :not(#open-manual):not(#open-practice) { display:none!important }
+.hosted:not(.host-nav) .layout { grid-template-columns: minmax(0,1fr) }
+.hosted:not(.host-nav) main { width:100%; flex:1 }

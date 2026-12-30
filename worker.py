@@ -8,6 +8,14 @@ def main():
     root = Path(__file__).resolve().parent
     sys.path.insert(0,str(root/'engine' if (root/'engine').is_dir() else root))
     from app.module_api import StabilityAPI
+    if sys.argv[1:] == ['--serve']:
+        from http.server import ThreadingHTTPServer
+        from backend.server import Handler
+        with ThreadingHTTPServer(('127.0.0.1',0),Handler) as server:
+            server.workbench = StabilityAPI()
+            print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}/'}),flush=True)
+            server.serve_forever()
+        return
     api = StabilityAPI()
     for line in sys.stdin.buffer:
         try:
